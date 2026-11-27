@@ -35,6 +35,10 @@ test('el plan: abrir, rectificar el primer día, el alta, reabrir, la revisión 
   assert.deepEqual(tipos(srv.planear([P('2026-11-14'), P('2026-10-15', '2026-11-13')], [B('1', '2026-10-15')])),
     ['hasta:2026-11-13', 'crear'], 'la primera se cierra y la recaída se abre aparte');
   assert.match(srv.texto({ tipo: 'hasta', a: '2026-11-25', de: null }), /Alta el 25\/11\/2026: vuelve el 26\/11\/2026/);
+  // Ya no está en la empresa: sin alta en el FIE, la baja no se reabre: acaba con su contrato.
+  assert.deepEqual(tipos(srv.planear([P('2026-10-06')], [B('1', '2026-10-06', '2026-10-15')], { finContrato: '2026-10-15' })), ['']);
+  assert.deepEqual(tipos(srv.planear([P('2026-10-06')], [B('1', '2026-10-06', '2026-10-09')], { finContrato: '2026-10-15' })), ['hasta:2026-10-15']);
+  assert.equal(srv.planear([P('2026-11-01')], [], { finContrato: '2026-10-15' })[0].fueraDeContrato, true, 'empieza después de irse: no se toca');
 });
 
 test('el FIE leído: el documento sin su primer dígito, las fechas y lo anulado', () => {

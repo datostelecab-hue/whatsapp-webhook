@@ -60,7 +60,10 @@ async function marcar(cli, id, { estado, nota, conductorId = null }) {
 /** Las fichas por documento (sin las de pruebas). → Map(documento normalizado → { id, nombre, tipo }) */
 async function fichasPorDni(cli = null) {
   const r = await q(cli,
-    `SELECT c.id::text AS id, btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS nombre, c.dni_nie
+    `SELECT c.id::text AS id, btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS nombre, c.dni_nie,
+            -- Si ya no está en la empresa, el último día de su contrato: una baja no sigue después.
+            CASE WHEN c.empleo_vigente THEN NULL
+                 ELSE (SELECT to_char(max(p.baja), 'YYYY-MM-DD') FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id) END AS fin_contrato
        FROM conductor c WHERE NOT c.es_centinela AND NULLIF(btrim(c.dni_nie), '') IS NOT NULL${await pruebas.fuera('c')}`);
   return r.rows;
 }

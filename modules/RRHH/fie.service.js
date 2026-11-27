@@ -72,12 +72,20 @@ const solapa = (b, p) => b.desde <= (finEfectivo(p) || '9999-12-31') && (b.hasta
  *   · los demás que caben dentro son trozos de la misma: se quitan (`quitar`);
  *   · uno que empieza dentro y sigue después del alta es del proceso siguiente:
  *     empieza al día siguiente del alta (`desplazar`).
+ *
+ * SI YA NO ESTÁ EN LA EMPRESA (`finContrato`, 27/11/2026, visto en producción):
+ * una baja no sigue después de su último día de contrato. Sin alta en el FIE, se
+ * cierra ese día (no se reabre); un proceso que empieza después, no se toca.
  * → [{ proceso, acciones: [{ tipo, … }] }]
  */
-function planear(procesos, bajas) {
+function planear(procesos, bajas, { finContrato = null } = {}) {
   const copia = bajas.map(b => ({ ...b }));
-  return [...procesos].sort((a, b) => a.fecha_baja.localeCompare(b.fecha_baja)).map(p => {
+  return [...procesos].sort((a, b) => a.fecha_baja.localeCompare(b.fecha_baja)).map(p0 => {
     const acciones = [];
+    if (finContrato && p0.fecha_baja > finContrato) return { proceso: p0, acciones, fueraDeContrato: true };
+    // Sin alta (o con el alta después) y ya fuera de la empresa: acaba con su contrato.
+    const p = finContrato && (!finEfectivo(p0) || finEfectivo(p0) > finContrato)
+      ? { ...p0, fecha_fin: finContrato, alta_anulada: false, revision: null } : p0;
     if (p.baja_anulada) {
       const exacta = copia.find(b => b.desde === p.fecha_baja);
       if (exacta) { acciones.push({ tipo: 'anular', bajaId: exacta.id, desde: exacta.desde }); copia.splice(copia.indexOf(exacta), 1); }
@@ -107,12 +115,12 @@ function planear(procesos, bajas) {
     if (!b) {
       acciones.push({ tipo: 'crear', desde: p.fecha_baja, hasta: fe, prevista: fe ? null : p.revision, contingencia: p.contingencia });
       copia.push({ id: null, desde: p.fecha_baja, hasta: fe, prevista: fe ? null : p.revision });
-      return { proceso: p, acciones };
+      return { proceso: p0, acciones };
     }
     if (b.desde !== p.fecha_baja) { acciones.push({ tipo: 'desde', bajaId: b.id, de: b.desde, a: p.fecha_baja }); b.desde = p.fecha_baja; }
     if ((b.hasta || null) !== fe) { acciones.push({ tipo: 'hasta', bajaId: b.id, de: b.hasta || null, a: fe }); b.hasta = fe; }
     if (!fe && p.revision && b.prevista !== p.revision) { acciones.push({ tipo: 'prevista', bajaId: b.id, de: b.prevista || null, a: p.revision }); b.prevista = p.revision; }
-    return { proceso: p, acciones, bajaId: b.id };
+    return { proceso: p0, acciones, bajaId: b.id };
   });
 }
 
@@ -152,7 +160,8 @@ async function cruce(cli = null) {
   const bajas = await repo.bajasDe(cli, [...conFicha.keys()]);
   const planes = [];
   for (const [cid, g] of conFicha) {
-    planear(g.procesos, bajas.filter(b => b.conductor_id === cid)).forEach(x => planes.push({ ...x, ficha: g.ficha }));
+    planear(g.procesos, bajas.filter(b => b.conductor_id === cid), { finContrato: g.ficha.fin_contrato || null })
+      .forEach(x => planes.push({ ...x, ficha: g.ficha }));
   }
   return { planes, sinFicha, procesos };
 }
@@ -167,7 +176,8 @@ async function vista(quien = {}) {
   const { planes, sinFicha } = await cruce();
   const filas = [
     ...planes.map(x => ({ ...x.proceso, conductor_id: x.ficha.id, nombre_erp: x.ficha.nombre,
-      acciones: x.acciones.map(texto), cambia: x.acciones.length > 0 })),
+      acciones: x.fueraDeContrato ? [`Empieza después de que se fuera (${dmy(x.ficha.fin_contrato)}): no se toca`] : x.acciones.map(texto),
+      cambia: x.acciones.length > 0, fin_contrato: x.ficha.fin_contrato || null })),
     ...sinFicha.map(p => ({ ...p, acciones: ['No hay nadie en el ERP con ese documento'], cambia: false, sin_ficha: true })),
   ].sort((a, b) => b.fecha_baja.localeCompare(a.fecha_baja));
   // Las bajas del ERP (plantilla propia, desde el 27/09) que no cubre ningún proceso del FIE.

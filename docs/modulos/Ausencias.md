@@ -152,7 +152,8 @@ test/fie.test.js
   - los demás que **caben dentro** son trozos de la misma: **se juntan** (se quitan, con su parte de rectificación);
   - uno que **sigue después del alta** es de la baja siguiente (una recaída): **empieza al día siguiente**;
   - si no hay ninguna, **se abre**;
-  - con el **parte de baja anulado**, se **quita** la baja de ese día.
+  - con el **parte de baja anulado**, se **quita** la baja de ese día;
+  - si la persona **ya no está en la empresa**, la baja **acaba con su contrato**: sin alta en el FIE no se reabre, sino que se cierra el último día del contrato, y un proceso que empieza después de irse no se toca. Lo vio la primera previa de producción, el 27/11: tres personas que se fueron el mismo día de su «alta».
 
   Cada cambio lleva su parte con `origen` 'fie' y va al libro de auditoría (origen 'fie').
 - **Una baja del ERP** de la plantilla propia desde el 27/09 que **no sale en ningún FIE** se **señala** en la pestaña para revisarla. No se toca: el FIE de cada día solo trae lo que cambia.
@@ -161,6 +162,7 @@ test/fie.test.js
   - el primer «Aplicar» enciende `fie_automatico` (config_app), y desde entonces cada FIE nuevo se aplica solo en la vuelta de cada hora;
   - un proceso que falla queda «Error», con el porqué, y se vuelve a intentar.
 - **Quién lo ve**: la pestaña «Fichero FIE» de Ausencias, solo con la llave `/ausencias/validar` (datos de salud). La lectura automática no corre en modo pruebas.
+- **La primera vuelta en producción** (27/11, 19:00): **36 ficheros** (del 29/09 al 27/11), **87 procesos de 70 personas**. En la previa: 54 con cambios, 31 que ya cuadran, 2 documentos sin ficha y 10 bajas del ERP sin FIE. Las 16 «reabrir» son de gente que sigue en la empresa y no ha tenido horas desde su «alta» del ERP (en 10 de ellas, ese «alta» era el fin previsto).
 - **Comprobado el 27/11 en solo lectura** con el FIE de ese día (8 procesos, todos con ficha). Saldrían:
   - 1 que ya cuadra;
   - 1 baja partida que se junta y se cierra el 13/11, y su recaída reabierta;
