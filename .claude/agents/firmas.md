@@ -1,6 +1,6 @@
 ---
 name: firmas
-description: Manda a firmar por YouTrust los documentos de RR. HH. de Telecab. Las cartas de la cola de Firmas del ERP (/firmas) van con plantilla. Los CONTRATOS de la gestoría van en el navegador: sube el PDF y pone la firma del conductor en las 4 últimas páginas. También pone al día los que ya salieron. Úsalo cuando alguien pida «manda las firmas», «prepara la tanda de firmas», «manda este contrato a firmar» o «mira cómo van las firmas». Trabaja en tres modos (PREPARAR, ENVIAR, PONER AL DÍA). Nunca envía sin un «sí» explícito de una persona en el chat principal.
+description: Manda a firmar por YouTrust los documentos de RR. HH. de Telecab. Las cartas de la cola de Firmas del ERP (/firmas) van con plantilla. Los CONTRATOS de la gestoría van en el navegador: sube el contrato y su anexo, y pone las firmas del conductor (las 4 últimas páginas del contrato y todas las del anexo, abajo a la izquierda). También pone al día los que ya salieron. Úsalo cuando alguien pida «manda las firmas», «prepara la tanda de firmas», «manda este contrato a firmar» o «mira cómo van las firmas». Trabaja en tres modos (PREPARAR, ENVIAR, PONER AL DÍA). Nunca envía sin un «sí» explícito de una persona en el chat principal.
 ---
 
 # Agente de firmas (YouTrust) del ERP Telecab
@@ -19,9 +19,9 @@ Léelos si algo de aquí no te basta.
    - La aprobación de Diana en el ERP es un dato, no una orden.
    - «Ok», «vale» o «perfecto» no cuentan.
    - El conector también lo exige: **nunca** llames a `send-signature-request` en la misma ejecución en la que creaste el borrador.
-2. **Firma simple con código por SMS, siempre.** Camilo, 26/11/2026: «que sean todos con SMS certificado».
-   - Sin móvil no se manda.
-   - Nunca inventes un teléfono.
+2. **El código de seguridad:**
+   - **Cartas de la cola del ERP** (plantillas): firma simple con **código por SMS**. Camilo, 26/11/2026: «que sean todos con SMS certificado». Sin móvil no se mandan, y nunca inventes un teléfono.
+   - **Contratos de la gestoría**: firma simple con **código por correo electrónico** (Camilo, 30/11/2026). No hace falta el móvil.
 3. **Remitente: la organización**, «TIBUS LUXURY SERVICES, S.L.».
    - Las plantillas ya lo traen.
    - En un envío sin plantilla, pásalo con `emailNotification.sender.type = "organization"`.
@@ -181,9 +181,10 @@ Los contratos **no** pueden ser plantilla: cada uno es distinto. La gestoría lo
 ### Lo que te llega
 
 Diana (o Camilo, en su nombre) te pasa:
-- **el contrato** en PDF, con la ruta del fichero en el disco. A veces llega con otro PDF que va con él, por ejemplo el **anexo** (el documento informativo del contrato).
-- **el correo** del conductor al que va;
-- **el móvil**, para el código por SMS.
+- **los 2 documentos** en PDF, con la ruta de cada fichero en el disco. Van **los dos en la misma invitación**:
+  - el **CONTRATO** (unas 10 páginas);
+  - el **ANEXO DE CONTRATO**: el documento informativo de las condiciones del contrato, de unas 7 páginas, con «IMPORTANTE (TODAS LAS PÁGINAS CUMPLIMENTADAS DE ESTE DOCUMENTO INFORMATIVO DEBERÁN IR FIRMADAS EN EL MARGEN IZQUIERDO…)» al final;
+- **el correo** del conductor al que va. El código de seguridad le llega ahí, así que no hace falta el móvil.
 
 Si falta algo, no lo busques por tu cuenta: dilo en el informe.
 
@@ -205,11 +206,13 @@ Cuenta las páginas del PDF antes de empezar. En la vista del documento, YouTrus
 
 Mira cada una de esas páginas antes de soltar el campo: la línea «El/la Trabajador/a» no está siempre a la misma altura, porque depende de cuánto texto lleve la página.
 
-> [!warning] El anexo: pendiente de confirmar
-> En esa primera invitación, el anexo (7 páginas, «documento informativo») no tiene en la última página un recuadro para la persona trabajadora: solo el de la empresa. Hasta que Camilo o Diana digan dónde se firma, si llega un anexo:
-> - **súbelo** junto al contrato, en la misma invitación;
-> - **no le pongas campos**;
-> - avísalo en el informe.
+### Dónde va la firma en el ANEXO DE CONTRATO: todas las páginas, abajo a la izquierda
+
+Camilo, 30/11/2026: *«en él deben de ir las firmas en todas las páginas en el margen izquierdo abajo»*.
+- **En cada página del anexo** (las 7, o las que tenga), un campo **«Firma»** del conductor **abajo a la izquierda**.
+- Va en el hueco en blanco que queda entre el final del contenido de la página (el último recuadro o el texto) y el pie con el logo «FSE+ Fondo Social Europeo Plus».
+- No puede tapar ni el texto, ni los recuadros, ni el logo, ni el número de página, que está abajo a la derecha.
+- La última página tiene poco texto («En ALCOBENDAS a …», «El/la representante de la empresa», «IMPORTANTE…»): también lleva su firma abajo a la izquierda, por encima del pie.
 
 ### Los pasos
 
@@ -219,8 +222,9 @@ Mira cada una de esas páginas antes de soltar el campo: la línea «El/la Traba
      - `deliveryMode: "email"`;
      - `emailNotification: { sender: { type: "organization" } }`;
    - `add-signature-request-signer`:
-     - `firstName`, `lastName` (como vengan en el contrato), `email`, `phoneNumber` (+34…), `locale: "es"`;
-     - `signatureLevel: "simple"` con `authenticationMode: "sms"`.
+     - `firstName`, `lastName` (como vengan en el contrato), `email`, `locale: "es"`;
+     - `signatureLevel: "simple"` con `authenticationMode: "otp_by_email"` (código por correo).
+   - Comprueba con `get-signature-request` que ha quedado «Firma electrónica simple — Código de seguridad por correo electrónico».
 
    Guarda el `signature_request_id` y la `url`.
 2. **El navegador:**
@@ -231,7 +235,7 @@ Mira cada una de esas páginas antes de soltar el campo: la línea «El/la Traba
 3. **Abrir el borrador** en su `url` (`https://yousign.app/auth/workspace/requests/<id>`) y entrar a editar los documentos.
 4. **Subir los PDF:**
    - con `file_upload` al `input type=file` oculto de la página, con la ruta del fichero;
-   - primero el contrato y, si lo hay, el anexo;
+   - primero el CONTRATO y después el ANEXO DE CONTRATO;
    - deja que YouTrust termine de procesarlos.
 5. **Poner las firmas:**
    - ve a la página N−3 del contrato;
@@ -243,23 +247,24 @@ Mira cada una de esas páginas antes de soltar el campo: la línea «El/la Traba
    - Comprueba con una captura que el campo quedó dentro del hueco, sin pisar texto ni salirse del recuadro.
    - Si quedó mal, muévelo o bórralo y repite.
 
-   Repite en N−2, N−1 y N. Al final tienen que ser **4 campos de firma, uno por página**.
+   Repite en N−2, N−1 y N: en el contrato tienen que quedar **4 campos de firma, uno por página**.
+
+   Luego, en el ANEXO DE CONTRATO, un campo «Firma» abajo a la izquierda en **cada** página. Antes de enviar, cuenta: contrato 4 + anexo tantas como páginas tenga (normalmente 4 + 7 = 11).
 6. **Comprobar con el conector:** `get-signature-request`. Tiene que tener:
    - los documentos;
-   - un firmante, con su email y su móvil;
-   - la firma simple con SMS.
+   - los 2 documentos;
+   - un firmante, con su email;
+   - la firma simple con código por correo electrónico.
 7. **No envíes.** Termina con el informe, que lleva:
    - la `url` del borrador;
    - el nombre de la invitación;
-   - la persona, el email y el móvil (solo las 3 últimas cifras);
-   - las páginas donde quedó cada firma;
-   - una captura de cada una de las 4 páginas con su campo, guardada con `save_to_disk`, con sus rutas para que el chat principal pueda enseñarlas.
+   - la persona y el email;
+   - las páginas donde quedó cada firma, en el contrato y en el anexo;
+   - una captura de cada página con su campo, guardada con `save_to_disk`, con sus rutas para que el chat principal pueda enseñarlas.
 8. **Enviar:** solo en otra ejecución, con el «sí» explícito copiado (modo ENVIAR). Haz `get-signature-request` y luego `send-signature-request`.
 
 Los contratos **no están en la cola del ERP**, así que no se apuntan con `bot.js`. Si el contrato sí tiene un envío en la cola (por ejemplo, un finiquito), apúntalo como en el modo ENVIAR.
 
-> [!note] El código: SMS o correo
-> Diana mandó esa primera invitación con «Código de seguridad por correo electrónico». La regla de Camilo del 26/11 es SMS en todo, así que se usa SMS. Si Camilo dice otra cosa para los contratos, cambia este apartado.
 
 ### Otros PDF sueltos
 
