@@ -180,16 +180,53 @@ async function vista(quien = {}) {
       cambia: x.acciones.length > 0, fin_contrato: x.ficha.fin_contrato || null })),
     ...sinFicha.map(p => ({ ...p, acciones: ['No hay nadie en el ERP con ese documento'], cambia: false, sin_ficha: true })),
   ].sort((a, b) => b.fecha_baja.localeCompare(a.fecha_baja));
-  // Las bajas del ERP (plantilla propia, desde el 27/09) que no cubre ningún proceso del FIE.
-  const cubiertas = planes.map(x => ({ cid: x.ficha.id, p: x.proceso }));
-  const sinFie = (await repo.bajasDesde(null, DESDE)).filter(b => !cubiertas.some(c => c.cid === b.conductor_id
-    && c.p.fecha_baja <= (b.hasta || '9999-12-31') && (finEfectivo(c.p) || '9999-12-31') >= b.desde));
-  const ultimo = (await db.consulta(
-    `SELECT nombre, to_char(creado_at AT TIME ZONE 'Europe/Madrid', 'DD/MM/YYYY HH24:MI') AS cuando, count(*) OVER () AS total
-       FROM fichero_importado WHERE tipo = $1 ORDER BY creado_at DESC LIMIT 1`, [TIPO_FICHERO]).catch(() => ({ rows: [] }))).rows[0] || null;
+  const sinFie = await sinFieDe(planes);
+  const ultimo = await ultimoFichero();
   return {
     sinTabla: false, filas, sinFie, automatico: await automatico(), desde: DESDE, ultimo,
     porAplicar: filas.filter(f => f.cambia).length, puedeAplicar: await aus.puede(quien, aus.CLAVE_VALIDAR),
+  };
+}
+
+/** El proceso del FIE que cubre una baja del ERP: el que se solapa con ella (el más nuevo). */
+const cubre = (b, p) => p.fecha_baja <= (b.hasta || '9999-12-31') && (finEfectivo(p) || '9999-12-31') >= b.desde;
+
+/** Las bajas del ERP (plantilla propia, desde el 27/09) que no cubre ningún proceso del FIE. */
+async function sinFieDe(planes) {
+  return (await repo.bajasDesde(null, DESDE)).filter(b => !planes.some(x => x.ficha.id === b.conductor_id && cubre(b, x.proceso)));
+}
+
+async function ultimoFichero() {
+  return (await db.consulta(
+    `SELECT nombre, to_char(creado_at AT TIME ZONE 'Europe/Madrid', 'DD/MM/YYYY HH24:MI') AS cuando, count(*) OVER () AS total
+       FROM fichero_importado WHERE tipo = $1 ORDER BY creado_at DESC LIMIT 1`, [TIPO_FICHERO]).catch(() => ({ rows: [] }))).rows[0] || null;
+}
+
+/**
+ * Lo que la pestaña «Bajas médicas» enseña del FIE (30/11/2026, Camilo: «juntarlas»):
+ * cómo va el fichero y, para cada baja, lo que dice su proceso (contingencia,
+ * próxima revisión, de qué FIE) o que no sale en ninguno. Sin la tabla, null.
+ * → { automatico, ultimo, porAplicar, sinFicha, sinFie, de(baja) → { proceso } | { sinFie } | null }
+ */
+async function paraBajas() {
+  if (!await repo.hayTabla()) return null;
+  const { planes, sinFicha } = await cruce();
+  const porConductor = new Map();
+  for (const x of planes) {
+    if (x.fueraDeContrato) continue;
+    if (!porConductor.has(x.ficha.id)) porConductor.set(x.ficha.id, []);
+    porConductor.get(x.ficha.id).push(x.proceso);
+  }
+  const sinFie = new Set((await sinFieDe(planes)).map(b => b.id));
+  return {
+    automatico: await automatico(), ultimo: await ultimoFichero(), desde: DESDE,
+    porAplicar: planes.filter(x => x.acciones.length).length, sinFicha: sinFicha.length, sinFie: sinFie.size,
+    de(b) {
+      const p = (porConductor.get(String(b.conductor_id)) || []).filter(x => cubre(b, x))
+        .sort((x, y) => y.fecha_baja.localeCompare(x.fecha_baja))[0];
+      if (p) return { proceso: { contingencia: p.contingencia || null, revision: p.revision || null, registro: p.registro || null, fecha_baja: p.fecha_baja } };
+      return sinFie.has(String(b.id)) ? { sinFie: true } : null;
+    },
   };
 }
 
@@ -409,4 +446,4 @@ tareasProgramadas.registrar({
   },
 });
 
-module.exports = { vista, aplicar, importar, subir, leerBuzon, leerAhora, planear, texto, fechaDelFichero, DESDE };
+module.exports = { vista, paraBajas, aplicar, importar, subir, leerBuzon, leerAhora, planear, texto, fechaDelFichero, DESDE };

@@ -106,6 +106,14 @@ test('con la base: leer, la previa, aplicar (que enciende el automático) y el F
   assert.ok((await consulta(`SELECT count(*)::int n FROM baja_parte WHERE conductor_id = $1 AND origen = 'fie'`, [c.id])).rows[0].n >= 2);
   assert.equal((await srv.vista(quien)).automatico, true);
 
+  // En «Bajas médicas», que lleva el FIE dentro (30/11/2026): la baja trae la
+  // contingencia y la revisión de su proceso, aunque no la abriera el FIE.
+  const bajas = require('../modules/RRHH/bajas.service');
+  const l = await bajas.lista(quien);
+  const fila = l.filas.find(f => f.id === String(b.id));
+  assert.deepEqual([fila.contingencia, fila.fie.revision, fila.sinFie, l.fie.automatico, l.fie.sinFicha], ['comun', '2026-12-04', false, true, 1]);
+  assert.equal((await bajas.ficha(b.id, quien)).fieAutomatico, true);
+
   // El FIE siguiente trae el alta: se aplica solo.
   await srv.importar({ buffer: await fieDeMentira([{ registro: '20261126', ipf: '012345678Z', baja: '20261105', fin: '20261125' }]),
     nombre: 'FICHERO FIE TIBUS LUXURY 26-11-2026.xlsx' });

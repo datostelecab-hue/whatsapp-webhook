@@ -118,6 +118,18 @@ test/bajas-medicas.test.js
 - La lista: abiertas y cerradas en 60 días, cómo va cada una (en plazo, comprobar, fin previsto pasado, sin fecha prevista, con el alta) y los partes de los últimos 7 días. Cada baja se abre en un panel (la lista de Ausencias usa la dirección para sus fichas); desde una tarjeta, `/ausencias?vista=bajas&baja=ID`.
 - **Al empezar** (producción, 26/11/2026): 15 bajas abiertas de gente de alta, **ninguna con fecha prevista**: no nace ninguna tarjeta hasta que se apunten partes.
 
+### Bajas médicas y el FIE, en una sola pestaña (30/11/2026)
+
+Camilo, con el FIE ya aplicado: *«Este módulo no sobra, sabiendo que está ya el módulo de FIE?»*. Decidió **juntarlas**:
+- **El FIE es la fuente.** «Fichero FIE» deja de ser una pestaña. Es el botón principal de «Bajas médicas» y abre su lista en el mismo sitio; «Volver a las bajas» regresa. La dirección de antes, `/ausencias?vista=fie`, sigue abriéndolo.
+- **Cada baja trae lo de su proceso del FIE** (`fie.service.paraBajas`, el mismo cruce que la previa: el proceso de la misma persona que se solapa con la baja, el más nuevo):
+  - la **contingencia**, si ningún parte la trae. Antes solo se guardaba cuando el FIE abría la baja, y salía «—» en las que encontraba ya apuntadas;
+  - en el panel, la **próxima revisión** y de qué FIE es.
+- Lo que **no sale en ningún FIE** (plantilla propia desde el 27/09) lleva la marca «No sale en el FIE». Tiene su número arriba y su filtro («Fichero FIE»: las lleva el FIE / no salen / fuera del FIE, que es ETT o anteriores). No se toca sola.
+- Si la lleva el FIE y está en automático, la revisión pasada ya no dice «falta el parte», sino **«Revisión del dd/mm pasada: el FIE no trae nada nuevo»**. La tarjeta de las 08:00 lo explica igual.
+- **A mano, solo lo que el FIE no trae** (ETT, o una baja que aún no ha llegado): «Parte a mano» es un botón secundario, y en el panel los partes van bajo «A mano», sin botón principal. Si no coincide, manda el FIE.
+- Las notas de arriba dicen cómo va el FIE: automático o en previa, el último fichero, los procesos por aplicar y los que no casan con nadie.
+
 ## El fichero FIE de la gestoría (db/312, 27/11/2026)
 
 Camilo: *«este es el fichero FIE el cual nos pasa la gestoría todos los días, en el cual nos dice quién verdaderamente está de baja médica, la fecha de baja y la fecha de alta (…) si alguien en Telecab pone la fecha de alta y de baja de una baja médica que no coincide con el Excel de la gestoría, este Excel lo corrige ya que es lo legal (…) la verificación empieza desde el 27 de septiembre»*.
@@ -126,7 +138,7 @@ Camilo: *«este es el fichero FIE el cual nos pasa la gestoría todos los días,
 modules/RRHH/fie.js           leer el Excel (puro): columnas por su cabecera
 modules/RRHH/fie.service.js   el buzón, importar, el plan, la previa y aplicar
 modules/RRHH/fie.repo.js      el SQL (fie_proceso)
-public/assets/js/vistas/RRHH/fie.js   la pestaña «Fichero FIE»
+public/assets/js/vistas/RRHH/fie.js   el «Fichero FIE» (dentro de «Bajas médicas» desde el 30/11)
 test/fie.test.js
 ```
 
@@ -161,7 +173,7 @@ test/fie.test.js
   - hasta que alguien con la llave de validar ausencias pulsa **«Aplicar»**, la pestaña solo enseña lo que cambiaría;
   - el primer «Aplicar» enciende `fie_automatico` (config_app), y desde entonces cada FIE nuevo se aplica solo en la vuelta de cada hora;
   - un proceso que falla queda «Error», con el porqué, y se vuelve a intentar.
-- **Quién lo ve**: la pestaña «Fichero FIE» de Ausencias, solo con la llave `/ausencias/validar` (datos de salud). La lectura automática no corre en modo pruebas.
+- **Quién lo ve**: el botón «Fichero FIE» de «Bajas médicas» (era una pestaña hasta el 30/11), solo con la llave `/ausencias/validar` (datos de salud). La lectura automática no corre en modo pruebas.
 - **La primera vuelta en producción** (27/11, 19:00): **36 ficheros** (del 29/09 al 27/11), **87 procesos de 70 personas**. En la previa: 54 con cambios, 31 que ya cuadran, 2 documentos sin ficha y 10 bajas del ERP sin FIE. Las 16 «reabrir» son de gente que sigue en la empresa y no ha tenido horas desde su «alta» del ERP (en 10 de ellas, ese «alta» era el fin previsto).
 - **Comprobado el 27/11 en solo lectura** con el FIE de ese día (8 procesos, todos con ficha). Saldrían:
   - 1 que ya cuadra;

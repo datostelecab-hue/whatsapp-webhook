@@ -8,7 +8,10 @@
 // reincorporación y se avisa a planificación».
 //
 // Camilo, 26/11/2026: a mano hasta que llegue el fichero del INSS (que meterá
-// los mismos partes, `origen` 'fie'); con el alta, vuelve AL DÍA SIGUIENTE (la
+// los mismos partes, `origen` 'fie'). Desde el 27/11 llega (el FIE de la
+// gestoría, db/312) y desde el 30/11 la pestaña es UNA con él (Camilo:
+// «juntarlas»): cada baja enseña lo que dice su proceso del FIE o que no sale en
+// ninguno; a mano solo lo que el FIE no trae. Con el alta, vuelve AL DÍA SIGUIENTE (la
 // baja de su ficha se cierra el día del alta); los apunta quien valida
 // ausencias; el aviso, al área de Planificación.
 //
@@ -58,11 +61,17 @@ const diana = async () => ((await organizacion.quienes('ausencias_validar', { co
 
 async function exigirTabla() { if (!await repo.hayTabla()) throw error('Falta aplicar la migración 303'); }
 
-/** Cómo va una baja: en plazo, toca revisar (fin previsto cerca o pasado sin parte), o de alta. */
-function estadoDe(b, hoy, cal) {
+/**
+ * Cómo va una baja: en plazo, toca revisar (fin previsto cerca o pasado sin parte), o de alta.
+ * Si la lleva el FIE (`conFie`), lo que falta no es un parte a mano: es que el FIE traiga la prórroga o el alta.
+ */
+function estadoDe(b, hoy, cal, conFie = false) {
   if (b.hasta) return { clave: 'alta', etiqueta: `Alta: vuelve el ${dmy(calendario.sumarDias(b.hasta, 1))}`, tono: 'green' };
   if (!b.prevista) return { clave: 'sin_prevista', etiqueta: 'Sin fecha prevista', tono: 'muted' };
-  if (b.prevista < hoy) return { clave: 'vencida', etiqueta: `Fin previsto pasado (${dmy(b.prevista)}): falta el parte`, tono: 'red' };
+  if (b.prevista < hoy) {
+    return { clave: 'vencida', tono: 'red',
+      etiqueta: conFie ? `Revisión del ${dmy(b.prevista)} pasada: el FIE no trae nada nuevo` : `Fin previsto pasado (${dmy(b.prevista)}): falta el parte` };
+  }
   if (cal.diasHabilesEntre(hoy, b.prevista) <= AVISO_DIAS) return { clave: 'revisar', etiqueta: `Comprobar prórroga o alta (${dmy(b.prevista)})`, tono: 'warn' };
   return { clave: 'en_plazo', etiqueta: `Hasta el ${dmy(b.prevista)} (previsto)`, tono: 'azul' };
 }
@@ -73,16 +82,32 @@ async function lista(quien) {
   if (!await repo.hayTabla()) return { filas: [], sinTabla: true, ...base };
   const hoy = calendario.hoy();
   const cal = await calendario.de('madrid');
-  const filas = (await repo.lista()).map(b => ({ ...b, dias: diasEntre(b.desde, b.hasta || hoy) + 1, estado: estadoDe(b, hoy, cal) }));
-  return { filas, recientes: await repo.recientes(7), ...base };
+  const fie = await delFie();
+  const filas = (await repo.lista()).map(b => conElFie(b, fie, hoy, cal));
+  return { filas, recientes: await repo.recientes(7), fie: fie && { automatico: fie.automatico, ultimo: fie.ultimo, desde: fie.desde,
+    porAplicar: fie.porAplicar, sinFicha: fie.sinFicha, sinFie: fie.sinFie }, ...base };
+}
+
+/** Lo del FIE para estas bajas (o null si aún no hay FIE o falla: la lista sale igual). */
+async function delFie() {
+  return require('./fie.service').paraBajas().catch(e => { console.error('⚠️ [Bajas] el FIE:', e.message); return null; });
+}
+
+/** La baja con lo que dice su FIE: la contingencia (si no la trae ningún parte), la revisión y si no sale en ninguno. */
+function conElFie(b, fie, hoy, cal) {
+  const f = fie ? fie.de(b) : null;
+  const p = f && f.proceso;
+  return { ...b, contingencia: b.contingencia || (p && p.contingencia) || null,
+    fie: p ? { revision: p.revision, registro: p.registro } : null, sinFie: !!(f && f.sinFie),
+    dias: diasEntre(b.desde, b.hasta || hoy) + 1, estado: estadoDe(b, hoy, cal, !!(p && fie.automatico)) };
 }
 
 async function ficha(id, quien) {
   await exigir(quien, aus.CLAVE_VER);
   const b = await repo.situacion(null, String(id));
   if (!b) throw error('No existe esa baja', 404);
-  const hoy = calendario.hoy();
-  return { ...b, dias: diasEntre(b.desde, b.hasta || hoy) + 1, estado: estadoDe(b, hoy, await calendario.de('madrid')),
+  const fie = await delFie();
+  return { ...conElFie(b, fie, calendario.hoy(), await calendario.de('madrid')), fieAutomatico: !!(fie && fie.automatico),
     vuelve: b.hasta ? calendario.sumarDias(b.hasta, 1) : null, historia: await repo.partesDe(b.id) };
 }
 
@@ -227,7 +252,7 @@ async function revisar({ cli = null, hoy = calendario.hoy() } = {}) {
       const t = await tablero.nacer(cli, {
         tipo: TARJETA_REVISAR, origenId: b.id, sensible: true, enlace: `/ausencias?vista=bajas&baja=${encodeURIComponent(b.id)}`,
         titulo: `Comprobar si hay prórroga o alta: ${b.nombre} (fin previsto ${dmy(b.prevista)})`,
-        descripcion: 'Su parte dice que la baja acaba ese día. Mira si llega la confirmación (apúntala y la fecha prevista cambia) o el alta (apúntala y se avisa a Planificación).',
+        descripcion: 'Su parte dice que la baja acaba ese día. Si lleva el fichero FIE, la confirmación o el alta entran solas cuando llegue el FIE siguiente; si no, apúntala (la confirmación cambia la fecha prevista; el alta avisa a Planificación).',
         responsableId: responsable, plazoDias: b.prevista > hoy ? cal.diasHabilesEntre(hoy, b.prevista) : 0,
       });
       if (t.nueva) nacidas++;

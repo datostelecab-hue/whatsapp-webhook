@@ -18,7 +18,7 @@ const SITUACION = `
          to_char(h.hasta_previsto, 'YYYY-MM-DD') AS prevista, h.motivo,
          (SELECT count(*)::int FROM baja_parte p WHERE p.situacion_id = h.id AND p.anulado_at IS NULL) AS partes,
          (SELECT p.contingencia FROM baja_parte p WHERE p.situacion_id = h.id AND p.anulado_at IS NULL AND p.contingencia IS NOT NULL ORDER BY p.id LIMIT 1) AS contingencia,
-         (SELECT json_build_object('tipo', p.tipo, 'fecha', to_char(p.fecha, 'YYYY-MM-DD'))
+         (SELECT json_build_object('tipo', p.tipo, 'fecha', to_char(p.fecha, 'YYYY-MM-DD'), 'origen', p.origen)
             FROM baja_parte p WHERE p.situacion_id = h.id AND p.anulado_at IS NULL ORDER BY p.fecha DESC, p.id DESC LIMIT 1) AS ultimo
     FROM conductor_estado_hist h
     JOIN conductor c ON c.id = h.conductor_id

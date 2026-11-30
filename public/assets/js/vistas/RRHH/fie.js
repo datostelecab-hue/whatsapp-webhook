@@ -1,4 +1,6 @@
-// modules/RRHH/vistas/ausencias.ejs — la pestaña «Fichero FIE» (db/312, 27/11/2026).
+// modules/RRHH/vistas/ausencias.ejs — el «Fichero FIE» (db/312, 27/11/2026). Desde
+// el 30/11/2026 no es una pestaña: se abre desde «Bajas médicas» (bajas.js) y
+// «Volver a las bajas» regresa.
 //
 // El fichero FIE que manda la gestoría cada día (lo legal: quién está de baja
 // médica, desde cuándo y hasta cuándo). Llega a datos@telecab.es y se lee cada
@@ -15,9 +17,10 @@
   };
   const est = f => ESTADOS[f.sin_ficha ? 'sin_ficha' : f.estado] || [f.estado, 'muted'];
   const PUEDE = !!Casa.datos().puedeValidar;
-  let lista = null, EXTRA = {};
+  let lista = null, EXTRA = {}, VOLVER = null;
 
-  function montar() {
+  function montar({ volver = null } = {}) {
+    if (volver) VOLVER = volver;
     if (lista) return lista.recargar();
     lista = Listado.montar({
       raiz: '#au-fie',
@@ -64,11 +67,14 @@
         { id: 'abierta', etiqueta: 'Baja', textoTodos: 'Abiertas y con alta', opciones: [{ valor: 'si', texto: 'Sin alta' }, { valor: 'no', texto: 'Con alta' }],
           pasa: (f, v) => (v === 'si' ? !f.fecha_fin || f.alta_anulada : !!f.fecha_fin && !f.alta_anulada) },
       ],
-      acciones: PUEDE ? [
-        { texto: 'Aplicar', icono: 'fa-check-double', onClick: lst => aplicar(lst) },
+      acciones: [
+        ...(PUEDE ? [{ texto: 'Aplicar', icono: 'fa-check-double', onClick: lst => aplicar(lst) }] : []),
+        { texto: 'Volver a las bajas', icono: 'fa-arrow-left', principal: false, onClick: () => VOLVER && VOLVER() },
+        ...(PUEDE ? [
         { texto: 'Leer el buzón ahora', icono: 'fa-envelope', principal: false, onClick: lst => leer(lst) },
         { texto: 'Subir un FIE', icono: 'fa-file-arrow-up', principal: false, onClick: lst => subir(lst) },
-      ] : [],
+        ] : []),
+      ],
       columnas: [
         { titulo: 'Persona', valor: f => f.nombre_erp || f.nombre, clase: 'font-semibold',
           pinta: (v, f) => esc(v) + (f.nombre_erp && f.nombre && f.nombre_erp !== f.nombre ? `<span class="block text-xs font-normal text-telecab-muted">En el FIE: ${esc(f.nombre)}</span>` : '') },
