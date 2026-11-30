@@ -126,6 +126,12 @@
       cuerpo = (d.lista || []).length
         ? `<ul class="text-sm space-y-1">${d.lista.map(x => `<li><b>${esc(cap(x.gravedad || ''))}</b> · ${esc(x.falta || '')} · ${esc(dmyE(x.fecha))} · ${esc(EXP_SAN[x.estado] || x.estado)}${x.medida ? ` · ${esc(x.medida)}${x.dias ? ` (${x.dias} días)` : ''}` : ''}${x.suspension_desde ? ` · suspensión del ${esc(dmyE(x.suspension_desde))} al ${esc(dmyE(x.suspension_hasta))}` : ''}</li>`).join('')}</ul>`
         : vacio('Sin faltas ni sanciones.');
+    } else if (s.id === 'multas') {
+      // Las multas atribuidas (ítem 9 con el 10, db/313): número, importe y cada una por fecha.
+      cuerpo = (d.lista || []).length
+        ? `<p class="text-sm">${esc(String(d.numero))} ${d.numero === 1 ? 'multa' : 'multas'}, ${esc(eur(d.importe))} en total.</p>
+           <ul class="text-sm space-y-1 mt-1">${d.lista.map(x => `<li>${esc(dmyE(x.infraccion))} · ${esc(x.organismo)} · ${esc(x.matricula)} · ${esc(eur(x.importe))}${x.resultado === 'descarte' ? ' · por descarte' : ''}</li>`).join('')}</ul>`
+        : vacio('Sin multas.');
     } else if (s.id === 'firmas') {
       cuerpo = (d.lista || []).length
         ? `<ul class="text-sm space-y-1">${d.lista.map(x => `<li>${esc(x.titulo || x.tipo)} · ${esc(x.estado)} · ${esc(dmyE(x.enviado || x.creado))}</li>`).join('')}</ul>`

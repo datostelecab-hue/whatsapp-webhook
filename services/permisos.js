@@ -304,6 +304,15 @@ const CATALOGO = [
     // Ver modules/Administracion/avisoEfectivo.service.js.
     { clave: '/avisos/efectivo', etiqueta: 'Aviso · efectivo activo sin entregar nunca', manual: true },
   ] },
+  { grupo: 'Administración', items: [
+    // LAS MULTAS (ítems 10 y 11, db/313, 30/11/2026). Mirar es de Daiane, Ignacio
+    // y Diana; las otras dos NO son `escribir`: Ignacio decide las escaladas por
+    // POST sin la de gestionar, y cada acción la comprueba el servicio.
+    { clave: '/multas', etiqueta: 'Multas (ver el listado)', manual: true, hijos: [
+      { clave: '/multas/gestionar', etiqueta: 'Multas · subir, identificar, escalar y anular', manual: true },
+      { clave: '/multas/escalado', etiqueta: 'Multas · decidir las escaladas', manual: true },
+    ] },
+  ] },
   { grupo: 'Puertas', items: [
     // ESTO NO ES UNA PANTALLA: es abrir la puerta de un coche por WhatsApp.
     // Nace apagado para TODO el mundo, incluidos los roles que llevan el

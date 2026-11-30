@@ -423,6 +423,8 @@ app.use('/inventario', require('./modules/Vehiculos/inventario.controller'));
 // La revisión de las fotos del portal (db/282): cada lote contra el anterior del mismo coche.
 // El envío a firma por YouTrust (módulo 6 del plan de RR. HH., db/293).
 app.use('/firmas', require('./modules/RRHH/firmas.controller'));
+// Las multas: subirlas, la sugerencia de conductor y la escalada (ítems 10 y 11, db/313).
+app.use('/multas', require('./modules/Administracion/multas.controller'));
 // Los comunicados a la plantilla, con su «Lo he leído» en el portal (módulos 6 y 9, db/305).
 app.use('/comunicados', require('./modules/RRHH/comunicados.controller'));
 // El SMS certificado de Mensatek, con su certificado en el expediente (módulo 9, db/306).

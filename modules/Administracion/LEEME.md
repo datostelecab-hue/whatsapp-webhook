@@ -11,6 +11,10 @@ una deuda con la empresa, y aquí se lleva.
 /recaudacion/api/cierre/*         lo que dice BOLT, calculado y congelado
 ```
 
+## Las multas (ítems 10 y 11, db/313)
+
+`/multas`: `multas.controller.js`, `multas.service.js`, `multas.repo.js` y `multas.sugerencia.js` (quién llevaba el coche: BOLT, cuadrante y fichaje). Ver `docs/modulos/Multas.md`.
+
 ## Las piezas
 
 ```

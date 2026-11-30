@@ -76,6 +76,12 @@ const SECCIONES = [
     },
   },
   {
+    // LAS MULTAS (ítem 9, segunda parte, con el 10; db/313): las atribuidas,
+    // con su número y su importe. Solo constancia: no descuenta nada.
+    id: 'multas', titulo: 'Multas de tráfico', llave: '/multas', enlace: () => '/multas',
+    async leer(id) { return require('../Administracion/multas.repo').deConductor(id); },
+  },
+  {
     id: 'firmas', titulo: 'Cartas y documentos a firma', llave: '/firmas', enlace: () => '/firmas',
     async leer(id) {
       if (!await existe('firma_envio')) return { lista: [] };

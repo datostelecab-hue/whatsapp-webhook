@@ -166,6 +166,7 @@ const GRUPOS = [
   { id: 'nomina', etiqueta: 'Nómina', es: /^(nomina_|gestoria_proforma$)/ },
   { id: 'firmas', etiqueta: 'Firmas y cartas', es: /^(firma_|comunicaciones_)/ },
   { id: 'sanciones', etiqueta: 'Sanciones', es: /^sancion_/ },
+  { id: 'multas', etiqueta: 'Multas', es: /^multa_/ },
   { id: 'salidas', etiqueta: 'Salidas y finiquitos', es: /^(salida_|finiquito_)/ },
   { id: 'comunicados', etiqueta: 'Comunicados', es: /^comunicado_/ },
   { id: 'j', etiqueta: 'J y −J', es: /^(j_|menos_j|km_)/ },

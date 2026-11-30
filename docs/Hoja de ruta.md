@@ -278,7 +278,8 @@ Orden de lo que queda: A7, A8 y A9 hechas el 16/11/2026, a prueba en sus ramas. 
   - **qué firma electrónica**: simple, con código por email o por el portal, o un proveedor de firma avanzada.
 
 ### 9. Historial del conductor (M, en dos partes)
-- **✔ Primera parte (27/11/2026)**: el expediente de RR. HH. de la ficha de Plantilla. Cada bloque va con su llave: faltas y sanciones (con su gravedad y su medida), «Todo lo que se le ha comunicado», ausencias y bajas, nómina por meses… Ver [[Conductores#El expediente de RR. HH. (26/11/2026)]]. **Falta la segunda parte: las multas, con el ítem 10.**
+- **✔ Primera parte (27/11/2026)**: el expediente de RR. HH. de la ficha de Plantilla. Cada bloque va con su llave: faltas y sanciones (con su gravedad y su medida), «Todo lo que se le ha comunicado», ausencias y bajas, nómina por meses… Ver [[Conductores#El expediente de RR. HH. (26/11/2026)]].
+- **✔ Segunda parte (30/11/2026, db/313)**: la sección «Multas de tráfico» del expediente, con el número, el importe y cada multa atribuida. Ver [[Multas]]. **El ítem 9 está completo.**
 - **Hay:** la ficha 360, con el hueco «Multas y sanciones de tráfico» reservado, y la regla de reincidencia del convenio.
 - **Entregas:** las sanciones (y su acumulado) al acabar el 5; las multas (número e importe) con el 10.
 - **Choca:** toda la ficha sale con la llave `/plantilla`, sin permiso por bloque; hoy «sanción» en la ficha son los excesos de velocidad (no entran: el ítem habla de las sanciones del 5 y las multas del 10).
@@ -287,6 +288,7 @@ Orden de lo que queda: A7, A8 y A9 hechas el 16/11/2026, a prueba en sus ramas. 
 ## Fase 2 — Administración
 
 ### 10. Multas (L) y 11. Sugerencia de conductor (M)
+- **✔ Hechos el 30/11/2026 (db/313)**: ver [[Multas]]. Decidido por Camilo: Daiane las sube a mano; propone con BOLT, el cuadrante y el fichaje del turno; el titular por descarte es el planificado en ese turno; solo constancia, sin descuento. Queda leer el correo de Angie más adelante.
 - **Hay:**
   - tres formas de «matrícula + hora → conductor»:
     - Sanciones: BOLT, y resuelve la cuenta prestada.

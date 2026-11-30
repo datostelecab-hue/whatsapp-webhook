@@ -48,6 +48,7 @@ Dos documentos anteriores al vault, que siguen siendo la referencia buena y los 
 
 ## Los módulos — lo que se ve y se usa
 
+- **[[Multas]]** — /multas (ítems 10 y 11 de la hoja de ruta, db/313, 30/11/2026): Daiane sube cada multa, el ERP propone el conductor cruzando BOLT, el cuadrante y el fichaje (dudosa en un cambio de turno), con plazos hábiles y aviso; si no se puede identificar, Ignacio la decide o la atribuye por descarte al planificado. Solo constancia, en el expediente del conductor.
 - **[[Administracion]]** — Hoy este módulo es, en la práctica, recaudación: el dinero que el conductor debe a la casa. Desde el 16/10/2026 también lo que pagan por transferencia, con su ID (db/208).
 - **[[Banco de KM]]** — Los km fuera de BOLT de cada conductor en la semana contra su límite (17,5 km por día que le toca o que sale), y de quién son los de cada matrícula.
 - **[[Auditoria de flota]]** — Compara los kilómetros que hizo el coche con lo que ese coche facturó en BOLT, y reparte cada metro según en qué estado estaba el conductor cuando lo recorrió.

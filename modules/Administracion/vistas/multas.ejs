@@ -1,0 +1,12 @@
+<%#
+  LAS MULTAS (ítems 10 y 11 de la hoja de ruta, db/313, 30/11/2026).
+  Daiane las sube y las identifica en plazo; el ERP propone el conductor con
+  BOLT, el cuadrante y el fichaje; si no puede, la escala a Ignacio.
+  El JavaScript, en /assets/js/vistas/Administracion/multas.js.
+%>
+
+<div id="modulo"></div>
+
+<script type="application/json" id="datos-servidor"><%- json({ puede: puede || {} }) %></script>
+<script src="<%= est('/assets/js/adjuntos.js') %>"></script>
+<script src="<%= est('/assets/js/vistas/Administracion/multas.js') %>"></script>
