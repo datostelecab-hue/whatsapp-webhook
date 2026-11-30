@@ -45,6 +45,14 @@ test('baja voluntaria: la causa se guarda, la carta entra en Firmas con sus huec
   const [c1] = await cartaDe(a.id);
   assert.deepEqual([c1.tipo, c1.origen, c1.estado, c1.detalle.preaviso, c1.detalle.dni], ['baja_voluntaria', 'baja', 'borrador', '10', '00000001T']);
   assert.match(c1.detalle.ultimoDia, /de \d{4}\.$/);
+  // La plantilla oficial (30/11/2026): Madrid y la fecha de la carta; quien la recibe, de Parámetros; la de efectos, no.
+  assert.equal(c1.detalle.lugar, 'Madrid');
+  assert.match(c1.detalle.recibeFecha, /^\d{2}\/\d{2}\/\d{4}$/);
+  assert.ok(c1.detalle.mes && c1.detalle.ano && c1.detalle.dia);
+  assert.equal(c1.detalle.efectosDia, undefined);
+  const firmas = require('../modules/RRHH/firmas.service');
+  const viejo = await firmas.paraPlantilla({ tipo: 'baja_voluntaria', detalle: { dni: 'X', comunicada: '2026-11-03' } });
+  assert.deepEqual([viejo.dia, viejo.mes, viejo.ano, viejo.recibeFecha], ['3', 'noviembre', '2026', '03/11/2026']);
   // Sale con la plantilla, sin PDF ni móvil: Diana la aprueba con el email y el DNI de la ficha.
   await firmas.aprobar(c1.id, {}, D);
   const pend = (await firmas.delBot.pendientes()).find(x => x.id === c1.id);

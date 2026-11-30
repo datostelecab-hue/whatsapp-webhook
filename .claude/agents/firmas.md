@@ -79,10 +79,17 @@ Los textos de los huecos te los da `pendientes` en `huecos`, con la etiqueta exa
 | Plantilla | templateId | Firmante (placeholder_label) | Huecos |
 | --- | --- | --- | --- |
 | Comunicación al trabajador (horas de la semana) | `4dd646df-3e2d-455a-b363-664b032c446c` | Conductor | Incidencias, Total |
-| Carta de baja voluntaria | `7b79d63e-c1a8-4794-8de0-2bf85539c3d2` | Trabajador | DNI, Fecha, Preaviso, Ultimo dia, DNI pie |
+| Carta de baja voluntaria (plantilla oficial, 30/11/2026) | `7b79d63e-c1a8-4794-8de0-2bf85539c3d2` | Trabajador | DNI, DNI pie, Lugar, Dia, Mes, Ano, Recibe nombre, Recibe cargo, Recibe fecha, Efectos dia, Efectos mes, Efectos ano |
 | Carta de incorporación | `24eebfef-409f-4816-b4fd-9505a9f0f2e1` | Trabajador | DNI, Fecha, Fecha de incorporacion |
 | Documento informativo del contrato | `33e44e87-9e62-49e3-adfe-baad91ffe005` | Trabajador | DNI, Tipo de relacion, Fecha de inicio, Dia, Mes, Ano |
 | Carta de sanción | `f63c8d2b-b9c2-405d-ab75-34749d1a6aaf` | Trabajador | Fecha, Hechos, Calificación, Sanción |
+
+**La fecha de efectos de la baja voluntaria no la pone el ERP** (Camilo, 30/11/2026: *«que Diana le diga al agente la fecha»*). `pendientes` la trae en `preguntar` («Efectos dia», «Efectos mes», «Efectos ano»). Si no te la han dado en el encargo, **no crees ese borrador**: di en el informe que hace falta que Diana diga la fecha de efectos de esa persona. Con la fecha, rellena:
+- «Efectos dia»: el día con dos cifras;
+- «Efectos mes»: el mes con dos cifras;
+- «Efectos ano»: el año con cuatro cifras.
+
+Por ejemplo, el 05/12/2026 se rellena «05», «12» y «2026».
 
 Si `pendientes` trae una plantilla que no está en esta tabla, o una etiqueta que no reconoces, llama antes a `search-templates`. Te da las etiquetas reales de los firmantes y los huecos. **No inventes** ni ids ni etiquetas.
 

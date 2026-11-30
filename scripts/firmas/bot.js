@@ -48,16 +48,22 @@ function opciones(args) {
   switch (orden) {
     case 'pendientes': {
       const lista = await firmas.delBot.pendientes();
-      r = lista.map(f => {
+      r = [];
+      for (const f of lista) {
         const como = firmas.comoSe(f);
-        return { id: f.id, documento: f.titulo, tipo: f.tipo, firmante: f.firmante_nombre,
+        // El detalle con lo que pone el ERP (la baja voluntaria completa sus huecos, 30/11/2026).
+        f.detalle = await firmas.paraPlantilla(f);
+        const preguntar = Object.entries(como.preguntar || {}).filter(([campo]) => !f.detalle[como.huecos[campo]]).map(([campo, que]) => `${campo} (${que})`);
+        r.push({ id: f.id, documento: f.titulo, tipo: f.tipo, firmante: f.firmante_nombre,
           nombre: f.nombre_pila, apellidos: f.apellidos, email: f.firmante_email,
           movil: como.sms ? f.firmante_movil : '(sin SMS)', pdfs: como.plantilla ? `(plantilla «${como.plantilla}»)` : f.documentos,
           // La plantilla de YouTrust (create-signature-request-from-template) y el texto de cada hueco.
           ...(como.plantilla && f.detalle ? { plantilla: como.plantilla, plantillaId: como.plantillaId, workspaceId: como.workspaceId,
             huecos: Object.fromEntries(Object.entries(como.huecos || {}).map(([campo, clave]) => [campo, f.detalle[clave]])) } : {}),
-          aprobado: `${f.aprobado} por ${f.aprobado_por_nombre}` };
-      });
+          // Lo que NO pone el ERP y hay que preguntar antes de mandarla (la fecha de efectos de la baja: Diana).
+          ...(preguntar.length ? { preguntar } : {}),
+          aprobado: `${f.aprobado} por ${f.aprobado_por_nombre}` });
+      }
       break;
     }
     case 'enviados': {

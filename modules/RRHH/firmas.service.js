@@ -66,10 +66,19 @@ const COMO = {
   // La carta de BAJA VOLUNTARIA (db/297, 26/11/2026): la plantilla de YouTrust
   // «Carta de baja voluntaria», firmante «Trabajador», con código por SMS
   // (Camilo, 26/11/2026: «que sean todos con SMS certificado»).
+  // Desde el 30/11/2026, la PLANTILLA OFICIAL de la empresa («Formato general de
+  // baja voluntaria», Camilo): el DNI dos veces, «En Madrid, a <día> de <mes> de
+  // <año>» (la fecha de la carta), el recuadro «Recibido por la empresa» (nombre,
+  // cargo y fecha, en Parámetros; sin firma) y «con efectos desde el día
+  // __/__/____», que NO pone el ERP: Diana se lo dice a quien la manda (Camilo).
   baja_voluntaria: {
     plantilla: 'Carta de baja voluntaria', sms: true,
     plantillaId: '7b79d63e-c1a8-4794-8de0-2bf85539c3d2', workspaceId: WORKSPACE,
-    huecos: { DNI: 'dni', Fecha: 'fecha', Preaviso: 'preaviso', 'Ultimo dia': 'ultimoDia', 'DNI pie': 'dni' },
+    huecos: { DNI: 'dni', 'DNI pie': 'dni', Lugar: 'lugar', Dia: 'dia', Mes: 'mes', Ano: 'ano',
+      'Recibe nombre': 'recibeNombre', 'Recibe cargo': 'recibeCargo', 'Recibe fecha': 'recibeFecha',
+      'Efectos dia': 'efectosDia', 'Efectos mes': 'efectosMes', 'Efectos ano': 'efectosAno' },
+    // Los que tiene que decir una persona al mandarla (no salen del ERP).
+    preguntar: { 'Efectos dia': 'el día', 'Efectos mes': 'el mes', 'Efectos ano': 'el año' },
   },
   // La CARTA DE INCORPORACIÓN (módulo 8, db/304, 26/11/2026): el conductor
   // confirma por firma su fecha de incorporación. Plantilla de YouTrust
@@ -211,6 +220,36 @@ async function desdeSancion(cli, { sancionId, conductorId, tipo, titulo, detalle
  * DNI, el día en que la comunicó, los días de preaviso hasta su último día y
  * ese último día. Una por persona y último día. No lanza: la baja ya está dada.
  */
+const MESES_CARTA = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+/**
+ * Los huecos de la PLANTILLA OFICIAL de baja voluntaria (30/11/2026) que pone el
+ * ERP: el lugar, el día, el mes y el año de la carta, y quién la recibe en la
+ * empresa (Parámetros). Sirve también para las que ya estaban en la cola con la
+ * carta de antes: se completan desde el día en que la comunicó.
+ */
+async function huecosBajaOficial(detalle = {}) {
+  const d = { ...detalle };
+  const dia = /^\d{4}-\d{2}-\d{2}$/.test(String(d.comunicada || '')) ? d.comunicada
+    : new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
+  const parametros = require('../../services/parametros');
+  const [lugar, nombre, cargo] = await Promise.all(['firmas.baja_lugar', 'firmas.baja_recibe_nombre', 'firmas.baja_recibe_cargo']
+    .map(k => parametros.valor(k).catch(() => '')));
+  if (d.lugar == null) d.lugar = lugar || 'Madrid';
+  if (d.dia == null) d.dia = String(Number(dia.slice(8, 10)));
+  if (d.mes == null) d.mes = MESES_CARTA[Number(dia.slice(5, 7)) - 1];
+  if (d.ano == null) d.ano = dia.slice(0, 4);
+  if (d.recibeNombre == null) d.recibeNombre = nombre || '';
+  if (d.recibeCargo == null) d.recibeCargo = cargo || '';
+  if (d.recibeFecha == null) d.recibeFecha = dia.split('-').reverse().join('/');
+  return d;
+}
+
+/** El detalle con el que se rellena la plantilla de un envío (lo que usa el Bot telecab). */
+async function paraPlantilla(f) {
+  return f && f.tipo === 'baja_voluntaria' ? huecosBajaOficial(f.detalle || {}) : (f && f.detalle) || {};
+}
+
 async function desdeBajaVoluntaria({ conductorId, ultimoDia, comunicada, creadoPor = null }) {
   try {
     if (!await repo.hayTabla()) return null;
@@ -218,8 +257,9 @@ async function desdeBajaVoluntaria({ conductorId, ultimoDia, comunicada, creadoP
     const firmante = await repo.firmanteDe(Number(conductorId));
     if (!firmante) return null;
     const dias = Math.round((Date.parse(`${ultimoDia}T12:00:00Z`) - Date.parse(`${comunicada}T12:00:00Z`)) / 86400000);
-    const detalle = { dni: firmante.dni || '', fecha: diaLargo(comunicada), preaviso: String(Math.max(0, dias)),
-      ultimoDia: `${diaLargo(ultimoDia)}.`, comunicada, ultimo: ultimoDia };
+    // Lo de la carta de antes (fecha, preaviso, último día) se guarda igual: es lo que pasó.
+    const detalle = await huecosBajaOficial({ dni: firmante.dni || '', fecha: diaLargo(comunicada), preaviso: String(Math.max(0, dias)),
+      ultimoDia: `${diaLargo(ultimoDia)}.`, comunicada, ultimo: ultimoDia });
     const titulo = `Carta de baja voluntaria: ${firmante.nombre} (último día ${ultimoDia.split('-').reverse().join('/')})`;
     const faltan = [!emailValido(firmante.email) ? 'el email' : '', !firmante.dni ? 'el DNI' : '',
       !/^\+\d{8,15}$/.test(String(firmante.movil || '')) ? 'el móvil' : ''].filter(Boolean);
@@ -551,6 +591,6 @@ contadores.registrarFuente('firmas', {
 });
 
 module.exports = {
-  crear, desdeFiniquito, desdeSancion, desdeBajaVoluntaria, desdeAlta, alCancelarBaja, aprobar, aprobarVarias, comoSe, descartar, aBorrador, cerrar, lista, ficha, personas, puede, delBot,
+  crear, desdeFiniquito, desdeSancion, desdeBajaVoluntaria, paraPlantilla, huecosBajaOficial, desdeAlta, alCancelarBaja, aprobar, aprobarVarias, comoSe, descartar, aBorrador, cerrar, lista, ficha, personas, puede, delBot,
   TIPOS, ESTADOS, CLAVE_VER, CLAVE_APROBAR, DOC, FIRMADO,
 };

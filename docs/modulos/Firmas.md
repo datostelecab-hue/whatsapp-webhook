@@ -87,6 +87,20 @@ Camilo: *«Esta será la plantilla que mandaremos para baja voluntaria»*. Plant
 - **Si se cancela la baja programada**, la carta que aún no salió se descarta sola.
 - **Remitente**: el nombre de la organización, **TIBUS LUXURY SERVICES, S.L.** (Camilo, 26/11: todas las plantillas a nombre de Tibus Luxury).
 
+### La plantilla oficial (30/11/2026)
+
+Camilo: *«Esta es la plantilla oficial de baja empresa. Editemos eso en YouTrust para que la plantilla quede igual»* («Formato general de baja voluntaria»).
+
+- **El documento.** El Word oficial, pasado a PDF con el propio Word. Es una sola página tamaño carta, idéntica al Word. Sustituyó al de la plantilla con «Reemplazar el documento», y los campos se recolocaron en sus huecos.
+- **Lo que firma el trabajador.** Firma simple con código por SMS, bajo «Firma de la persona trabajadora». Su nombre lo pone YouTrust dos veces: en «D./D.ª» y en «Nombre:».
+- **Lo que pone el ERP** (`huecosBajaOficial`, también para las cartas que ya estaban en la cola):
+  - **DNI** y **DNI pie**;
+  - **Lugar**, «Madrid» (parámetro `firmas.baja_lugar`);
+  - **Dia**, **Mes** y **Ano** de la carta: el día en que comunicó la baja, con el mes en letra;
+  - el recuadro **«Recibido por la empresa»**, que va escrito y **sin firma** (Camilo): **Recibe nombre** y **Recibe cargo** salen de Parámetros (`firmas.baja_recibe_nombre`, «Diana Cerón», y `firmas.baja_recibe_cargo`, «Administración de personal y nómina»). **Recibe fecha** es la fecha de la carta.
+- **Lo que NO pone el ERP: la fecha de efectos.** Son tres huecos, «Efectos dia», «Efectos mes» y «Efectos ano», en «con efectos desde el día __/__/____». Camilo: *«que Diana le diga al agente la fecha»*. `bot.js pendientes` los da en `preguntar`, y quien manda la carta se los pide a Diana antes de crear el borrador.
+- La carta de antes (preaviso y último día) ya no se usa. Sus datos siguen en el detalle de cada envío, porque es lo que pasó.
+
 ## La carta de incorporación (db/304, 26/11/2026)
 
 Del módulo 8: *«el conductor confirma por firma digital su fecha de incorporación»*. Cada alta nueva de plantilla propia ([[Gestoria#La pestaña «Altas»: las altas nuevas ante la gestoría (módulo 8, db/304, 26/11/2026)]]) cuyo día aún no ha llegado mete su carta en la cola: tipo `incorporacion`, origen `alta`, con **DNI**, **Fecha** (la de hoy) y **Fecha de incorporacion** en `detalle`. Plantilla de YouTrust **«Carta de incorporación»** (`24eebfef-409f-4816-b4fd-9505a9f0f2e1`, creada el 26/11/2026), firmante «Trabajador», con código por SMS, a nombre de TIBUS LUXURY SERVICES, S.L. Hace falta el DNI, el email y el móvil de la ficha.

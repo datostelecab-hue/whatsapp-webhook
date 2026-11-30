@@ -134,6 +134,14 @@ const CATALOGO = [
     descripcion: 'A quién va el correo con las correcciones de la plantilla. Vacío, el correo se copia a mano.' },
   // EL SMS CERTIFICADO DE MENSATEK (módulo 9, db/306): los datos del emisor que
   // Mensatek pide en cada envío, el remitente y los días que se intenta entregar.
+  // LA CARTA DE BAJA VOLUNTARIA, plantilla oficial (30/11/2026): lo que pone el ERP.
+  { clave: 'firmas.baja_lugar', modulo: 'RR. HH.', item: 6, tipo: 'texto', max: 60, defecto: 'Madrid', usa: 'Firmas (modules/RRHH/firmas.service.js)',
+    etiqueta: 'Carta de baja voluntaria · lugar («En …, a … de … de …»)' },
+  { clave: 'firmas.baja_recibe_nombre', modulo: 'RR. HH.', item: 6, tipo: 'texto', max: 80, vacio: true, defecto: 'Diana Cerón', usa: 'Firmas (modules/RRHH/firmas.service.js)',
+    etiqueta: 'Carta de baja voluntaria · «Recibido por la empresa»: nombre',
+    descripcion: 'Quien recibe la carta en la empresa. Va escrito, sin firma.' },
+  { clave: 'firmas.baja_recibe_cargo', modulo: 'RR. HH.', item: 6, tipo: 'texto', max: 80, vacio: true, defecto: 'Administración de personal y nómina', usa: 'Firmas (modules/RRHH/firmas.service.js)',
+    etiqueta: 'Carta de baja voluntaria · «Recibido por la empresa»: cargo' },
   { clave: 'mensatek.contacto', modulo: 'RR. HH.', item: 9, tipo: 'texto', max: 120, defecto: 'TIBUS LUXURY SERVICES, S.L.', usa: 'SMS certificado (modules/RRHH/sms.service.js)',
     etiqueta: 'SMS certificado · nombre de la empresa que lo manda',
     descripcion: 'Sale en el certificado como emisor de la notificación.' },
