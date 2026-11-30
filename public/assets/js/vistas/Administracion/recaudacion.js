@@ -21,6 +21,11 @@
   // Madrid manda el descuento de nómina a «Descuentos en nómina» (db/298); Barcelona, como siempre.
   const MADRID = BASE === '/recaudacion';
   const SOLO_CUENTAS = !!DEL_SERVIDOR.soloCuentas;
+  // QUIÉN RECIBE EL EFECTIVO (ítem 12, db/314): cada cobro en mano lo lleva. Sin
+  // la lista (Barcelona, o sin la migración), el recibo sigue como antes.
+  const RECEPTORES = DEL_SERVIDOR.receptores || [];
+  const YO = DEL_SERVIDOR.yo ? String(DEL_SERVIDOR.yo) : null;
+  const comprobanteUrl = id => BASE + '/api/movimiento/' + encodeURIComponent(id) + '/comprobante';
   const sinFichaDe = x => !!(x && x.sinFicha) && !SOLO_CUENTAS;
   const TXT_FUERA = SOLO_CUENTAS ? 'cuenta desactivada' : 'ya no está';
 
@@ -547,6 +552,14 @@
               '</tbody></table>' +
           '</div>' +
 
+          (!esCambio && RECEPTORES.length
+            ? '<label class="block text-[11px] text-telecab-muted uppercase tracking-wide">Lo recibió' +
+                '<select data-receptor class="mt-1 w-full bg-telecab-dark border border-telecab-border rounded-lg px-3 py-2 text-sm text-telecab-text">' +
+                  '<option value="">Elige quién tiene el dinero en la mano…</option>' +
+                  RECEPTORES.map(r => '<option value="' + esc(r.id) + '"' + (r.id === YO ? ' selected' : '') + '>' +
+                    esc(r.nombre) + (r.suplente ? ' (suplente)' : '') + '</option>').join('') +
+                '</select></label>'
+            : '') +
           (esCambio
             ? '<p class="text-xs text-telecab-warn/90 bg-telecab-warn/5 border border-telecab-warn/30 rounded-lg px-3 py-2">' +
                 '<i class="fa-solid fa-circle-info mr-1"></i>Este dinero <b>sale de la caja</b> y se le suma a lo que debe, ' +
@@ -609,6 +622,12 @@
         aviso.classList.remove('hidden');
         return;
       }
+      const selReceptor = p.querySelector('[data-receptor]');
+      if (selReceptor && !selReceptor.value) {
+        aviso.textContent = 'Elige quién recibió el efectivo: un cobro no se apunta sin receptor.';
+        aviso.classList.remove('hidden');
+        return;
+      }
       const desglose = {};
       p.querySelectorAll('[data-den]').forEach(i => {
         const n = Math.max(0, Math.floor(Number(i.value) || 0));
@@ -624,10 +643,17 @@
             fecha: p.querySelector('[data-fecha]').value,
             tipo: esCambio ? 'cambio' : 'presencial', importe: (centimos / 100).toFixed(2), desglose,
             observacion: p.querySelector('[data-obs]').value,
+            recibidoPor: selReceptor ? selReceptor.value : undefined,
           }),
         });
         cerrar();
         Dialogo.hecho ? Dialogo.hecho((esCambio ? 'Cambio entregado: ' : 'Ingreso apuntado: ') + eur(r.importe)) : null;
+        // EL COMPROBANTE para el conductor (db/314): se ofrece al momento.
+        if (!esCambio && RECEPTORES.length && r.id) {
+          const ok = await Dialogo.confirmar({ titulo: 'Comprobante del cobro', si: 'Abrir el comprobante', no: 'Ahora no',
+            texto: 'El PDF para imprimir o enseñarle. También lo tiene en su portal, en «Mi efectivo».' });
+          if (ok) window.open(comprobanteUrl(r.id), '_blank', 'noopener');
+        }
         await cargar();
         if (fichaAbierta) await abrirFicha(fichaAbierta);
       } catch (e) {
@@ -899,6 +925,9 @@
                         : '') +
                       (m.observacion ? '<span class="text-xs text-telecab-muted">«' + esc(m.observacion) + '»</span>' : '') +
                       '<span class="text-[11px] text-telecab-muted/70">· ' + esc(m.quien) + '</span>' +
+                      (RECEPTORES.length && m.tipo === 'presencial' && !m.anulado
+                        ? '<a class="text-[11px] text-telecab-gold hover:underline" target="_blank" rel="noopener" href="' + esc(comprobanteUrl(m.id)) + '">comprobante</a>'
+                        : '') +
                       (m.anulado
                         ? '<span class="text-[11px] text-telecab-red">anulado por ' + esc(m.anuladoPor || '¿?') + ': «' + esc(m.anuladoMotivo) + '»</span>'
                         : m.tipo === 'remesa'

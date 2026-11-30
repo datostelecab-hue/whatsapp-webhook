@@ -189,7 +189,7 @@
   async function escalar(d, lst) {
     const v = await Dialogo.formulario('Escalar la multa', [
       { id: 'motivo', etiqueta: 'Por qué no se puede identificar', tipo: 'texto-largo', obligatorio: true, minimo: 5, max: 2000 },
-    ], { textoBoton: 'Escalar', nota: 'Le llega a Ignacio en su tablero. A Angie, que no tiene usuario, avísale por correo.' });
+    ], { textoBoton: 'Escalar', nota: 'Le llega en su tablero a quien decide las escaladas. Si alguien más tiene que saberlo y no tiene usuario, avísale por correo.' });
     if (v && await post(d, 'escalar', { motivo: v.motivo })) { Dialogo.hecho('Escalada'); await lst.recargar(); }
   }
 

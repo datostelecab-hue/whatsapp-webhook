@@ -151,6 +151,10 @@ Camilo: *«algunos conductores querrán dar el dinero vía transferencia, por lo
 - Para que cupiera el botón, las celdas del cuadro van **más juntas por debajo de 1536 px** (8 px en vez de 12): a 1280 la tabla ya no entraba. La cabecera de la ficha se parte en dos líneas cuando no cabe (en el móvil los botones se salían de la tarjeta).
 - Ensayado contra la base real en una copia temporal, sin la migración y con ella (aplicada dos veces): 22 casos, y las diez comprobaciones en verde.
 
+## Quién recibió y el comprobante (30/11/2026, db/314)
+
+Cada cobro en mano lleva **quién lo recibió** (obligatorio, de la función «Recibe efectivo») y su **comprobante en PDF**, también en el portal. Los conteos del lunes y el arqueo mensual están en [[Caja]].
+
 ## Lo que ve el conductor en su portal (19/10/2026)
 
 Camilo: *«el efectivo a recaudar, con todo su histórico, pero desde junio, con los datos que tenemos en el módulo de recaudación del ERP»*. El [[Portal de conductores]] lo pide a `recaudacion.service.extractoDe(id)`, que es **la misma ficha de la ventanilla**, recortada:

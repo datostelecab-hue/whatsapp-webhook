@@ -787,7 +787,7 @@ function crear(cfg) {
    * y una transferencia viva con ese mismo ID no deja apuntar otra. Lo vuelve a
    * mirar la base (db/208), por si dos personas la apuntan a la vez.
    */
-  async function anotar({ conductorId, fecha, tipo, importe, desglose, observacion, referencia, usuarioId } = {}) {
+  async function anotar({ conductorId, fecha, tipo, importe, desglose, observacion, referencia, usuarioId, recibidoPor = null } = {}) {
     const def = TIPO(tipo);
     if (!def) throw new Error('Ese tipo de movimiento no existe');
 
@@ -866,7 +866,9 @@ function crear(cfg) {
       if (e.code === '23505' && ref) throw new Error(`Esa transferencia (ID ${ref}) ya está apuntada.`);
       throw e;
     }
-    return { id: String(r.rows[0].id), importe: +(centimos / 100).toFixed(2), fecha: dia, tipo, referencia: ref };
+    // QUIÉN LO RECIBIÓ (db/314): aparte, para que lo de antes de la migración se siga apuntando igual.
+    if (recibidoPor) await db.consulta(`UPDATE ${TM} SET recibido_por = $2 WHERE id = $1`, [r.rows[0].id, Number(recibidoPor)]);
+    return { id: String(r.rows[0].id), importe: +(centimos / 100).toFixed(2), fecha: dia, tipo, referencia: ref, recibidoPor: recibidoPor ? String(recibidoPor) : null };
   }
 
   /** ¿Es el movimiento de una remesa? (db/266). Sin la tabla, o en otra sede, no. */

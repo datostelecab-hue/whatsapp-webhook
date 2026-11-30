@@ -11,6 +11,10 @@ una deuda con la empresa, y aquí se lleva.
 /recaudacion/api/cierre/*         lo que dice BOLT, calculado y congelado
 ```
 
+## La caja (ítem 12, db/314)
+
+`/caja`: `caja.controller.js`, `caja.service.js`, `caja.repo.js` y `comprobante.pdf.js`. Cada cobro en mano lleva quién lo recibió y su comprobante. Ver `docs/modulos/Caja.md`.
+
 ## Las multas (ítems 10 y 11, db/313)
 
 `/multas`: `multas.controller.js`, `multas.service.js`, `multas.repo.js` y `multas.sugerencia.js` (quién llevaba el coche: BOLT, cuadrante y fichaje). Ver `docs/modulos/Multas.md`.

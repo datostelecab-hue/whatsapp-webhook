@@ -37,7 +37,11 @@ const ADMIN_TOTAL = ['superadmin', 'desarrollador'];
 // ── UNA POR SEDE (05/11/2026) ─────────────────────────────────────────────
 // La misma lógica para Madrid y Barcelona: cambia el repositorio (sus tablas,
 // su corte, su efectivo) y la llave de la nómina. Madrid es la de siempre.
-function crear({ repo, claveNomina = '/recaudacion/nomina' }) {
+// `caja` (solo Madrid, db/314): cada cobro en mano lleva quién lo recibió, de
+// entre quienes tienen la función «Recibe efectivo» (Camilo, 30/11/2026).
+function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
+  const laCaja = () => require('./caja.service');
+  const conReceptor = async () => caja && await require('./caja.repo').hayReceptor().catch(() => false);
 
   /**
    * ¿Puede este usuario apuntar descuentos de nómina? Ver las notas 1 y 2.
@@ -62,6 +66,9 @@ function crear({ repo, claveNomina = '/recaudacion/nomina' }) {
     // apertura, que se lee pero no se elige.
     etiquetasSalida: repo.TODAS_SALIDAS,
     puedeNomina: await puedeNomina(usuario, usuarioId),
+    // Quién puede recibir el efectivo (db/314), con quien mira primero si es de ellos.
+    receptores: await conReceptor() ? (await laCaja().receptores()).map(p => ({ id: String(p.id), nombre: p.nombre, suplente: !!p.suplente })) : [],
+    yo: usuarioId ? String(usuarioId) : null,
   });
 
   // ── Mirar ──────────────────────────────────────────────────────────────────
@@ -128,6 +135,8 @@ function crear({ repo, claveNomina = '/recaudacion/nomina' }) {
       cobrado: q.deuda, ajuste: q.ajuste || 0, saldo: q.saldo,
       // En orden de fecha, de la más vieja a la más nueva: se lee como pasó.
       movimientos: q.movimientos.filter(m => !m.anulado && PARA_EL_CONDUCTOR[m.tipo]).map(m => ({
+        // El de un cobro en mano lleva su comprobante (db/314).
+        id: m.id, comprobante: caja && m.tipo === 'presencial',
         fecha: m.fecha, que: PARA_EL_CONDUCTOR[m.tipo], importe: m.importe, baja: BAJA.has(m.tipo),
         referencia: m.tipo === 'transferencia' ? (m.referencia || '') : '',
       })).reverse(),
@@ -178,9 +187,11 @@ function crear({ repo, claveNomina = '/recaudacion/nomina' }) {
     if (b.tipo === 'nomina' && !(await puedeNomina(usuario, usuarioId))) {
       throw new Error('Los descuentos de nómina los apunta RRHH; tú puedes apuntar lo que se cobra en mano.');
     }
+    // UN COBRO EN MANO, CON SU RECEPTOR (ítem 12): «no se puede registrar un cobro sin conductor ni receptor».
+    const recibidoPor = b.tipo === 'presencial' && await conReceptor() ? await laCaja().validarReceptor(b.recibidoPor) : null;
     return repo.anotar({
       conductorId: b.conductorId, fecha: b.fecha, tipo: b.tipo, importe: b.importe,
-      desglose: b.desglose, observacion: b.observacion, referencia: b.referencia, usuarioId,
+      desglose: b.desglose, observacion: b.observacion, referencia: b.referencia, usuarioId, recibidoPor,
     });
   }
 
@@ -242,4 +253,4 @@ function crear({ repo, claveNomina = '/recaudacion/nomina' }) {
   };
 }
 
-module.exports = { ...crear({ repo: repoMadrid, claveNomina: '/recaudacion/nomina' }), crear };
+module.exports = { ...crear({ repo: repoMadrid, claveNomina: '/recaudacion/nomina', caja: true }), crear };

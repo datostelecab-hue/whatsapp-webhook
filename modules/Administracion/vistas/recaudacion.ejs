@@ -205,7 +205,7 @@
   </div>
 </div>
 
-<script type="application/json" id="datos-servidor"><%- json({ denominaciones: denominaciones || [], tiposMovimiento: tiposMovimiento || [], salidasCaja: salidasCaja || [], etiquetasSalida: etiquetasSalida || salidasCaja || [], puedeNomina: !!(puedeNomina), base: BASE, soloCuentas: SOLO_CUENTAS, sedeNombre: SEDE_NOMBRE }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({ denominaciones: denominaciones || [], tiposMovimiento: tiposMovimiento || [], salidasCaja: salidasCaja || [], etiquetasSalida: etiquetasSalida || salidasCaja || [], puedeNomina: !!(puedeNomina), receptores: (typeof receptores !== 'undefined' && receptores) || [], yo: (typeof yo !== 'undefined' && yo) || null, base: BASE, soloCuentas: SOLO_CUENTAS, sedeNombre: SEDE_NOMBRE }) %></script>
 <script src="<%= est('/assets/js/vistas/Administracion/recaudacion.js') %>"></script>
 <% if (CON_FECHAS) { %>
 <script src="<%= est('/assets/js/vistas/Barcelona/recaudacionFechas.js') %>"></script>

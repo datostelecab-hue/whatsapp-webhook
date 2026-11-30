@@ -312,6 +312,13 @@ const CATALOGO = [
       { clave: '/multas/gestionar', etiqueta: 'Multas · subir, identificar, escalar y anular', manual: true },
       { clave: '/multas/escalado', etiqueta: 'Multas · decidir las escaladas', manual: true },
     ] },
+    // LA CAJA (ítem 12, db/314): los conteos del lunes y el arqueo mensual. Como
+    // las multas, las de dentro no son `escribir`: el testigo firma por POST
+    // con solo la de ver, y cada acción la comprueba el servicio.
+    { clave: '/caja', etiqueta: 'Caja (ver los conteos)', manual: true, hijos: [
+      { clave: '/caja/contar', etiqueta: 'Caja · contar (el lunes)', manual: true },
+      { clave: '/caja/firmar', etiqueta: 'Caja · firmar el conteo y el arqueo mensual', manual: true },
+    ] },
   ] },
   { grupo: 'Puertas', items: [
     // ESTO NO ES UNA PANTALLA: es abrir la puerta de un coche por WhatsApp.

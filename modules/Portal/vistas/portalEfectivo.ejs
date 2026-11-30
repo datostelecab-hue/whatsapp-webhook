@@ -65,7 +65,7 @@
       <li>
         <span class="efe-cuando"><%= dia(x.fecha) %></span>
         <b><%= f.euros(x.importe) %></b>
-        <small class="efe-detalle"><%= CORTO[x.que] || x.que %><%= x.referencia ? ' · ' + x.referencia : '' %></small>
+        <small class="efe-detalle"><%= CORTO[x.que] || x.que %><%= x.referencia ? ' · ' + x.referencia : '' %><% if (x.comprobante) { %> · <a href="/efectivo/comprobante/<%= encodeURIComponent(x.comprobante) %>" target="_blank" rel="noopener">comprobante</a><% } %></small>
       </li>
     <% }) %>
     </ul>

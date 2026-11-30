@@ -106,6 +106,11 @@ const FUNCIONES = [
     descripcion: 'Las multas escaladas. Angie (Formentera) también, pero no tiene usuario.' },
   { codigo: 'caja_receptor', etiqueta: 'Recibe efectivo', item: 12, varias: true,
     descripcion: 'Quien puede apuntar que ha recibido efectivo de un conductor. El suplente, solo si falta el titular.' },
+  // db/314 (30/11/2026): quién cuenta la caja el lunes y quién firma el conteo.
+  { codigo: 'caja_arqueo', etiqueta: 'Cuenta la caja cada lunes', item: 12, varias: true,
+    descripcion: 'El lunes cuenta la caja y la compara con el ERP; investiga las diferencias.' },
+  { codigo: 'caja_firma', etiqueta: 'Firma el arqueo de caja', item: 12, varias: true,
+    descripcion: 'Firma el conteo del lunes, hace el arqueo mensual con Angie y recibe el aviso urgente si no cuadra.' },
   { codigo: 'caja_testigo', etiqueta: 'Testigo del arqueo de caja', item: 12, varias: true,
     descripcion: 'Firma el arqueo del lunes cuando quien firma recibió efectivo esa semana. Angie también, sin usuario.' },
   { codigo: 'avisos_combustible', etiqueta: 'Recibe los avisos de cargas raras de combustible', item: 13, varias: true,

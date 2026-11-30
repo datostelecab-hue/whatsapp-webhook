@@ -306,6 +306,7 @@ Orden de lo que queda: A7, A8 y A9 hechas el 16/11/2026, a prueba en sus ramas. 
 - **Decidir:** qué es «el titular del coche en ese turno» (el fijo, el planificado o la cuenta de BOLT); qué es «cambio de turno»; cuántos meses atrás; si el bot entra como evidencia extra. Que Daiane las sube a mano lo dice el ítem; leer el buzón sería una mejora que proponer.
 
 ### 12. Caja (M)
+- **✔ Hecho el 30/11/2026 (db/314)**: ver [[Caja]]. Decidido por Camilo: recaudado (desde el último conteo), atesorado (lo que debería haber) y disponible (menos el fondo de cambio); comprobante en PDF y en el portal; cualquier céntimo de diferencia; el receptor se elige en cada cobro. Solo Madrid.
 - **Hay:**
   - recaudación completa, con anulación con motivo;
   - `cuadre()` y `comprobar()` como saldo del ERP;

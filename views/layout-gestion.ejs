@@ -217,7 +217,9 @@
           ] },
           // Administración (fase 2 de la hoja de ruta): las multas (ítems 10 y 11, db/313).
           { nombre: 'Administración', icono: 'fa-file-invoice', rol: 'oficina', items: [
-            { href: '/multas', icono: 'fa-file-invoice', texto: 'Multas', id: 'multas', contador: 'multas.pendientes' }
+            { href: '/multas', icono: 'fa-file-invoice', texto: 'Multas', id: 'multas', contador: 'multas.pendientes' },
+            // La caja: el conteo del lunes, sus firmas y el arqueo mensual (ítem 12, db/314).
+            { href: '/caja', icono: 'fa-cash-register', texto: 'Caja', id: 'caja', contador: 'caja.pendientes' }
           ] },
           { nombre: 'Tráfico', icono: 'fa-satellite-dish', rol: 'trafico', items: [
             { href: '/planificador', icono: 'fa-table-cells-large',  texto: 'Planificador',     id: 'planificador' },

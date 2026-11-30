@@ -1,0 +1,12 @@
+<%#
+  LA CAJA (ítem 12 de la hoja de ruta, db/314, 30/11/2026).
+  El conteo del lunes (Daiane, firma Ignacio, testigo si Ignacio recibió
+  efectivo esa semana) y el arqueo mensual con Angie. Lo que dice el ERP:
+  recaudado, atesorado y disponible.
+  El JavaScript, en /assets/js/vistas/Administracion/caja.js.
+%>
+
+<div id="modulo"></div>
+
+<script type="application/json" id="datos-servidor"><%- json({ puede: puede || {} }) %></script>
+<script src="<%= est('/assets/js/vistas/Administracion/caja.js') %>"></script>

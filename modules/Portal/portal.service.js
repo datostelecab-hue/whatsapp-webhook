@@ -318,7 +318,7 @@ function enDosColumnas(e) {
     m.cobrado = r2(m.cobrado + q.cobrado);
     if (q.enCurso) m.enCurso = true;
     for (const mv of q.movimientos) {
-      if (mv.baja) entregas.push({ fecha: mv.fecha, que: mv.que, importe: mv.importe, referencia: mv.referencia });
+      if (mv.baja) entregas.push({ fecha: mv.fecha, que: mv.que, importe: mv.importe, referencia: mv.referencia, comprobante: mv.comprobante ? mv.id : null });
       else m.dado = r2(m.dado + mv.importe);
     }
   }

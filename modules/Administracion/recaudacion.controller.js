@@ -55,6 +55,18 @@ function crear(recaudacion, { titulo = 'Recaudación', seccion = 'recaudacion', 
   router.post('/api/movimiento', responde(async req =>
     recaudacion.anotar(req.body || {}, req.usuario, await quienEs(req))));
 
+  // EL COMPROBANTE de un cobro en mano, en PDF (ítem 12, db/314). Solo Madrid.
+  if (vista.base == null || vista.base === '/recaudacion') {
+    router.get('/api/movimiento/:id/comprobante', async (req, res) => {
+      try {
+        const c = await require('./caja.service').comprobante(req.params.id);
+        if (!c) return res.status(404).send('Ese cobro no tiene comprobante');
+        res.set({ ...require('../../services/adjuntos').cabecerasSeguras({ mime: c.mime, nombre: c.nombre }), 'Cache-Control': 'private, no-store' });
+        res.send(c.buffer);
+      } catch (e) { console.error(`❌ [${etiqueta}] comprobante:`, e.message); res.status(400).send(e.message); }
+    });
+  }
+
   router.post('/api/movimiento/:id/anular', responde(async req =>
     recaudacion.anular(req.params.id, await quienEs(req), (req.body || {}).motivo)));
 

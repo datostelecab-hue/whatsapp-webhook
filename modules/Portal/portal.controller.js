@@ -150,6 +150,15 @@ router.get('/comunicados/:id', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 // El PDF del comunicado (db/310): solo a quien se le mandó, y queda cuándo lo abrió.
+// EL COMPROBANTE de una entrega en mano (ítem 12, db/314): solo el suyo y sin anular.
+router.get('/efectivo/comprobante/:id', async (req, res, next) => {
+  try {
+    const c = await require('../Administracion/caja.service').comprobante(req.params.id, { conductorId: req.conductor.id });
+    if (!c) return vista(res.status(404), 'portalAviso', { titulo: 'No existe', conductor: req.conductor, texto: 'Ese comprobante no existe o no es tuyo.' });
+    res.set({ ...require('../../services/adjuntos').cabecerasSeguras({ mime: c.mime, nombre: c.nombre }), 'Cache-Control': 'private, no-store' });
+    res.send(c.buffer);
+  } catch (e) { next(e); }
+});
 router.get('/comunicados/:id/documento/:adjunto', async (req, res, next) => {
   try {
     const a = await comunicados.documentoEnPortal(req.conductor, req.params.id, req.params.adjunto);
