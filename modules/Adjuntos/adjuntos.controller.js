@@ -123,7 +123,8 @@ router.get('/api/:tipo/:dueno', async (req, res) => {
   try {
     const lista = await adjuntos.lista(req.params.tipo, req.params.dueno, await quienEs(req));
     // El tope va con la lista: la pantalla rechaza un fichero grande ANTES de subirlo.
-    res.json({ status: 'ok', adjuntos: lista, maxMb: (await adjuntos.maxBytes()) / 1048576 });
+    // Y los tipos que admite el dueño (01/12/2026): la pantalla solo deja elegir esos.
+    res.json({ status: 'ok', adjuntos: lista, maxMb: (await adjuntos.maxBytes()) / 1048576, tipos: adjuntos.tiposDe(req.params.tipo) });
   } catch (e) { fallo(res, e, `lista ${req.params.tipo} ${req.params.dueno}`); }
 });
 

@@ -50,12 +50,27 @@ const TIPO_VALIDO = /^[a-z][a-z0-9_]{0,39}$/;
  * Las tres funciones reciben `quien` ({ id, rol }) y el id del dueño, y
  * contestan sí o no. Ante la duda, no.
  */
-function registrarDueno(tipo, { etiqueta, ver, adjuntar, anular } = {}) {
+/**
+ * `soloTipos` (01/12/2026): el dueño que solo admite unos tipos de fichero, comprobados al subir y ANTES de guardar
+ * nada: { mimes: ['application/pdf'], firma: '%PDF-', texto: 'PDF' }. `firma` son los primeros bytes que tiene que
+ * llevar el contenido (un Word renombrado a .pdf no pasa). Se creó para el SMS certificado: un .docx se subía, el
+ * envío lo ignoraba en silencio y el SMS llegaba hablando de un enlace que no existía.
+ */
+function registrarDueno(tipo, { etiqueta, ver, adjuntar, anular, soloTipos = null } = {}) {
   if (!TIPO_VALIDO.test(String(tipo || ''))) throw new Error(`Tipo de dueño de adjuntos no válido: «${tipo}»`);
   if (typeof ver !== 'function' || typeof adjuntar !== 'function') {
     throw new Error(`El dueño «${tipo}» tiene que decir quién ve (ver) y quién adjunta (adjuntar)`);
   }
-  DUENOS.set(tipo, { tipo, etiqueta: etiqueta || tipo, ver, adjuntar, anular: anular || adjuntar });
+  if (soloTipos && !(Array.isArray(soloTipos.mimes) && soloTipos.mimes.length && soloTipos.texto)) {
+    throw new Error(`El dueño «${tipo}»: soloTipos necesita { mimes, texto }`);
+  }
+  DUENOS.set(tipo, { tipo, etiqueta: etiqueta || tipo, ver, adjuntar, anular: anular || adjuntar, soloTipos });
+}
+
+/** Los tipos que admite un dueño, para la pantalla: { mimes, texto } o null (cualquiera). */
+function tiposDe(tipo) {
+  const d = DUENOS.get(String(tipo || ''));
+  return d && d.soloTipos ? { mimes: d.soloTipos.mimes, texto: d.soloTipos.texto } : null;
 }
 
 function dueno(tipo) {
@@ -179,7 +194,7 @@ async function subir({ tipo, duenoId, nombre, mime, cuerpo, quien }) {
 async function subirYa({ tipo, duenoId, nombre, mime, cuerpo, quien, sistema = null }, rotoAntes) {
   const id = idDeDueno(duenoId);
   // Del sistema (subirDelSistema): lo decide el servidor, no el permiso de una persona.
-  if (sistema) dueno(tipo); else await permiso('adjuntar', tipo, id, quien);
+  const d = sistema ? dueno(tipo) : await permiso('adjuntar', tipo, id, quien);
   const donde = almacen.cual();
   if (!donde) {
     throw conEstado(new Error('No hay almacén de ficheros: falta configurar Cloudflare R2 en el servidor. Avisa al desarrollador.'), 503);
@@ -188,15 +203,29 @@ async function subirYa({ tipo, duenoId, nombre, mime, cuerpo, quien, sistema = n
   if (rotoAntes()) throw conEstado(rotoAntes(), rotoAntes().status || 400);
   const limpio = nombreLimpio(nombre);
   const tipoFichero = mimeDe(mime, limpio);
+  // Solo los tipos que admite el dueño (soloTipos): por el nombre y lo que dice el navegador, antes de leer nada…
+  const solo = d && d.soloTipos;
+  const noEs = () => conEstado(new Error(`«${limpio}» no es un ${solo.texto}: aquí solo se puede adjuntar ${solo.texto}. Guárdalo como ${solo.texto} y súbelo otra vez.`), 415);
+  if (solo && !solo.mimes.includes(tipoFichero)) throw noEs();
   const ruta = almacen.rutaNueva();
 
   let bytes = 0;
+  let cabeza = Buffer.alloc(0);
+  const firma = solo && solo.firma ? Buffer.from(solo.firma, 'latin1') : null;
   const huella = crypto.createHash('sha256');
   const contador = new Transform({
     transform(trozo, _enc, sigue) {
       bytes += trozo.length;
       if (bytes > tope) {
         return sigue(conEstado(new Error(`El fichero pasa de ${Math.round(tope / 1048576)} MB, que es lo máximo que se puede adjuntar`), 413));
+      }
+      // …y por el contenido: un Word renombrado a .pdf no empieza por «%PDF-».
+      if (firma && cabeza !== null) {
+        cabeza = Buffer.concat([cabeza, trozo.subarray(0, firma.length)]);
+        if (cabeza.length >= firma.length) {
+          if (!cabeza.subarray(0, firma.length).equals(firma)) return sigue(noEs());
+          cabeza = null;
+        }
       }
       huella.update(trozo);
       sigue(null, trozo);
@@ -211,6 +240,11 @@ async function subirYa({ tipo, duenoId, nombre, mime, cuerpo, quien, sistema = n
   if (bytes === 0) {
     await a.borrar(ruta).catch(() => {});
     throw conEstado(new Error('El fichero está vacío'), 400);
+  }
+  // Más corto que la firma: tampoco es de ese tipo.
+  if (firma && cabeza !== null) {
+    await a.borrar(ruta).catch(() => {});
+    throw noEs();
   }
 
   let nuevo;
@@ -415,7 +449,7 @@ function cabecerasSeguras({ mime, nombre }) {
 }
 
 module.exports = {
-  registrarDueno, exigirAdjuntar, subir, subirDelSistema, lista, servir, anular, bytesDe, delDueno, leerDelDueno, maxBytes, MOTIVO_MINIMO, cabecerasSeguras,
+  registrarDueno, tiposDe, exigirAdjuntar, subir, subirDelSistema, lista, servir, anular, bytesDe, delDueno, leerDelDueno, maxBytes, MOTIVO_MINIMO, cabecerasSeguras,
   // Para las pruebas y la pantalla de pruebas:
   ENLINEA, nombreLimpio, mimeDe, claseDe, rangoDe, disposicion, tipos: () => [...DUENOS.keys()],
 };

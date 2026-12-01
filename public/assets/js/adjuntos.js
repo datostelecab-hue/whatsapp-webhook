@@ -126,6 +126,8 @@
     let lista = [];
     // El tope llega con la lista; la pantalla que ya lo sepa (el banco) lo pasa.
     let maxMb = maxDeFuera;
+    // Los tipos que admite el dueño (null: cualquiera); llegan con la lista.
+    let tipos = null;
     // Hasta la primera respuesta no se sabe si hay adjuntos: «Cargando…», no
     // «Sin adjuntos.», que en un móvil lento se veía unos segundos (16/11/2026).
     let cargado = false;
@@ -212,6 +214,12 @@
         const r = await global.Api.get(`/adjuntos/api/${encodeURIComponent(tipo)}/${encodeURIComponent(dueno)}`);
         lista = r.adjuntos || [];
         if (r.maxMb) maxMb = r.maxMb;
+        // El dueño que solo admite unos tipos (el PDF del SMS): el selector solo ofrece esos (01/12/2026).
+        if (r.tipos) {
+          tipos = r.tipos;
+          const input = caja.querySelector('[data-input]');
+          if (input) input.setAttribute('accept', tipos.mimes.concat(tipos.mimes.includes('application/pdf') ? ['.pdf'] : []).join(','));
+        }
         errorCarga = null;
       } catch (e) {
         errorCarga = e.message;
@@ -238,6 +246,13 @@
         }
         if (f.size > maxMb * 1048576) {
           subiendo.set(id, { nombre: f.name, error: `Pasa de ${maxMb} MB, que es lo máximo que se puede adjuntar.` });
+          pintar();
+          continue;
+        }
+        // Un tipo que el dueño no admite, ni se sube (el servidor lo rechazaría igual).
+        const pdfPorNombre = /\.pdf$/i.test(f.name) && tipos && tipos.mimes.includes('application/pdf');
+        if (tipos && !tipos.mimes.includes(f.type) && !pdfPorNombre) {
+          subiendo.set(id, { nombre: f.name, error: `No es un ${tipos.texto}: aquí solo se puede adjuntar ${tipos.texto}. Guárdalo como ${tipos.texto} y súbelo otra vez.` });
           pintar();
           continue;
         }

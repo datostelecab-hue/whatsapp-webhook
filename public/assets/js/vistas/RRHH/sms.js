@@ -83,6 +83,14 @@
     }
   }
 
+  /** La ficha otra vez, en el sitio (sin cerrar el panel): tras subir o quitar el PDF. */
+  async function refrescar(id) {
+    try {
+      const n = (await Api.get(`/sms/api/envio/${encodeURIComponent(id)}`)).ficha;
+      if (panel) { panel.cuerpo.innerHTML = cuerpo(n); enganchar(n); }
+    } catch (_) { /* se queda como estaba */ }
+  }
+
   function cuerpo(d) {
     const borrador = d.estado === 'borrador';
     const botones = PUEDE && borrador ? `
@@ -104,7 +112,8 @@
       <h3 class="text-xs font-semibold text-telecab-muted mb-1">El texto${d.plantilla !== 'libre' ? ` (plantilla «${esc(d.plantilla_texto)}»)` : ''}</h3>
       <div class="text-sm whitespace-pre-line rounded-lg border border-telecab-border p-3 mb-2">${esc(d.mensaje)}</div>
       <p class="text-xs text-telecab-muted mb-4">${d.aceptacion ? `Tiene que aceptarla o rechazarla antes de verla (caduca a los ${d.aceptacion} días).` : 'Sin aceptación: la abre y la ve.'}</p>
-      <h3 class="text-xs font-semibold text-telecab-muted mb-1">PDF adjunto${borrador ? ' (opcional: uno solo)' : ''}</h3>
+      <h3 class="text-xs font-semibold text-telecab-muted mb-1">PDF adjunto${borrador ? ' (opcional: uno solo, y solo PDF)' : ''}</h3>
+      ${(d.noPdf || []).length ? `<p class="text-xs text-telecab-red mb-2">${d.noPdf.map(n => `«${esc(n)}»`).join(', ')} no ${d.noPdf.length === 1 ? 'es un PDF' : 'son PDF'}: ${borrador ? 'quítalo y adjunta el documento en PDF, o no se podrá mandar.' : 'no salió en el SMS.'}</p>` : ''}
       <div data-adjuntos class="mb-4"></div>
       <p class="text-xs text-telecab-muted">Creado ${esc(d.creado)}${d.creado_por_nombre ? ` por ${esc(d.creado_por_nombre)}` : ''}${d.enviado ? ` · mandado ${esc(d.enviado)}${d.enviado_por_nombre ? ` por ${esc(d.enviado_por_nombre)}` : ''}` : ''}${d.creditos ? ` · ${d.creditos} créditos` : ''}</p>`;
   }
@@ -133,7 +142,9 @@
 
   function enganchar(d) {
     const caja = panel.cuerpo.querySelector('[data-adjuntos]');
-    if (caja) Adjuntos.montar(caja, { tipo: 'sms_envio', dueno: d.id, titulo: 'PDF', puedeAdjuntar: PUEDE && d.estado === 'borrador', puedeQuitar: PUEDE && d.estado === 'borrador' });
+    // Al subir o quitar el PDF, la ficha se vuelve a pedir: el aviso de «no es un PDF» y el de mandar, al día.
+    if (caja) Adjuntos.montar(caja, { tipo: 'sms_envio', dueno: d.id, titulo: 'PDF', puedeAdjuntar: PUEDE && d.estado === 'borrador', puedeQuitar: PUEDE && d.estado === 'borrador',
+      alCambiar: () => refrescar(d.id) });
     panel.cuerpo.querySelectorAll('[data-accion]').forEach(b => b.addEventListener('click', () => accion(b.dataset.accion, d)));
   }
 

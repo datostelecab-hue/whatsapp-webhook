@@ -59,6 +59,7 @@ adjuntos.registrarDueno('siniestro', {
   ver: async (quien, id) => …,        // quien = { id, rol }
   adjuntar: async (quien, id) => …,
   anular: async (quien, id) => …,      // opcional: si no, el de adjuntar
+  soloTipos: { mimes: ['application/pdf'], firma: '%PDF-', texto: 'PDF' },   // opcional: solo esos tipos
 });
 ```
 
@@ -68,6 +69,7 @@ adjuntos.registrarDueno('siniestro', {
 <script nonce="…">Adjuntos.montar(document.querySelector('#adjuntos'), { tipo: 'siniestro', dueno: 42, puedeQuitar: true });</script>
 ```
 
+- **Solo unos tipos** (`soloTipos`, 01/12/2026): el dueño que solo admite, por ejemplo, PDF. Se rechaza al subir y antes de guardar nada: por el nombre y lo que dice el navegador, y por el contenido si se da la `firma` (los primeros bytes: un Word renombrado a .pdf no empieza por `%PDF-`). El mensaje dice qué fichero y qué hacer («"X.docx" no es un PDF: aquí solo se puede adjuntar PDF. Guárdalo como PDF y súbelo otra vez»). La lista (`GET`) devuelve `tipos`, y el componente solo deja elegir esos y avisa antes de subir. Lo usa el PDF del [[SMS certificado]].
 - **El dueño puede decir por qué no** (18/11/2026): si su función lanza un error con estado 4xx, se enseña tal cual («Es el único comprobante de la remesa: sube otro antes de quitar este»). Cualquier otro fallo sigue siendo el «No puedes…» de siempre, sin detalles.
 - **El permiso lo decide el dueño, no el rol:** ni el superadmin ve los adjuntos de algo que su módulo no le deja ver. Por eso `/adjuntos` no está en el catálogo de permisos: entra cualquiera con sesión, y cada fichero se comprueba.
 - **Las rutas son las mismas para todos** (`modules/Adjuntos`):

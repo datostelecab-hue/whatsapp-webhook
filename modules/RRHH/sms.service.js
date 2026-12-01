@@ -159,8 +159,10 @@ async function ficha(id, quien = {}) {
     previa = { total: van.length, sinMovil: van.filter(p => !p.movil).length, sinDni: van.filter(p => !p.dni).length,
       ejemplo: van[0] ? rellenar(e.mensaje, van[0]) : null };
   }
-  const pdfs = await adjuntos.lista(DUENO_PDF, id, { id: quien.usuarioId, usuarioId: quien.usuarioId, rol: quien.rol }).catch(() => []);
-  return { ...publico(e), personas, previa, pdfs: pdfs.length, puedeEnviar: await puede(quien, CLAVE_ENVIAR), configurado: mensatek.configurado() };
+  // Solo los vivos, y solo cuentan los PDF: lo demás no sale nunca (y no deja mandarlo).
+  const docs = await adjuntos.delDueno(DUENO_PDF, id).catch(() => []);
+  return { ...publico(e), personas, previa, pdfs: docs.filter(esPdf).length, noPdf: docs.filter(a => !esPdf(a)).map(a => a.nombre),
+    puedeEnviar: await puede(quien, CLAVE_ENVIAR), configurado: mensatek.configurado() };
 }
 
 async function personas(quien = {}) {
@@ -270,6 +272,11 @@ async function enviar(id, quien = {}, { esperar = false } = {}) {
   // El remitente también (27/11/2026): vacío, Mensatek lo rechaza aunque la cuenta tenga uno por defecto.
   const faltan = [!em.telContacto ? 'el teléfono' : '', !em.cif ? 'el CIF' : '', em.remitente.length < 4 ? 'el remitente' : ''].filter(Boolean);
   if (faltan.length) throw error(`Falta ${faltan.join(' y ')} de la empresa en Parámetros (Mensatek lo pide en cada envío)`, 409);
+  // El documento, solo en PDF y uno solo: si no, no sale (antes salía el texto sin él, en silencio).
+  const docs = await adjuntos.delDueno(DUENO_PDF, id).catch(() => []);
+  const noPdf = docs.filter(a => !esPdf(a));
+  if (noPdf.length) throw error(`«${noPdf[0].nombre}» no es un PDF: quítalo y adjunta el documento en PDF. Solo se mandan PDF.`, 409);
+  if (docs.length > 1) throw error(`Hay ${docs.length} PDF adjuntos y en el SMS va uno solo: deja solo el que tiene que llegar.`, 409);
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'sms', accion: 'cambio', motivo: 'SMS certificado enviado' }, async cli => {
     const e = await repo.porId(cli, id);
     if (!e) throw error('Ese envío no existe', 404);
@@ -293,7 +300,7 @@ async function enviar(id, quien = {}, { esperar = false } = {}) {
 
 async function mandarYa(id, em) {
   const e = await repo.porId(null, id);
-  const pdf = (await adjuntos.bytesDe(DUENO_PDF, id).catch(() => [])).find(a => /pdf/i.test(a.mime));
+  const pdf = (await adjuntos.bytesDe(DUENO_PDF, id).catch(() => [])).find(esPdf);
   const b64 = pdf ? pdf.buffer.toString('base64') : null;
   let ok = 0, mal = 0, gastado = 0, ultimoError = null;
   for (const d of await repo.destinatariosDelEnvio(id)) {
@@ -434,8 +441,13 @@ async function expediente(conductorId) {
 
 // ── Registro ───────────────────────────────────────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
+// SOLO PDF (01/12/2026, Camilo: «que sea obligatorio enviar solo PDFs»): Mensatek solo mete un PDF en el SMS, y un
+// Word se subía, el envío lo ignoraba en silencio y el SMS llegaba hablando de un enlace que no había.
+const SOLO_PDF = { mimes: ['application/pdf'], firma: '%PDF-', texto: 'PDF' };
+const esPdf = a => a && a.mime === 'application/pdf';
 adjuntos.registrarDueno(DUENO_PDF, {
   etiqueta: 'PDF del SMS certificado',
+  soloTipos: SOLO_PDF,
   ver: async q => puede(quienDe(q), CLAVE_VER),
   adjuntar: async (q, id) => {
     if (!await puede(quienDe(q), CLAVE_ENVIAR)) return false;
