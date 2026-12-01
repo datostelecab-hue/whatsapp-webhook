@@ -327,14 +327,19 @@ async function mandarYa(id, em) {
   const e = await repo.porId(null, id);
   const pdf = (await adjuntos.bytesDe(DUENO_PDF, id).catch(() => [])).find(esPdf);
   const b64 = pdf ? pdf.buffer.toString('base64') : null;
+  // Su nombre en la biblioteca de Mensatek: uno por destinatario (se borra al certificarse el suyo), de
+  // como mucho 15 caracteres, letras y números: «Telecab123.pdf» o, con un id largo, «TC123456789.pdf».
+  const nombrePdf = destId => `${String(`Telecab${destId}`).length <= 11 ? `Telecab${destId}` : `TC${destId}`.slice(0, 11)}.pdf`;
   let ok = 0, mal = 0, gastado = 0, ultimoError = null;
   for (const d of await repo.destinatariosDelEnvio(id)) {
     if (d.error || d.id_mensaje || !d.movil) continue;
     try {
+      // El PDF, antes, a la biblioteca de Mensatek: el SMS solo lo cita (FILE). Si no sube, este no sale.
+      const fichero = b64 ? await mensatek.cargarPdf({ nombre: nombrePdf(d.id), base64: b64 }) : null;
       const r = await mensatek.enviarCertificado({
         movil: d.movil, mensaje: rellenar(e.mensaje, d), referencia: `tc-${d.id}`,
         identificar: d.dni ? `DNI-${dniLimpio(d.dni)}` : 'MOVIL', aceptacion: e.aceptacion,
-        pdf: b64 ? { base64: b64 } : null, remitente: em.remitente, contacto: em.contacto, telContacto: em.telContacto, cif: em.cif,
+        fichero, remitente: em.remitente, contacto: em.contacto, telContacto: em.telContacto, cif: em.cif,
         diasValidez: em.diasValidez,
       });
       await repo.cambiarDestinatario(null, d.id, { id_mensaje: r.idMensaje, resultado: r.simulado ? 0 : null,
@@ -346,7 +351,8 @@ async function mandarYa(id, em) {
       await repo.cambiarDestinatario(null, d.id, { error: texto(err.message, 300), estado_at: 'now' });
       mal++;
       // Sin credenciales o sin créditos, los demás fallarían igual (y Mensatek lo toma por spam).
-      if ([-1, -2, -5].includes(err.res) || err.sinConfigurar) break;
+      // Y si el PDF no cabe en Mensatek (sin espacio, demasiado grande, cuenta de pruebas), tampoco con los demás.
+      if ([-1, -2, -5].includes(err.res) || err.sinConfigurar || err.paraTodos) break;
     }
   }
   const sigue = ok > 0 ? 'enviado' : 'error';

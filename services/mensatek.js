@@ -33,6 +33,27 @@ const ERRORES = {
   '-15': 'Falta el PDF en el mensaje',
   '-16': 'El PDF no está en la biblioteca de Mensatek',
 };
+// Los de CargarFichero (subir el PDF a su biblioteca) no significan lo mismo que los de enviar.
+const ERRORES_DE = {
+  CargarFichero: {
+    '-3': 'Faltan datos para subir el PDF a Mensatek',
+    '-10': 'La cuenta de Mensatek no tiene más espacio para ficheros: hay que pedir a su soporte que lo amplíe',
+    '-11': 'Mensatek no admite ese tipo de fichero',
+    '-12': 'El PDF ha llegado vacío a Mensatek',
+    '-13': 'El PDF ha llegado vacío a Mensatek',
+    '-16': 'El PDF es demasiado grande para Mensatek: hazlo más ligero o pide a su soporte que amplíe el límite',
+    '-17': 'Mensatek no ha podido guardar el PDF: prueba otra vez en un rato',
+    '-18': 'La cuenta de Mensatek es de pruebas y no deja mandar ficheros',
+  },
+};
+// Lo que Mensatek contesta en inglés y ya se ha visto, dicho en español.
+const EN_INGLES = [
+  [/message length exceeds/i, 'El mensaje es demasiado largo para Mensatek'],
+  [/REMITENTE should have a length/i, 'El remitente tiene que tener al menos 4 letras (Parámetros → mensatek.remitente)'],
+];
+const enEspanol = t => { const x = EN_INGLES.find(([re]) => re.test(String(t || ''))); return x ? `${x[1]} (Mensatek: «${t}»)` : t; };
+// Los fallos que pasarían igual con todos los destinatarios: no se sigue probando (Mensatek lo toma por spam).
+const PARA_TODOS = { CargarFichero: new Set([-10, -11, -16, -18]) };
 const error = (msg, extra = {}) => Object.assign(new Error(msg), extra);
 
 /** Una llamada. → el objeto de la respuesta (o el Buffer, si contesta con un fichero). */
@@ -79,7 +100,9 @@ async function llamar(funcion, cuerpo = {}, { fichero = false } = {}) {
     const pista = res === -1
       ? `. Al servidor le llegan un usuario de ${usuario().length} caracteres y un token de ${clave().length}; Mensatek dice: «${JSON.stringify(o).slice(0, 160)}»`
       : '';
-    throw error((ERRORES[String(res)] || o.Error || `Mensatek ha contestado Res=${o.Res}`) + pista, { res, respuesta: o });
+    const propio = (ERRORES_DE[funcion] || {})[String(res)];
+    throw error((propio || ERRORES[String(res)] || enEspanol(o.Error) || `Mensatek ha contestado Res=${o.Res}`) + pista,
+      { res, respuesta: o, paraTodos: !!(PARA_TODOS[funcion] && PARA_TODOS[funcion].has(res)) });
   }
   return o;
 }
@@ -93,23 +116,43 @@ function movilDe(e164) {
 }
 
 /**
- * UN SMS CERTIFICADO a un móvil. `identificar`: 'DNI-12345678Z', 'MOVIL', 'OTP'
- * o 'LIBRE'. `pdf`: { base64 } para adjuntar un PDF al mensaje (Mensatek lo
- * custodia). → { idMensaje, creditos, restantes, remitente }.
+ * EL PDF, A LA BIBLIOTECA DE MENSATEK (CargarFichero, 01/12/2026). Antes iba
+ * entero dentro del texto del SMS, «(BASE64:2:…)», y con un PDF de 1 MB
+ * Mensatek lo rechazaba: «The message length exceeds the maximum allowed for
+ * SMS». Ahora se sube antes y el SMS lo cita con «(FILE:2:nombre.pdf)», como
+ * recomienda su documentación. `Autoborrado`: se borra de su biblioteca al
+ * certificarse. `nombre`: como mucho 15 caracteres, letras y números (y la
+ * extensión). → el nombre con el que lo guardó.
  */
-async function enviarCertificado({ movil, mensaje, referencia, identificar = 'MOVIL', aceptacion = 0, pdf = null, remitente = '',
+async function cargarPdf({ nombre, base64 }) {
+  if (!/^[A-Za-z0-9]{1,11}\.pdf$/.test(String(nombre || ''))) throw error(`Nombre de PDF no válido para Mensatek: «${nombre}»`);
+  if (!base64) throw error('El PDF está vacío');
+  if (enPruebas()) {
+    console.log(`🧪 [Mensatek] MODO_PRUEBAS: no se sube el PDF ${nombre}`);
+    return nombre;
+  }
+  const o = await llamar('CargarFichero', { Nombre: nombre, Tipo: 'BASE64', Contenido: base64, Autoborrado: 'Si' });
+  return String(o.Nombre || nombre);
+}
+
+/**
+ * UN SMS CERTIFICADO a un móvil. `identificar`: 'DNI-12345678Z', 'MOVIL', 'OTP'
+ * o 'LIBRE'. `fichero`: el nombre de un PDF ya subido con cargarPdf, que va en
+ * el SMS como enlace (Mensatek lo custodia). → { idMensaje, creditos, restantes, remitente }.
+ */
+async function enviarCertificado({ movil, mensaje, referencia, identificar = 'MOVIL', aceptacion = 0, fichero = null, remitente = '',
   contacto, telContacto, cif, diasValidez = 3 }) {
   const m = movilDe(movil);
   if (!m) throw error('El móvil no es válido');
   if (!contacto || !telContacto || !cif) throw error('Faltan los datos del emisor (nombre, teléfono y CIF de la empresa) en Parámetros');
-  const texto = pdf && pdf.base64 ? `${mensaje} (BASE64:2:${pdf.base64})` : mensaje;
+  const texto = fichero ? `${mensaje} (FILE:2:${fichero})` : mensaje;
   const cuerpo = {
     Remitente: remitente || '', Destinatarios: JSON.stringify([{ Movil: m }]), Mensaje: texto,
     Tipocontrato: 0, Referenciausuario: String(referencia || '').slice(0, 60), Report: 1,
     Contacto: contacto, Telcontacto: telContacto, Cifcontacto: cif,
     Vpd: Math.max(1, Math.min(20, Number(diasValidez) || 3)), Vph: 0, Vpm: 0,
     Identificar: identificar, Aceptacion: Math.max(0, Math.min(15, Number(aceptacion) || 0)),
-    Unicode: 0, ...(pdf && pdf.base64 ? { Links: 1 } : {}),
+    Unicode: 0, ...(fichero ? { Links: 1 } : {}),
   };
   if (enPruebas()) {
     console.log(`🧪 [Mensatek] MODO_PRUEBAS: no se manda el SMS certificado a ${m} (${referencia})`);
@@ -154,4 +197,4 @@ async function creditos() {
   return Number(o.Cred);
 }
 
-module.exports = { configurado, enviarCertificado, report, certificado, creditos, movilDe, llamar };
+module.exports = { configurado, cargarPdf, enviarCertificado, report, certificado, creditos, movilDe, llamar, enEspanol };

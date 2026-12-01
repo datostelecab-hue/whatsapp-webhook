@@ -58,10 +58,12 @@ test('al subir: un Word no entra, ni con nombre de PDF; un PDF de verdad, sí', 
 }));
 
 test('al mandar: lo que no es PDF (de antes) no deja mandarlo, ni dos PDF; con uno, sale con él', () => conBase(async (h) => {
-  const reales = { configurado: mensatek.configurado, enviar: mensatek.enviarCertificado, valor: parametros.valor };
+  const reales = { configurado: mensatek.configurado, enviar: mensatek.enviarCertificado, cargar: mensatek.cargarPdf, valor: parametros.valor };
   const mandados = [];
+  const subidos = [];
   mensatek.configurado = () => true;
   mensatek.enviarCertificado = async x => { mandados.push(x); return { idMensaje: 4242, creditos: 12 }; };
+  mensatek.cargarPdf = async x => { subidos.push(x); return x.nombre; };
   parametros.valor = async k => ({ 'mensatek.telefono': '910000000', 'mensatek.cif': 'B00000000', 'mensatek.contacto': 'EMPRESA', 'mensatek.remitente': 'PRUEBAS', 'mensatek.dias_validez': 3 }[k] ?? reales.valor(k));
   try {
     const { D, quien, id } = await preparar(h);
@@ -80,15 +82,18 @@ test('al mandar: lo que no es PDF (de antes) no deja mandarlo, ni dos PDF; con u
     const otro = await sube(quien, id, 'otra.pdf', 'application/pdf', PDF);
     await assert.rejects(sms.enviar(id, D, { esperar: true }), e => e.status === 409 && /Hay 2 PDF/.test(e.message));
 
-    // Con uno solo, sale y lleva el PDF dentro.
+    // Con uno solo, sale: el PDF, antes, a la biblioteca de Mensatek, y el SMS lo cita.
     await adjuntos.anular(otro.id, 'Sobra: va uno solo', quien);
     f = await sms.ficha(id, D);
     assert.deepEqual([f.pdfs, f.noPdf], [1, []]);
     await sms.enviar(id, D, { esperar: true });
     assert.equal(mandados.length, 1);
-    assert.equal(Buffer.from(mandados[0].pdf.base64, 'base64').subarray(0, 5).toString('latin1'), '%PDF-', 'va el PDF');
+    assert.equal(subidos.length, 1);
+    assert.equal(Buffer.from(subidos[0].base64, 'base64').subarray(0, 5).toString('latin1'), '%PDF-', 'se sube el PDF');
+    assert.match(subidos[0].nombre, /^Telecab\d{1,4}\.pdf$/);
+    assert.equal(mandados[0].fichero, subidos[0].nombre, 'y el SMS lo cita por su nombre');
   } finally {
-    Object.assign(mensatek, { configurado: reales.configurado, enviarCertificado: reales.enviar });
+    Object.assign(mensatek, { configurado: reales.configurado, enviarCertificado: reales.enviar, cargarPdf: reales.cargar });
     parametros.valor = reales.valor;
   }
 }));
@@ -103,7 +108,7 @@ test('sin documento, el SMS de solo texto se sigue pudiendo mandar', () => conBa
     const { D, id } = await preparar(h);
     await sms.enviar(id, D, { esperar: true });
     assert.equal(mandados.length, 1);
-    assert.equal(mandados[0].pdf, null);
+    assert.equal(mandados[0].fichero, null, 'sin PDF, nada que citar');
   } finally {
     Object.assign(mensatek, { configurado: reales.configurado, enviarCertificado: reales.enviar });
     parametros.valor = reales.valor;

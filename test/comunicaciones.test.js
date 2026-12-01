@@ -132,7 +132,7 @@ test('personalizar en Firmas y mandarla por SMS certificado con su PDF; Mensatek
   const parametros = require('../services/parametros');
   const adjuntos = require('../services/adjuntos');
   const sms = require('../modules/RRHH/sms.service');
-  const reales = { dias: bitacora.diasDe, configurado: mensatek.configurado, enviar: mensatek.enviarCertificado, cert: mensatek.certificado,
+  const reales = { dias: bitacora.diasDe, configurado: mensatek.configurado, enviar: mensatek.enviarCertificado, cert: mensatek.certificado, cargar: mensatek.cargarPdf,
     valor: parametros.valor, subir: adjuntos.subirDelSistema, bytes: adjuntos.bytesDe };
   const mandados = [], subidos = [];
   try {
@@ -186,6 +186,9 @@ test('personalizar en Firmas y mandarla por SMS certificado con su PDF; Mensatek
     mensatek.configurado = () => true;
     let siguiente = 5000;
     mensatek.enviarCertificado = async x => { mandados.push(x); return { idMensaje: ++siguiente, creditos: 9 }; };
+    // El PDF va antes a la biblioteca de Mensatek y el SMS lo cita (01/12/2026).
+    const aMensatek = [];
+    mensatek.cargarPdf = async x => { aMensatek.push(x); return x.nombre; };
     mensatek.certificado = async () => Buffer.from('%PDF-1.4 certificado');
     parametros.valor = async c => ({ 'mensatek.telefono': '910000000', 'mensatek.cif': 'B00000000', 'mensatek.contacto': 'EMPRESA', 'mensatek.remitente': 'PRUEBAS', 'mensatek.dias_validez': 3 }[c] ?? reales.valor(c));
     adjuntos.subirDelSistema = async x => {
@@ -202,7 +205,8 @@ test('personalizar en Firmas y mandarla por SMS certificado con su PDF; Mensatek
     await new Promise(res => setTimeout(res, 300));   // el SMS sale en segundo plano
     assert.equal(mandados.length, 1);
     assert.equal(mandados[0].movil, '34600111555');
-    assert.ok(mandados[0].pdf && Buffer.from(mandados[0].pdf.base64, 'base64').slice(0, 5).toString() === '%PDF-', 'con la carta en PDF dentro');
+    assert.ok(aMensatek[0] && Buffer.from(aMensatek[0].base64, 'base64').slice(0, 5).toString() === '%PDF-', 'con la carta en PDF');
+    assert.equal(mandados[0].fichero, aMensatek[0].nombre, 'el SMS cita el PDF subido');
     let g = await firmas.ficha(env.id, D);
     assert.deepEqual([g.estado, g.canal, !!g.sms_envio_id], ['enviado', 'sms', true]);
     const smsEnvio = (await consulta(`SELECT origen, origen_id FROM sms_envio WHERE id = $1`, [g.sms_envio_id])).rows[0];
@@ -217,7 +221,7 @@ test('personalizar en Firmas y mandarla por SMS certificado con su PDF; Mensatek
     assert.ok(g.sms && g.sms.certificado);
   } finally {
     bitacora.diasDe = reales.dias;
-    Object.assign(mensatek, { configurado: reales.configurado, enviarCertificado: reales.enviar, certificado: reales.cert });
+    Object.assign(mensatek, { configurado: reales.configurado, enviarCertificado: reales.enviar, certificado: reales.cert, cargarPdf: reales.cargar });
     parametros.valor = reales.valor;
     adjuntos.subirDelSistema = reales.subir;
     adjuntos.bytesDe = reales.bytes;
