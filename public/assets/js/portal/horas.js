@@ -3,11 +3,13 @@
 // ============================================================
 // La página sale con los números del servidor. Aquí: «Horas con el coche»
 // corre cada segundo (desde que vinculó, con la hora del servidor de
-// referencia, no la del móvil) y cada 30 s se piden otra vez las horas de
-// BOLT, los km y el estado (/horas/vivo). Con la pestaña escondida no se pide
-// nada; al volver, se pide en el momento.
+// referencia, no la del móvil) y cada 30 s se piden otra vez las horas de su
+// turno, los km y el estado (/horas/vivo). Si su turno ha vuelto a cero (otra
+// ventana) o ha vinculado o desvinculado el coche, la página se pide entera.
+// Con la pestaña escondida no se pide nada; al volver, se pide en el momento.
 'use strict';
 (function () {
+  const vivo = document.querySelector('[data-horas-vivo]');
   const raiz = document.querySelector('[data-horas]');
   const bolt = document.querySelector('[data-bolt]');
   const $ = sel => document.querySelector(sel);
@@ -21,7 +23,7 @@
   };
 
   // La hora del servidor manda: el móvil puede ir adelantado o atrasado.
-  let desfase = raiz ? Number(raiz.dataset.ahoraMs) - Date.now() : 0;
+  let desfase = vivo ? Number(vivo.dataset.ahoraMs) - Date.now() : 0;
   let inicio = raiz ? Number(raiz.dataset.inicioMs) : null;
 
   function pintarReloj() {
@@ -48,22 +50,28 @@
       if (!r.ok || !j.ok) return;
     } catch (e) { return; }
     pintarBolt(j.bolt);
-    // Si se ha vinculado o desvinculado mientras miraba, la página cambia entera.
-    if (!!raiz !== !!j.vinculado) { location.reload(); return; }
-    if (!raiz) return pintarReloj();
     desfase = Number(j.ahoraMs) - Date.now();
-    inicio = Number(j.inicioMs);
+    if (vivo) {
+      // Otro turno (ha vuelto a cero) o el coche vinculado/desvinculado mientras
+      // miraba: la página cambia entera.
+      const turno = (j.turno && j.turno.clave) || '';
+      const vinculado = j.vinculado ? '1' : '';
+      if (turno !== vivo.dataset.turno || vinculado !== vivo.dataset.vinculado) { location.reload(); return; }
+    }
     pon('[data-trabajando]', dur(j.trabajando));
     pon('[data-viaje]', dur(j.viaje));
     pon('[data-espera]', dur(j.espera));
     pon('[data-descanso]', dur(j.descanso));
     pon('[data-utilizacion]', j.utilizacion == null ? '—' : `${j.utilizacion} %`);
-    pon('[data-km-bolt]', km(j.kmBolt));
-    pon('[data-km-fuera]', km(j.kmFuera));
     const barra = $('[data-barra-viaje]');
     if (barra) barra.style.width = `${j.trabajando ? Math.round((j.viaje / j.trabajando) * 100) : 0}%`;
     const b = $('[data-barra]');
     if (b) b.setAttribute('aria-label', `Viaje ${dur(j.viaje)} y espera ${dur(j.espera)}`);
+    if (raiz) {
+      inicio = Number(j.inicioMs);
+      pon('[data-km-bolt]', km(j.kmBolt));
+      pon('[data-km-fuera]', km(j.kmFuera));
+    }
     pintarReloj();
   }
 

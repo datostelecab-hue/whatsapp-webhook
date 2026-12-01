@@ -124,18 +124,33 @@ Camilo: *«que el inicio sea un resumen de lo que hay, al darle tap o click a la
 - La de la facturación no lleva a ningún sitio (no hay página): lleva icono, pero no pulsa.
 - Revisado por un agente el 23/11 y aplicado lo suyo. Probado en local a 320 × 568, 375 y 390 px: sin desbordes ni errores. Prueba: `test/portal-inicio.test.js`.
 
-## Mis horas: el cronómetro desde que vincula el coche (24/11/2026)
+## Mis horas: lo que lleva en su turno (24/11/2026; por turno desde el 01/12/2026)
 
-Camilo: *«el cronómetro de horas en la app, pero desglosada, de viaje, en espera y la utilización total, además de sus KM, tanto por BOLT como por fuera, es un módulo de ellos a parte, que empiece cuando se vincule el coche, que diga "Horas con el coche" y "Horas trabajando". Que le diga su estado actual en BOLT, si en espera, si en viaje, si en descanso, etc»*.
+Camilo (24/11): *«el cronómetro de horas en la app, pero desglosada, de viaje, en espera y la utilización total, además de sus KM, tanto por BOLT como por fuera, es un módulo de ellos a parte, que empiece cuando se vincule el coche, que diga "Horas con el coche" y "Horas trabajando". Que le diga su estado actual en BOLT, si en espera, si en viaje, si en descanso, etc»*.
 
-- **Pestaña «Horas»** (`/horas`, la sexta de la barra, entre Coche y Turnos) y una tarjeta «Mis horas» en el inicio. `modules/Portal/portal.horas.js`; el reloj en `public/assets/js/portal/horas.js`.
+Camilo (01/12, al auditarlo): *«En los de espera y viaje, tiene que mostrarle siempre el tiempo que lleva en su turno: si es de turno día, de 00:00 a 23:59, y si es de noche, de 12pm a 12pm del otro día; de ahí se reinicia, pero él no tendrá histórico»*.
+
+- **Pestaña «Horas»** (`/horas`, la sexta de la barra, entre Coche y Turnos) y una tarjeta «Mis horas» en el inicio. El código está en `modules/Portal/portal.horas.js`, y el reloj en `public/assets/js/portal/horas.js`.
 - **Ahora en BOLT**: su situación y desde cuándo, de la foto del ahora (la misma del mapa y de Control), de su cuenta más reciente.
-- **Con el coche vinculado** (sin él, «vincúlalo y empezará a contar»):
-  - **Horas con el coche**: desde que lo vinculó; el reloj corre cada segundo con la hora del servidor.
-  - **Horas trabajando**: viaje + espera de sus cuentas de BOLT en ese rato (el descanso no cuenta, como en todo el ERP), con su barra, el desglose, la **utilización** (viaje / (viaje + espera)) y el descanso aparte.
-  - **KM con BOLT y fuera de BOLT**: los de su coche vinculado en ese rato, por la situación de cada tramo (viaje o espera = con BOLT; descanso, desconectado o sin clasificar = fuera), con el odómetro de cada tramo de Flota Viva (`fv_tramo`); un tramo a medias cuenta su parte. El final de cada tramo, con la regla de la casa (`rutas.FIN_KM`): un tramo abierto que nadie cierra no suma sin fin.
-  - Se pide otra vez cada 30 s (`/horas/vivo`), y no con la pestaña escondida.
-- **Es la cuenta en vivo**: el banco de KM y el reporte de horas cierran cada día con la suya (la jornada por turno, el fichaje), así que puede haber diferencias pequeñas. Comprobado en producción (solo lectura) con tres turnos abiertos: ~9,9 h con el coche, 9,6–9,8 h trabajando, 73–87 % de utilización, 167–256 km con BOLT y 1–2 km fuera. Prueba: `test/portal-horas.test.js`.
+- **Horas trabajando en tu turno**, siempre, con o sin coche vinculado (y también sin el uso de coches): viaje + espera de BOLT (el descanso no cuenta, como en todo el ERP), con su barra, el desglose, la **utilización** (viaje / (viaje + espera)) y el descanso aparte.
+  - **La ventana es la de su turno en curso**: el de día, de 00:00 a 24:00; el de noche, de 12:00 a 12:00 del día siguiente. Al acabar **vuelve a cero** y no hay histórico. La pantalla dice qué turno es, su ventana y cuándo vuelve a cero, y se recarga sola cuando cambia de turno.
+  - **Es la regla de todo el ERP, no otra copia**: `services/flotaViva/repartoTurnos.js`, con `enCursoDe` (lo de UNA persona) y `turnoDeAhora`. Su turno sale del cuadrante (`f_cobertura`); si caben dos suyos (dobla día y noche), es el que más recientemente ha empezado a su hora (05:00 o 17:00). Sin plan (NN), va por la hora a la que empezó a trabajar: antes de las 12:00, día; desde las 12:00, noche. Mientras siga en esa sesión, no cambia.
+  - **Cuentan sus cuentas de BOLT y las que tenga prestadas** (`cuenta_fantasma`); las suyas prestadas a otro, no. Cada segundo cuenta una vez: dos cuentas que se pisan no suman el doble, y el tramo que empezó antes se queda el rato.
+  - **Comprobado en producción** (solo lectura, 01/12/2026 a las 10:55): 8 conductores de día y 8 de la noche anterior. La cifra del portal es la misma que el ERP le apunta en ese turno (`porPersonaYDia`, la de la Bitácora y los reportes), con 0–1 s de diferencia. Cada consulta tarda de 65 a 200 ms: solo lee sus tramos, por el índice de la cuenta, y el plan de la flota se guarda un minuto.
+- **Con el coche vinculado** (sin él, «Vincular coche»):
+  - **Horas con el coche**: desde que lo vinculó (`fichaje_turno.inicio`). El reloj corre cada segundo con la hora del servidor.
+  - **KM con BOLT y fuera de BOLT**: los de su coche desde que lo vinculó, según la situación de cada tramo, sea quien sea el que esté en BOLT con él:
+    - viaje o espera cuentan como con BOLT;
+    - descanso, desconectado o sin clasificar cuentan como fuera.
+
+    Salen del odómetro de cada tramo de Flota Viva (`fv_tramo`, solo los de ese coche: `portal.repo.tramosDelCoche`), y un tramo a medias cuenta su parte. El final de cada tramo sigue la regla de la casa (`rutas.FIN_KM`).
+- Se pide otra vez cada 30 s (`/horas/vivo`), y no con la pestaña escondida.
+- **Antes del 01/12** viaje y espera contaban desde que vinculaba el coche, y sin coche no salía nada. Además, una cuenta suya prestada a otro le sumaba horas ajenas, y dos cuentas que se pisaban contaban doble.
+- Prueba: `test/portal-horas.test.js`. Cubre:
+  - las ventanas de día y de noche, quien dobla, el NN y el día del cambio de hora;
+  - las cuentas prestadas y los solapes, contra la base;
+  - el cronómetro con y sin coche;
+  - qué pasa si no se pueden leer las horas.
 
 ## El conductor de pruebas (24/11/2026, db/280)
 

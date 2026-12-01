@@ -17,7 +17,8 @@
       pregunta('Ver dónde está el coche', ['En Mi coche, pulsa «Ver ubicación en vivo»: sale el mapa y si está rodando, parado o bloqueado.']),
     ] },
     { titulo: 'Mis horas', items: [
-      pregunta('¿Qué cuenta cada número?', ['«Horas con el coche»: desde que lo vinculaste.', '«Horas trabajando»: el tiempo en viaje y en espera en BOLT. El descanso no cuenta.', '«Utilización»: de tu tiempo trabajando, el que estuviste en viaje.'], { href: '/horas', texto: 'Ir a Mis horas' }),
+      pregunta('¿Qué cuenta cada número?', ['«Horas trabajando»: el tiempo en viaje y en espera en BOLT en tu turno. El descanso no cuenta.', '«Utilización»: de tu tiempo trabajando, el que estuviste en viaje.', '«Horas con el coche»: desde que lo vinculaste.'], { href: '/horas', texto: 'Ir a Mis horas' }),
+      pregunta('¿Cuándo vuelven a cero mis horas?', ['El turno de día cuenta de 00:00 a 23:59; el de noche, de las 12:00 a las 12:00 del día siguiente. Al acabar, vuelven a cero.', 'Tu turno sale de tu cuadrante. Si ese día no lo tienes, va por la hora a la que empiezas a trabajar: antes de las 12:00, día; desde las 12:00, noche.']),
       pregunta('Los km con BOLT y fuera de BOLT', ['Con BOLT: lo que anda el coche mientras estás en viaje o en espera.', 'Fuera de BOLT: lo que anda contigo en descanso o desconectado.']),
     ] },
     { titulo: 'Turnos, nota y efectivo', items: [

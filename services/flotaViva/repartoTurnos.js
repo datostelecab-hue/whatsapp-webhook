@@ -36,7 +36,8 @@
 // que se amplía es qué horas cuentan, no cuándo acaba el turno.
 //
 // Lo usan Control (los NN) y Visibilidad (las tarjetas de turno), para que las
-// dos pantallas cuenten con la misma regla.
+// dos pantallas cuenten con la misma regla. Y el portal de conductores (01/12/2026,
+// `enCursoDe`): a cada conductor, lo que lleva en SU turno en curso.
 
 const { HORA_DIA, HORA_NOCHE } = require('../nucleo');
 
@@ -193,6 +194,9 @@ function cortes(ini, fin) {
  */
 function repartir(intervalos, planDe) {
   const porPersona = new Map();
+  // Las sesiones SIN PLAN de cada persona, con el turno de su último trozo: dicen
+  // de qué turno es ahora quien sigue trabajando sin plan (`turnoDeAhora`).
+  const sesionesNN = new Map();
   intervalos.forEach(iv => {
     if (!(iv.fin > iv.ini)) return;
     if (!porPersona.has(iv.persona)) porPersona.set(iv.persona, []);
@@ -270,9 +274,34 @@ function repartir(intervalos, planDe) {
         const a = Math.max(iv.ini, tr.desde), b = Math.min(iv.fin, tr.hasta);
         if (b > a) suma(persona, tr.et, iv.situacion, (b - a) / 1000);
       }));
+      if (!sesionesNN.has(persona)) sesionesNN.set(persona, []);
+      sesionesNN.get(persona).push({ ini: s.ini, fin: s.fin, et: tramos[tramos.length - 1].et });
     });
   });
-  return { porClave, porPersona: resultado };
+  return { porClave, porPersona: resultado, sesionesNN };
+}
+
+/**
+ * DE QUÉ TURNO ES AHORA UNA PERSONA (01/12/2026, el portal de conductores). Puro.
+ * Camilo: «si es de turno día, le debe de mostrar de 00:00 a 23:59 y si es de
+ * noche de 12pm a 12pm del otro día, de ahí se reinicia».
+ *
+ *   · Con un turno planificado cuya ventana contiene `ahoraMs`: ese, con la
+ *     misma regla que reparte las horas (`etiquetaPlan`: si caben dos suyos, el
+ *     que más recientemente ha empezado a su hora estándar).
+ *   · Sin plan (NN): el de su última sesión sin plan si sigue en ella (no ha
+ *     pasado el hueco de sesión) y la ventana de ese turno aún no ha acabado;
+ *     si no, el de la hora de ahora (antes de las 12:00, día).
+ *
+ * `r` es lo que devuelve `repartir` (sus `sesionesNN`). → { fecha, turno, nn }
+ */
+function turnoDeAhora(r, persona, planDe, ahoraMs) {
+  const plan = etiquetaPlan(ahoraMs, f => planDe(persona, f));
+  if (plan) return plan;
+  const ultima = ((r && r.sesionesNN && r.sesionesNN.get(persona)) || [])
+    .filter(s => s.ini <= ahoraMs).reduce((a, s) => (!a || s.fin > a.fin ? s : a), null);
+  if (ultima && ahoraMs - ultima.fin < HUECO_SESION_MS && ahoraMs < ventanaDe(ultima.et.fecha, ultima.et.turno)[1]) return ultima.et;
+  return etiquetaNN(ahoraMs);
 }
 
 // ── Lo que se lee de la base ────────────────────────────────────────────────
@@ -281,21 +310,26 @@ function repartir(intervalos, planDe) {
  * Los tramos de trabajo (viaje y espera) que tocan [ini, fin), recortados a
  * ella y a ahora. De Flota Viva.
  */
-async function intervalosEfectivos(iniMs, finMs) {
+async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = false } = {}) {
   const fv = require('./db');
   if (!fv.HAY_BD) return [];
+  // Solo unas cuentas (el portal: las de una persona). Sin ninguna, nada.
+  if (Array.isArray(uuids) && !uuids.length) return [];
   await fv.preparar();
+  const params = [new Date(iniMs).toISOString(), new Date(finMs).toISOString()];
+  if (uuids) params.push(uuids.map(String));
   const r = await fv.consulta(
     `SELECT t.conductor_uuid AS uuid, t.situacion,
             GREATEST(t.desde, $1::timestamptz)                   AS ini,
             LEAST(COALESCE(t.hasta, now()), $2::timestamptz)      AS fin
        FROM fv_tramo t
-       JOIN fv_cat_situacion s ON s.codigo = t.situacion AND s.efectivo
+       JOIN fv_cat_situacion s ON s.codigo = t.situacion AND (s.efectivo${conDescanso ? ` OR s.codigo = 'descanso'` : ''})
       -- Sin COALESCE sobre la columna, para que el índice sirva (ver rutas.js).
       WHERE t.desde < $2::timestamptz
         AND (t.hasta > $1::timestamptz OR (t.hasta IS NULL AND now() > $1::timestamptz))
-        AND t.desde >= $1::timestamptz - interval '14 days'`,
-    [new Date(iniMs).toISOString(), new Date(finMs).toISOString()]);
+        AND t.desde >= $1::timestamptz - interval '14 days'${uuids ? `
+        AND t.conductor_uuid = ANY($3::text[])` : ''}`,
+    params);
   return r.rows.map(x => ({
     uuid: x.uuid || null, situacion: x.situacion,
     ini: new Date(x.ini).getTime(), fin: new Date(x.fin).getTime(),
@@ -393,6 +427,122 @@ async function cargar(fechas, { hasta } = {}) {
   return r;
 }
 
+// ── EL TURNO EN CURSO DE UN CONDUCTOR (01/12/2026, el portal) ────────────────
+// El portal lo pide cada 30 s por cada móvil abierto: se lee SOLO lo de esa
+// persona (sus tramos, por el índice de la cuenta) y el plan de la flota se
+// guarda un minuto (es el mismo para todos).
+const PLAN_CACHE_MS = 60000;
+let planCache = null;   // { clave, hasta, promesa }
+
+/** El plan (f_cobertura, día y noche) de la flota entre dos fechas: Map('c<id>' → Map(fecha → Set)). */
+async function planDeFlota(desdeF, hastaF) {
+  const k = desdeF + '|' + hastaF;
+  if (planCache && planCache.clave === k && planCache.hasta > Date.now()) return planCache.promesa;
+  const db = require('../db');
+  const promesa = (db.HAY_BD ? db.consulta(
+    `SELECT DISTINCT to_char(c.dia, 'YYYY-MM-DD') AS dia, c.conductor_id, t.codigo AS turno
+       FROM f_cobertura($1::date, $2::date, TRUE) c
+       JOIN turno t ON t.id = c.turno_id
+      WHERE t.codigo IN ('dia', 'noche')`, [desdeF, hastaF]) : Promise.resolve({ rows: [] }))
+    .then(r => {
+      const planes = new Map();
+      r.rows.forEach(x => {
+        const p = 'c' + x.conductor_id;
+        if (!planes.has(p)) planes.set(p, new Map());
+        const m = planes.get(p);
+        if (!m.has(x.dia)) m.set(x.dia, new Set());
+        m.get(x.dia).add(x.turno);
+      });
+      return planes;
+    });
+  planCache = { clave: k, hasta: Date.now() + PLAN_CACHE_MS, promesa };
+  promesa.catch(() => { if (planCache && planCache.promesa === promesa) planCache = null; });
+  return promesa;
+}
+
+/**
+ * LO QUE LLEVA UN CONDUCTOR EN SU TURNO EN CURSO (01/12/2026, el portal).
+ * Camilo: «tiene que mostrarle siempre el tiempo que lleva en su turno (…) el de
+ * día de 00:00 a 23:59 y el de noche de 12pm a 12pm del otro día, de ahí se
+ * reinicia; no tendrá histórico».
+ *
+ * Con LA MISMA REGLA que Control, Visibilidad y la Bitácora (`repartir`): sus
+ * cuentas de BOLT y las que tenga PRESTADAS (las suyas prestadas a otro, no), los
+ * solapes una vez, el plan de `f_cobertura` y los NN por sesiones. Lo que da en
+ * su turno es lo mismo que le apunta el resto del ERP en ese turno.
+ *
+ * → { fecha, turno ('dia'|'noche'), nn, clave, iniMs, finMs, viajeSeg,
+ *     esperaSeg, seg, descansoSeg, cuentas: [uuid] } (cuentas = las que cuentan
+ *     ahora como suyas, para buscarle en la foto del «ahora»)
+ */
+async function enCursoDe(conductorId, { ahoraMs = Date.now() } = {}) {
+  const persona = 'c' + conductorId;
+  const hoy = enMadrid(ahoraMs).fecha;
+  // Ayer y hoy: la noche de ayer sigue hasta las 12:00 de hoy, y una sesión sin
+  // plan puede venir de la tarde anterior.
+  const desdeF = sumarDias(hoy, -2), hastaF = sumarDias(hoy, 1);
+  const iniMs = instante(desdeF, INICIO.noche);
+  const finMs = Math.min(ahoraMs, instante(hastaF, INICIO.noche));
+  const db = require('../db');
+  const [cuentas, prestadas, planes] = await Promise.all([
+    db.HAY_BD ? db.consulta(
+      `SELECT externo_id FROM conductor_externo
+        WHERE sistema = 'bolt' AND conductor_id = $1::bigint AND externo_id IS NOT NULL`, [conductorId]) : { rows: [] },
+    // Las PRESTADAS que tocan estas fechas: las que lleva él y las suyas que lleva otro.
+    db.HAY_BD ? db.consulta(
+      `SELECT ce.externo_id, f.conductor_id::text AS conductor_id, to_char(f.desde, 'YYYY-MM-DD') AS desde,
+              to_char(f.hasta, 'YYYY-MM-DD') AS hasta
+         FROM cuenta_fantasma f
+         JOIN conductor_externo ce ON ce.id = f.cuenta_id
+        WHERE f.anulado_at IS NULL AND ce.externo_id IS NOT NULL
+          AND f.desde <= $2::date AND (f.hasta IS NULL OR f.hasta >= $1::date)
+          AND (f.conductor_id = $3::bigint OR ce.conductor_id = $3::bigint)`, [desdeF, hastaF, conductorId])
+      .catch(() => ({ rows: [] })) : { rows: [] },
+    planDeFlota(desdeF, hastaF),
+  ]);
+  const propias = new Set(cuentas.rows.map(x => String(x.externo_id)));
+  const prestamos = new Map();
+  prestadas.rows.forEach(x => {
+    const k = String(x.externo_id);
+    if (!prestamos.has(k)) prestamos.set(k, []);
+    prestamos.get(k).push(x);
+  });
+  // De quién es lo que hace una cuenta un día: del préstamo si lo hay; si no, de su dueño.
+  const esSuya = (uuid, ms) => {
+    const fecha = enMadrid(ms).fecha;
+    const p = (prestamos.get(uuid) || []).find(x => x.desde <= fecha && (!x.hasta || x.hasta >= fecha));
+    return p ? String(p.conductor_id) === String(conductorId) : propias.has(uuid);
+  };
+  const uuids = [...new Set([...propias, ...prestamos.keys()])];
+  const todos = await intervalosEfectivos(iniMs, finMs, { uuids, conDescanso: true });
+  const suyos = todos.filter(iv => iv.uuid && esSuya(String(iv.uuid), iv.ini));
+  const efectivos = suyos.filter(iv => iv.situacion !== 'descanso').map(iv => ({ ...iv, persona }));
+  const plan = planes.get(persona) || new Map();
+  const VACIO = new Set();
+  const planDe = (p, fecha) => (p === persona ? plan.get(fecha) : null) || VACIO;
+  const r = repartir(efectivos, planDe);
+  const et = turnoDeAhora(r, persona, planDe, ahoraMs);
+  const [vIni, vFin] = ventanaDe(et.fecha, et.turno);
+  const x = ((r.porPersona.get(persona) || new Map()).get(clave(et.fecha, et.turno))) || { seg: 0, viajeSeg: 0, esperaSeg: 0 };
+  // El descanso no es trabajo y no entra en el reparto: el suyo dentro de la
+  // ventana del turno, cada segundo una vez.
+  let descanso = 0, hastaYa = -Infinity;
+  suyos.filter(iv => iv.situacion === 'descanso')
+    .map(iv => ({ ini: Math.max(iv.ini, vIni), fin: Math.min(iv.fin, vFin, ahoraMs) }))
+    .filter(iv => iv.fin > iv.ini).sort((a, b) => a.ini - b.ini)
+    .forEach(iv => {
+      const a = Math.max(iv.ini, hastaYa);
+      if (iv.fin > a) descanso += iv.fin - a;
+      if (iv.fin > hastaYa) hastaYa = iv.fin;
+    });
+  return {
+    fecha: et.fecha, turno: et.turno, nn: !!et.nn, clave: clave(et.fecha, et.turno), iniMs: vIni, finMs: vFin,
+    viajeSeg: Math.round(x.viajeSeg || 0), esperaSeg: Math.round(x.esperaSeg || 0), seg: Math.round(x.seg || 0),
+    descansoSeg: Math.round(descanso / 1000),
+    cuentas: uuids.filter(u => esSuya(u, ahoraMs)),
+  };
+}
+
 /**
  * Las HORAS DE CADA TURNO de unas fechas, con la gente de cada turno. Es lo que
  * pintan las tarjetas «Turno día» y «Turno noche» de Visibilidad.
@@ -472,6 +622,6 @@ const cierreDe = fecha => instante(sumarDias(fecha, 1), INICIO.noche);
 const DESDE = '2026-10-06';
 
 module.exports = {
-  repartir, etiquetaPlan, etiquetaNN, porTurno, porPersonaYDia, intervalosEfectivos,
-  enMadrid, instante, sumarDias, clave, cierreDe, INICIO, ENTRA, DESDE,
+  repartir, etiquetaPlan, etiquetaNN, turnoDeAhora, porTurno, porPersonaYDia, enCursoDe, intervalosEfectivos,
+  enMadrid, instante, sumarDias, ventanaDe, clave, cierreDe, INICIO, ENTRA, DESDE,
 };

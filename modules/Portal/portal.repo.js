@@ -181,36 +181,34 @@ async function cuentasBolt(conductorId) {
 }
 
 /**
- * LOS TRAMOS DE BOLT DEL CRONÓMETRO (24/11/2026): los que tocan [desde, hasta)
- * y son suyos (de sus cuentas, con cualquier coche) o de su coche vinculado
- * (con quien sea en BOLT). Cada uno con la parte que cae dentro y su odómetro.
- * De Flota Viva (fv_tramo). El final de cada tramo, con la regla de la casa
- * (rutas.FIN_KM): un tramo abierto que nadie cierra (el motor atascado, el
- * coche que se va) no cuenta horas ni km sin fin.
+ * LOS TRAMOS DE SU COCHE (24/11/2026; desde el 01/12 solo del coche: las horas
+ * de BOLT salen de su turno, repartoTurnos.enCursoDe): los de BOLT de ese coche
+ * que tocan [desde, hasta), con quien sea en BOLT, para sus km. Cada uno con su
+ * odómetro. De Flota Viva (fv_tramo). El final de cada tramo, con la regla de la
+ * casa (rutas.FIN_KM): un tramo abierto que nadie cierra (el motor atascado, el
+ * coche que se va) no cuenta km sin fin. Sin el «o es suyo» de antes, la
+ * consulta va por el índice del coche (idx_fv_tramo_veh).
  */
-async function tramosDelCronometro({ uuids, matricula, desdeMs, hastaMs }) {
+async function tramosDelCoche({ matricula, desdeMs, hastaMs }) {
   const fv = require('../../services/flotaViva/db');
   const { FIN_KM } = require('../../services/flotaViva/rutas');
-  if (!fv.HAY_BD) return [];
+  if (!fv.HAY_BD || !matricula) return [];
   await fv.preparar();
   const r = await fv.consulta(
     `SELECT t.situacion, s.efectivo,
-            (t.conductor_uuid = ANY($3::text[])) AS suyo,
-            (upper(regexp_replace(COALESCE(v.matricula, ''), '[^0-9A-Za-z]', '', 'g')) = $4) AS del_coche,
             extract(epoch FROM t.desde) * 1000 AS desde_ms,
             extract(epoch FROM ${FIN_KM}) * 1000 AS hasta_ms,
             t.odometro_ini_m, t.odometro_fin_m
-       FROM fv_tramo t
-       JOIN fv_vehiculo v ON v.uuid = t.vehiculo_uuid
+       FROM fv_vehiculo v
+       JOIN fv_tramo t ON t.vehiculo_uuid = v.uuid
        JOIN fv_cat_situacion s ON s.codigo = t.situacion
-      WHERE t.desde < $2::timestamptz
+      WHERE upper(regexp_replace(COALESCE(v.matricula, ''), '[^0-9A-Za-z]', '', 'g')) = $3
+        AND t.desde < $2::timestamptz
         AND (t.hasta IS NULL OR t.hasta > $1::timestamptz)
-        AND t.desde >= $1::timestamptz - interval '2 days'
-        AND (t.conductor_uuid = ANY($3::text[])
-             OR upper(regexp_replace(COALESCE(v.matricula, ''), '[^0-9A-Za-z]', '', 'g')) = $4)`,
-    [new Date(desdeMs).toISOString(), new Date(hastaMs).toISOString(), uuids, String(matricula || '')]);
+        AND t.desde >= $1::timestamptz - interval '2 days'`,
+    [new Date(desdeMs).toISOString(), new Date(hastaMs).toISOString(), String(matricula)]);
   return r.rows.map(x => ({
-    situacion: x.situacion, efectivo: !!x.efectivo, suyo: !!x.suyo, delCoche: !!x.del_coche,
+    situacion: x.situacion, efectivo: !!x.efectivo,
     desdeMs: Number(x.desde_ms), hastaMs: Number(x.hasta_ms),
     odoIni: x.odometro_ini_m == null ? null : Number(x.odometro_ini_m),
     odoFin: x.odometro_fin_m == null ? null : Number(x.odometro_fin_m),
@@ -219,5 +217,5 @@ async function tramosDelCronometro({ uuids, matricula, desdeMs, hastaMs }) {
 
 module.exports = {
   porDni, porId, contrato, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
-  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, tramosDelCronometro,
+  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, tramosDelCoche,
 };
