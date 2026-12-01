@@ -435,20 +435,51 @@
       txt('t-vivo-salido-det', `${num(s.plan)} del plan + ${num(s.fuera)} NN`);
     }
   }
-  // ── CÓMO VA CADA ZONA (17/11/2026) ────────────────────────────────────────
-  // Abajo de todo: zona a zona, lo que hizo contra lo que debía hacer en el
-  // mes hasta ayer, su barra con el color de la meta y una línea de detalle.
+  // ── CÓMO VA CADA ZONA (17/11/2026; por turno y en vivo desde el 01/12/2026) ─
+  // Abajo de todo: zona a zona, lo que llevan contra lo que deben hacer en el
+  // turno y lo que les falta, su barra con el color de la meta y una línea de
+  // detalle. Tres pestañas (día, noche y la jornada completa anterior); la que
+  // está en curso, por defecto. Se pide otra vez cada 3 minutos.
+  let zonasJ = null, zonasPest = null, zonasModo = null;
   async function cargarZonas() {
     const caja = $('#i-zonas');
-    if (!caja) return;
+    if (!caja || document.hidden) return;
     try {
       const r = await fetch('/inicio/api/zonas');
       const j = await r.json();
       if (j.status !== 'ok') throw new Error(j.msg || 'No se pudo calcular');
-      pintarZonas(caja, j);
+      zonasJ = j;
+      montarPestanasZonas(j);
+      pintarZonas(caja, j, zonasPest ? zonasPest.actual() : null);
     } catch (e) {
-      caja.innerHTML = `<p class="px-4 py-3 text-sm text-telecab-red">No se ha podido calcular cómo va cada zona: ${Casa.esc(e.message)}</p>`;
+      if (!zonasJ) caja.innerHTML = `<p class="px-4 py-3 text-sm text-telecab-red">No se ha podido calcular cómo va cada zona: ${Casa.esc(e.message)}</p>`;
     }
+  }
+
+  const ddmmZ = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+  const NOMBRE_TURNO = { dia: 'Turno día', noche: 'Noche', jornada: 'Jornada completa' };
+  const estadoTurno = p => (p.enCurso ? 'en curso' : p.turno === 'noche' ? 'pasada' : p.turno === 'jornada' ? 'pasada' : 'pasado');
+  // Las pestañas se montan una vez. A las 05:00 y a las 17:00 cambia cuál está en
+  // curso: se ponen al día sus textos y se elige la nueva en curso.
+  function montarPestanasZonas(j) {
+    const caja = $('#i-zonas-pestanas');
+    if (!caja || !window.Pestanas) return;
+    const modo = `${j.operativo}|${j.modo}`;
+    if (zonasPest && zonasModo === modo) return;
+    const cambio = !!zonasPest;
+    zonasModo = modo;
+    const enCurso = (j.pestanas.find(p => p.enCurso) || j.pestanas[0]).id;
+    const texto = p => `${NOMBRE_TURNO[p.turno]} · ${estadoTurno(p)}`;
+    if (!zonasPest) {
+      zonasPest = Pestanas.montar(caja, {
+        pestanas: j.pestanas.map(p => ({ id: p.id, texto: texto(p) })),
+        param: 'zonas', inicial: enCurso,
+        alCambiar: id => { if (zonasJ) pintarZonas($('#i-zonas'), zonasJ, id); },
+      });
+    } else {
+      j.pestanas.forEach(p => { const s = caja.querySelector(`[data-pestana="${p.id}"] span`); if (s) s.textContent = texto(p); });
+    }
+    if (cambio) zonasPest.ir(enCurso, { avisar: false });
   }
 
   // Horas con el punto de los miles también en las de cuatro cifras (es-ES no
@@ -487,40 +518,43 @@
     return `<span title="${Casa.esc('Rodaron sin plaza en el planificador: ' + lista + '. Suman a las horas hechas, no a lo que debía hacer.')}" class="underline decoration-dotted cursor-help">incluye ${miles(f.horas)} h de ${n} ${n === 1 ? 'coche' : 'coches'} fuera del planificador</span>`;
   }
 
-  function pintarZonas(caja, j) {
-    const per = j.per || {};
-    const nota = per.enCurso
-      ? `${per.nombre}, hasta ayer (${per.cerrados} ${per.cerrados === 1 ? 'día' : 'días'})`
-      : `${per.nombre}, entero`;
-    txt('i-zonas-nota', `· ${nota}${j.conFechas ? '' : ' · con la zona de hoy de cada coche'}`);
-    if (!j.zonas || !j.zonas.length) {
-      caja.innerHTML = '<p class="px-4 py-3 text-sm text-telecab-muted">Ningún coche tenía turnos que hacer en estas fechas.</p>';
+  function pintarZonas(caja, j, id) {
+    const p = (j.pestanas || []).find(x => x.id === id) || (j.pestanas || []).find(x => x.enCurso) || (j.pestanas || [])[0];
+    if (!caja || !p) return;
+    const que = p.turno === 'jornada' ? `jornada completa del ${ddmmZ(p.fecha)} (su día y su noche)`
+      : `${p.turno === 'noche' ? 'turno de noche' : 'turno de día'} del ${ddmmZ(p.fecha)}`;
+    txt('i-zonas-nota', `· ${que}, ${p.enCurso ? 'en curso: lo que llevan y lo que les falta' : estadoTurno(p)}${j.conFechas ? '' : ' · con la zona de hoy de cada coche'}`);
+    if (!p.zonas || !p.zonas.length) {
+      caja.innerHTML = '<p class="px-4 py-3 text-sm text-telecab-muted">Ningún coche tenía que hacer horas en este turno.</p>';
       return;
     }
     const fila = (z, total) => {
       const pct = z.pct == null ? null : z.pct * 100;
       const color = pct == null ? 'rgb(var(--tc-muted))' : colorMeta(pct);
+      // En curso: lo que falta y los turnos sin nadie, que ya no se harán. Pasado: de dónde salió el déficit.
+      const sinNadie = z.sinNadie ? `${z.sinNadie} ${z.sinNadie === 1 ? 'turno' : 'turnos'} sin nadie${z.sinCt ? ` (${miles(z.sinCt)} de CT)` : ''}: ${miles(z.perdidas)} h que no se harán` : '';
       const detalle = [
         `${z.coches} ${z.coches === 1 ? 'coche' : 'coches'}`,
-        per.enCurso ? `en el mes debe ${miles(z.mes)} h` : '',
-        z.diasParado ? `${z.diasParado} ${z.diasParado === 1 ? 'día' : 'días'} de taller o parado, no cuentan` : '',
+        p.enCurso ? (z.faltan > 0 ? `faltan ${miles(z.faltan)} h` : 'ya cumplido') : '',
+        p.enCurso ? sinNadie : '',
+        z.parados ? `${z.parados} ${z.parados === 1 ? 'coche' : 'coches'} en taller o parado, no cuentan` : '',
         fueraTxt(z),
       ].filter(Boolean).join(' · ');
       return `<div class="px-4 py-3 flex items-center gap-4${total ? ' bg-telecab-card2/40 rounded-b-2xl' : ''}">
         <p class="w-28 sm:w-36 shrink-0 text-sm ${total ? 'font-bold' : 'font-semibold'} text-telecab-text truncate" title="${Casa.esc(z.zona)}">${Casa.esc(z.zona)}</p>
         <div class="flex-1 min-w-0">
           <p class="text-sm"><b class="tabular-nums text-telecab-text">${miles(z.llevan)} h</b>
-            <span class="text-telecab-muted">de ${miles(z.debian)} que debía hacer</span></p>
+            <span class="text-telecab-muted">de ${miles(z.debian)} que ${p.enCurso ? 'deben hacer' : 'debían hacer'}</span></p>
           <div class="mt-1 h-1.5 rounded-full bg-telecab-card2 overflow-hidden">
             <div class="h-full rounded-full" style="width:${Math.min(100, pct || 0)}%;background:${color}"></div>
           </div>
           <p class="text-[11px] text-telecab-muted mt-1">${detalle}</p>
-          ${causa(z)}
+          ${p.enCurso ? '' : causa(z)}
         </div>
         <p class="shrink-0 text-lg font-bold tabular-nums" style="color:${color}">${pct == null ? '—' : num(pct) + ' %'}</p>
       </div>`;
     };
-    caja.innerHTML = j.zonas.map(z => fila(z, false)).join('') + fila(j.total, true);
+    caja.innerHTML = p.zonas.map(z => fila(z, false)).join('') + fila(p.total, true);
   }
 
   async function cargarVivo() {
@@ -540,5 +574,6 @@
   cargarVivo();
   cargarZonas();
   setInterval(cargarVivo, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) cargarVivo(); });
+  setInterval(cargarZonas, 3 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { cargarVivo(); cargarZonas(); } });
 })();

@@ -52,7 +52,37 @@ Después, **los kilómetros por turno** sin tocar (*«la de los KM está perfect
 
 Las gráficas son SVG propio, sin librerías, con los colores del tema (`--tc-*`), para que el inicio cargue al momento.
 
-## Cómo va cada zona (17/11/2026)
+## Cómo va cada zona, por turno y en vivo (01/12/2026)
+
+Camilo: *«las zonas del inicio, que no sea con proyecciones de mes, sino de los turnos en vivo, cuánto llevan y cuánto le faltan a las zonas por el turno actual. Vamos por la capacidad instalada de las zonas: si hay coches con correturnos en una zona en ese turno, esa zona debe de hacer sí o sí 8 horas, ya que tiene que tener siempre a alguien planificado; si es un coche sin correturno, simplemente con dos fijos, en los días de libranza de dicho fijo esas 8 horas no cuentan»*. Y las pestañas: *«durante el día, turno día, noche (pasada) y jornada completa anterior; en la noche, que a las 5 cambia: turno día (el que pasó), noche (actual) y jornada completa (pasada)»*.
+
+Sustituye al resumen del mes de abajo: el informe del mes sigue en [[Control Reportes]].
+
+- **Las tres pestañas** (`rendimiento.turnosDeAhora`). El día operativo cambia a las 05:00.
+  - **De 05:00 a 17:00**: «Turno día · en curso» (el de hoy), «Noche · pasada» (la de ayer) y «Jornada completa · pasada» (la de ayer).
+  - **De 17:00 a 05:00**: «Turno día · pasado» (el de hoy), «Noche · en curso» y «Jornada completa · pasada».
+
+  Por defecto sale la que está en curso; la elegida va en la dirección (`?zonas=`).
+- **Deben hacer** (`rendimiento.zonasDeTurno`, con las reglas de `calcular`): 8 h por coche y turno que le toca.
+  - Con correturnos, los dos turnos siempre.
+  - Sin correturnos (`vehiculo_sin_ct`), el turno del fijo que libra ese día no se pide.
+  - Un turno sin nadie en el cuadrante se pide igual: en curso sale como «N turnos sin nadie: X h que no se harán».
+  - Un coche en taller o parado ni se pide ni cuenta, salvo que BOLT diga que rodó.
+- **Llevan**: las horas de BOLT (viaje + espera) hechas **en el coche** en ese turno (`repartoTurnos.porVehiculoYTurno`). Es la regla de todo el ERP: el turno de día cuenta de 00:00 a 24:00 y el de noche de 12:00 a 12:00, y cada rato es del turno de quien lo hizo. Así el total es lo que dicen las tarjetas de turno de arriba.
+- **Lo que se ve**:
+  - **en el turno en curso**: lo que llevan contra lo que deben, lo que les falta y los turnos sin nadie;
+  - **en los pasados**: lo que hicieron contra lo que debían, y de dónde sale el déficit, con la misma pastilla de causas de siempre.
+- Cada coche va a la zona que tenía ese día (`vehiculo_zona`). Lo que rodó un coche sin plaza va a Cuadrantes libres, solo en las horas.
+- `GET /inicio/api/zonas` (`inicio.zonas`) se guarda **3 minutos**, y al cambiar de turno (05:00, 17:00) se recalcula; la pantalla lo pide cada 3 minutos.
+- **Comprobado en producción** (solo lectura, 01/12/2026 a las 11:00), en 1,7 s:
+  - **turno de día en curso**: 270,6 h de 560, con 70 coches y 9 turnos sin nadie;
+  - **noche del 30/11**: 484,5 h de 568;
+  - **jornada del 30/11**: 959,8 h de 1.144.
+
+  En los tres, la suma de las zonas es igual a lo que hizo BOLT en ese turno.
+- Prueba: `test/zonas-turno.test.js`.
+
+## Cómo va cada zona, el mes (17/11/2026; ya no sale en el inicio desde el 01/12/2026)
 
 Camilo: *«en inicio, en la parte de abajo abajo, pon el resumen de cómo va cada zona: Canillejas 450 h de 500 que debía hacer, Alcorcón, etc. Si el coche no tiene CT, esos días no suman horas que debía hacer… si no había nadie, esas 8 horas se perdieron… si hoy el coche pasa de Alcobendas a Canillejas, en el lapso de esa fecha debían hacer tantas horas hasta que se cambió. Lo mismo cuando se pone en taller… es un resumen, más no gráficos complejos, algo sencillo y ejecutivo»*.
 

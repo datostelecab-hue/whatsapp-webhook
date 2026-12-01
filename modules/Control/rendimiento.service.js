@@ -168,9 +168,11 @@ function calcular({ per, tablero, horas, primera, ultima, parado, descansos, sin
       if (cerrado) { objAyer += obj; if (!antes && !despues && !esParado) llevan += h; }
       // Sin nadie en el cuadrante; de ellos, el día que libra el fijo: falta de CT.
       const sinT = tocan.filter(tu => !cubierto.has(`${v}|${d}|${tu}`));
-      const sin = sinT.length, sinCtD = sinT.filter(tu => libraFijo(v, d, tu)).length;
+      const sinCtT = sinT.filter(tu => libraFijo(v, d, tu));
+      const sin = sinT.length, sinCtD = sinCtT.length;
       if (cerrado) { sinPasados += sin; sinCtPasados += sinCtD; } else { sinPrevistos += sin; sinCtPrevistos += sinCtD; }
-      return { d, turnos: tocan.length, obj, h, antes, despues, parado: esParado ? est : null, sin, sinCt: sinCtD };
+      // `tu`, `sinT` y `sinCtT`: QUÉ turnos (1 día, 2 noche), para las zonas por turno del inicio.
+      return { d, turnos: tocan.length, obj, h, antes, despues, parado: esParado ? est : null, sin, sinCt: sinCtD, tu: tocan, sinT, sinCtT };
     });
     // ¿Rueda? En el mes en curso, lo que dice hoy el planificador. En uno pasado
     // (o un coche que hoy ya no está en él), su historial del último día, con la
@@ -486,6 +488,151 @@ async function resumenZonas({ hoy = hoyMadrid() } = {}) {
   };
 }
 
+// ── LAS ZONAS POR TURNO, EN VIVO, PARA INICIO (01/12/2026) ───────────────────
+// Camilo: «las zonas del inicio, que no sea con proyecciones de mes, sino de los
+// turnos en vivo, cuánto llevan y cuánto le faltan a las zonas por el turno
+// actual. Vamos por la capacidad instalada de las zonas: si hay coches con
+// correturnos en una zona en ese turno, esa zona debe de hacer sí o sí 8 horas,
+// ya que tiene que tener siempre a alguien planificado; si es una zona con
+// coche sin correturno, simplemente con dos fijos, en los días de libranza de
+// dicho fijo esas 8 horas no cuentan». Y las pestañas: «durante el día, turno
+// día, noche (pasada) y jornada completa anterior; en la noche, que a las 5
+// cambia: turno día (el que pasó), noche (actual) y jornada completa (pasada)».
+//
+//   · QUÉ TURNOS (`turnosDeAhora`): el día operativo cambia a las 05:00. De
+//     05:00 a 17:00 está en curso el turno de día de hoy, y la noche es la de
+//     ayer (pasada). De 17:00 a 05:00 está en curso la noche, y el día es el que
+//     acaba de pasar. La jornada completa es siempre la del día operativo
+//     anterior (su día y su noche).
+//   · DEBE HACER: las reglas de arriba (`calcular`), turno a turno: 8 h por coche
+//     y turno que le toca. Con correturnos, los dos turnos siempre; sin
+//     correturnos, el del fijo que libra ese día no se pide. Un turno sin nadie
+//     se pide igual (son horas que no se harán). Parado (taller…) no se pide ni
+//     cuenta, salvo que BOLT diga que rodó.
+//   · LLEVA: las horas de BOLT hechas EN EL COCHE en ese turno, con la regla de
+//     todo el ERP (repartoTurnos.porVehiculoYTurno: el día de 00:00 a 24:00, la
+//     noche de 12:00 a 12:00; cada rato es del turno de quien lo hizo). Así la
+//     suma de las zonas es lo que dicen las tarjetas de turno de arriba.
+//   · Cada coche, en la zona que tenía ESE día (vehiculo_zona). Lo que rodó un
+//     coche sin plaza va a Cuadrantes libres, solo en las horas hechas.
+
+const HORA_DIA = 5, HORA_NOCHE = 17;     // el cambio de turno estándar (05:00 y 17:00)
+const TURNO_ID = { dia: 1, noche: 2 };
+
+/**
+ * Los tres turnos de las pestañas a esa hora. Puro.
+ * → { operativo, modo ('dia'|'noche'), pestanas: [{ id, turno, fecha, enCurso }] }
+ */
+function turnosDeAhora(ahoraMs = Date.now()) {
+  const { fecha, hora } = require('../../services/flotaViva/repartoTurnos').enMadrid(ahoraMs);
+  const operativo = hora < HORA_DIA ? mas(fecha, -1) : fecha;
+  const modo = hora >= HORA_DIA && hora < HORA_NOCHE ? 'dia' : 'noche';
+  const ayer = mas(operativo, -1);
+  return {
+    operativo, modo, pestanas: [
+      { id: 'dia', turno: 'dia', fecha: operativo, enCurso: modo === 'dia' },
+      { id: 'noche', turno: 'noche', fecha: modo === 'dia' ? ayer : operativo, enCurso: modo === 'noche' },
+      { id: 'jornada', turno: 'jornada', fecha: ayer, enCurso: false },
+    ],
+  };
+}
+
+/**
+ * Zona a zona, UN turno (o la jornada: día y noche) de una fecha. Pura.
+ *   r            calcular() con esa fecha en sus días (cada día con `tu`, `sinT`, `sinCtT`)
+ *   hist         Map(vehiculoId → [{ d, h, zona }]) de vehiculo_zona, o null
+ *   porVehiculo  Map('fecha|turno' → Map(matrícula normalizada → seg))
+ *   turnos       ['dia'], ['noche'] o ['dia', 'noche']
+ * → { zonas: [...], total } con debian, llevan, faltan, pct, coches (los que
+ *   tenían que hacer horas), sinNadie, sinCt, parados y lo de fuera.
+ */
+function zonasDeTurno({ r, hist, porVehiculo, fecha, turnos }) {
+  const HT = HORAS_TURNO;
+  const acc = new Map();
+  const de = zona => {
+    if (!acc.has(zona)) acc.set(zona, { zona, coches: new Set(), parados: new Set(), debian: 0, llevan: 0, sinNadie: 0, sinCt: 0 });
+    return acc.get(zona);
+  };
+  const norm = m => String(m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const horasDe = (mat, t) => (((porVehiculo && porVehiculo.get(`${fecha}|${t}`)) || new Map()).get(mat) || 0) / 3600;
+  const fuera = new Map();
+  const aFuera = (m, h) => { if (h > 0) fuera.set(m, (fuera.get(m) || 0) + h); };
+  const enPlan = new Set();
+  r.grupos.forEach(g => g.coches.forEach(x => {
+    const v = String(x.coche.vehiculoId), mat = norm(x.coche.matricula);
+    enPlan.add(mat);
+    const dia = x.dias.find(y => y.d === fecha);
+    if (!dia) { turnos.forEach(t => aFuera(mat, horasDe(mat, t))); return; }
+    // Aún no tenía plaza, o ya no: sus horas, fuera del planificador.
+    if (dia.antes || dia.despues) { turnos.forEach(t => aFuera(mat, horasDe(mat, t))); return; }
+    const tr = ((hist && hist.get(v)) || []).find(y => y.d <= fecha && (!y.h || y.h >= fecha));
+    const z = de(tr ? (tr.zona || LIBRES) : g.zona);
+    // Parado ese día (taller, Policía…): ni se pide ni cuenta, como en el mes.
+    if (dia.parado) { z.parados.add(v); return; }
+    turnos.forEach(t => {
+      const id = TURNO_ID[t];
+      if ((dia.tu || []).includes(id)) {
+        z.debian += HT;
+        z.coches.add(v);
+        if ((dia.sinT || []).includes(id)) z.sinNadie++;
+        if ((dia.sinCtT || []).includes(id)) z.sinCt++;
+      }
+      z.llevan += horasDe(mat, t);
+    });
+  }));
+  // Los coches que rodaron y no están en el planificador.
+  turnos.forEach(t => ((porVehiculo && porVehiculo.get(`${fecha}|${t}`)) || new Map()).forEach((seg, mat) => {
+    if (!enPlan.has(mat)) aFuera(mat, seg / 3600);
+  }));
+  if (fuera.size) {
+    const z = de(LIBRES);
+    z.fuera = [...fuera].map(([matricula, h]) => ({ matricula, h })).sort((a, b) => b.h - a.h);
+    z.llevan += z.fuera.reduce((s, x) => s + x.h, 0);
+  }
+  const orden = r.zonas.map(z => z.zona);
+  const pos = z => (z === LIBRES ? 1e9 : orden.indexOf(z) < 0 ? 1e6 : orden.indexOf(z));
+  const cerrar = z => conCausa({ zona: z.zona, coches: z.coches.size, parados: z.parados.size, debian: z.debian, llevan: z.llevan,
+    faltan: Math.max(0, z.debian - z.llevan), pct: z.debian ? z.llevan / z.debian : null,
+    sinNadie: z.sinNadie, sinCt: z.sinCt, perdidas: z.sinNadie * HT,
+    fuera: z.fuera ? { horas: z.fuera.reduce((s, x) => s + x.h, 0), coches: z.fuera } : null });
+  const zonas = [...acc.values()].filter(z => z.debian > 0 || z.llevan > 0 || z.parados.size)
+    .sort((a, b) => pos(a.zona) - pos(b.zona) || a.zona.localeCompare(b.zona)).map(cerrar);
+  const suma = k => zonas.reduce((s, z) => s + (z[k] || 0), 0);
+  const total = conCausa({ zona: 'Total', coches: suma('coches'), parados: suma('parados'), debian: suma('debian'), llevan: suma('llevan'),
+    faltan: Math.max(0, suma('debian') - suma('llevan')), pct: suma('debian') ? suma('llevan') / suma('debian') : null,
+    sinNadie: suma('sinNadie'), sinCt: suma('sinCt'), perdidas: suma('perdidas'),
+    fuera: (zonas.find(z => z.fuera) || {}).fuera || null });
+  return { zonas, total };
+}
+
+/**
+ * Las zonas del inicio: los tres turnos de las pestañas (`turnosDeAhora`), cada
+ * uno zona a zona. Lee el planificador del día operativo anterior y del actual,
+ * y las horas de BOLT de esos dos días con la regla de los turnos.
+ */
+async function zonasPorTurno({ ahoraMs = Date.now() } = {}) {
+  const t = turnosDeAhora(ahoraMs);
+  const O = t.operativo, ayer = mas(O, -1);
+  // Dos días, «cerrados» para la regla del coche parado que rodó (con sus horas de hasta ahora).
+  const per = { mes: O.slice(0, 7), nombre: '', enCurso: true, ini: ayer, fin: O, dias: [ayer, O],
+    hoy: mas(O, 1), ayer: O, diaPlan: hoyMadrid(), cerrados: 2 };
+  const reparto = require('../../services/flotaViva/repartoTurnos');
+  const [d, hist, horas] = await Promise.all([cargar(per), historialZonas(per), reparto.porVehiculoYTurno([ayer, O])]);
+  const r = calcular(d.entrada);
+  const boltDe = (fecha, turnos) => turnos.reduce((s, x) => {
+    const c = horas.porClave.get(`${fecha}|${x}`);
+    return s + (c ? (c.viajeSeg + c.esperaSeg) / 3600 : 0);
+  }, 0);
+  return {
+    operativo: O, modo: t.modo, horasTurno: HORAS_TURNO, conFechas: !!hist,
+    pestanas: t.pestanas.map(p => {
+      const turnos = p.turno === 'jornada' ? ['dia', 'noche'] : [p.turno];
+      // `bolt`: todo lo de ese turno en BOLT (lo de las tarjetas de arriba), para comprobar que cuadra.
+      return { ...p, ...zonasDeTurno({ r, hist, porVehiculo: horas.porVehiculo, fecha: p.fecha, turnos }), bolt: boltDe(p.fecha, turnos) };
+    }),
+  };
+}
+
 // ── EL EJECUTIVO: lo que hay que decir, en dos páginas ──────────────────────
 // Camilo, 06/11/2026: «el reporte ejecutivo debe de descargarse junto con el
 // excel en telecab» y «No lo quiero tan largo, resumido en 2 páginas». Aquí se
@@ -716,4 +863,4 @@ function ejecutivo(inf) {
     coches: peoresCoches, prioridades: prioridades.slice(0, 4), nota };
 }
 
-module.exports = { informe, meses, periodo, calcular, fundir, ejecutivo, pc, resumenZonas, zonasDiaADia };
+module.exports = { informe, meses, periodo, calcular, fundir, ejecutivo, pc, resumenZonas, zonasDiaADia, turnosDeAhora, zonasDeTurno, zonasPorTurno };

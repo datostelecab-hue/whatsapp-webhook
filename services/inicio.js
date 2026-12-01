@@ -517,34 +517,37 @@ async function panelCacheado({ forzar = false } = {}) {
   return { ...datos, calculadoAt: Date.now(), edadMs: 0 };
 }
 
-// ── CÓMO VA CADA ZONA (17/11/2026) ──────────────────────────────────────────
-// Abajo de todo en Inicio: horas hechas contra las que debía hacer cada zona en
-// el mes, hasta ayer, con las reglas del informe de rendimiento de Control
-// (modules/Control/rendimiento.service.js, resumenZonas) y la zona de cada
-// coche cada día (db/264). Es el informe del mes entero: pesa más que el panel,
-// y como solo llega hasta ayer apenas cambia en el día. Se guarda UNA HORA y,
-// pasada, se sirve lo guardado y se rehace por detrás; al cambiar de día se
-// espera al nuevo. Varios a la vez esperan al MISMO cálculo.
-const ZONAS_FRESCO = 60 * 60 * 1000;
-let cacheZonas = null;     // { datos, ts, dia }
+// ── CÓMO VA CADA ZONA (17/11/2026; por turno y en vivo desde el 01/12/2026) ──
+// Abajo de todo en Inicio. Camilo (01/12): «que no sea con proyecciones de mes,
+// sino de los turnos en vivo, cuánto llevan y cuánto le faltan a las zonas por
+// el turno actual». Tres pestañas: el turno de día, la noche y la jornada
+// completa anterior; la que está en curso cambia a las 05:00 y a las 17:00. Las
+// reglas son las del informe de rendimiento de Control
+// (modules/Control/rendimiento.service.js, zonasPorTurno). Se guarda TRES
+// MINUTOS y, pasados, se sirve lo guardado y se rehace por detrás; al cambiar
+// de turno (05:00, 17:00) se espera al nuevo. Varios a la vez esperan al MISMO
+// cálculo.
+const ZONAS_FRESCO = 3 * 60 * 1000;
+let cacheZonas = null;     // { datos, ts, clave }
 let zonasEnVuelo = null;
 
-function recalcularZonas(dia) {
+function recalcularZonas(clave) {
   if (zonasEnVuelo) return zonasEnVuelo;
-  zonasEnVuelo = require('../modules/Control/rendimiento.service').resumenZonas({ hoy: dia })
-    .then(datos => { cacheZonas = { datos, ts: Date.now(), dia }; return datos; })
+  zonasEnVuelo = require('../modules/Control/rendimiento.service').zonasPorTurno()
+    .then(datos => { cacheZonas = { datos, ts: Date.now(), clave }; return datos; })
     .finally(() => { zonasEnVuelo = null; });
   return zonasEnVuelo;
 }
 
 async function zonas() {
-  const dia = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
-  if (cacheZonas && cacheZonas.dia === dia) {
+  const t = require('../modules/Control/rendimiento.service').turnosDeAhora();
+  const clave = `${t.operativo}|${t.modo}`;
+  if (cacheZonas && cacheZonas.clave === clave) {
     const edad = Date.now() - cacheZonas.ts;
-    if (edad >= ZONAS_FRESCO) recalcularZonas(dia).catch(e => console.error('❌ [INICIO] zonas en segundo plano:', e.message));
+    if (edad >= ZONAS_FRESCO) recalcularZonas(clave).catch(e => console.error('❌ [INICIO] zonas en segundo plano:', e.message));
     return { ...cacheZonas.datos, calculadoAt: cacheZonas.ts };
   }
-  const datos = await recalcularZonas(dia);
+  const datos = await recalcularZonas(clave);
   return { ...datos, calculadoAt: Date.now() };
 }
 

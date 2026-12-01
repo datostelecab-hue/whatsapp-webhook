@@ -191,6 +191,9 @@ function cortes(ini, fin) {
  *   porClave    Map('fecha|turno' → { viajeSeg, esperaSeg, personas: Set,
  *               nnSeg, nnPersonas: Set })
  *   porPersona  Map(persona → Map('fecha|turno' → { seg, nn, viajeSeg, esperaSeg }))
+ *   porVehiculo Map('fecha|turno' → Map(matrícula → seg)), si los intervalos
+ *               traen `matricula` (el coche en el que se hizo cada rato: las
+ *               zonas del inicio, 01/12/2026)
  */
 function repartir(intervalos, planDe) {
   const porPersona = new Map();
@@ -205,9 +208,15 @@ function repartir(intervalos, planDe) {
 
   const porClave = new Map();
   const resultado = new Map();
-  const suma = (persona, et, situacion, seg) => {
+  const porVehiculo = new Map();
+  const suma = (persona, et, situacion, seg, matricula) => {
     if (seg <= 0) return;
     const k = clave(et.fecha, et.turno);
+    if (matricula) {
+      if (!porVehiculo.has(k)) porVehiculo.set(k, new Map());
+      const v = porVehiculo.get(k);
+      v.set(matricula, (v.get(matricula) || 0) + seg);
+    }
     if (!porClave.has(k)) porClave.set(k, { viajeSeg: 0, esperaSeg: 0, personas: new Set(), nnSeg: 0, nnPersonas: new Set() });
     const c = porClave.get(k);
     if (situacion === 'viaje') c.viajeSeg += seg; else c.esperaSeg += seg;
@@ -245,8 +254,8 @@ function repartir(intervalos, planDe) {
       for (let i = 0; i + 1 < bordes.length; i++) {
         const a = bordes[i], b = bordes[i + 1];
         const et = etiquetaPlan((a + b) / 2, plan);
-        if (et) suma(persona, et, iv.situacion, (b - a) / 1000);
-        else sueltos.push({ ini: a, fin: b, situacion: iv.situacion });
+        if (et) suma(persona, et, iv.situacion, (b - a) / 1000, iv.matricula);
+        else sueltos.push({ ini: a, fin: b, situacion: iv.situacion, matricula: iv.matricula });
       }
     });
 
@@ -272,13 +281,13 @@ function repartir(intervalos, planDe) {
       }
       s.piezas.forEach(iv => tramos.forEach(tr => {
         const a = Math.max(iv.ini, tr.desde), b = Math.min(iv.fin, tr.hasta);
-        if (b > a) suma(persona, tr.et, iv.situacion, (b - a) / 1000);
+        if (b > a) suma(persona, tr.et, iv.situacion, (b - a) / 1000, iv.matricula);
       }));
       if (!sesionesNN.has(persona)) sesionesNN.set(persona, []);
       sesionesNN.get(persona).push({ ini: s.ini, fin: s.fin, et: tramos[tramos.length - 1].et });
     });
   });
-  return { porClave, porPersona: resultado, sesionesNN };
+  return { porClave, porPersona: resultado, sesionesNN, porVehiculo };
 }
 
 /**
@@ -310,7 +319,7 @@ function turnoDeAhora(r, persona, planDe, ahoraMs) {
  * Los tramos de trabajo (viaje y espera) que tocan [ini, fin), recortados a
  * ella y a ahora. De Flota Viva.
  */
-async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = false } = {}) {
+async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = false, conVehiculo = false } = {}) {
   const fv = require('./db');
   if (!fv.HAY_BD) return [];
   // Solo unas cuentas (el portal: las de una persona). Sin ninguna, nada.
@@ -319,11 +328,13 @@ async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = f
   const params = [new Date(iniMs).toISOString(), new Date(finMs).toISOString()];
   if (uuids) params.push(uuids.map(String));
   const r = await fv.consulta(
-    `SELECT t.conductor_uuid AS uuid, t.situacion,
+    `SELECT t.conductor_uuid AS uuid, t.situacion,${conVehiculo ? `
+            upper(regexp_replace(COALESCE(v.matricula, ''), '[^0-9A-Za-z]', '', 'g')) AS matricula,` : ''}
             GREATEST(t.desde, $1::timestamptz)                   AS ini,
             LEAST(COALESCE(t.hasta, now()), $2::timestamptz)      AS fin
        FROM fv_tramo t
-       JOIN fv_cat_situacion s ON s.codigo = t.situacion AND (s.efectivo${conDescanso ? ` OR s.codigo = 'descanso'` : ''})
+       JOIN fv_cat_situacion s ON s.codigo = t.situacion AND (s.efectivo${conDescanso ? ` OR s.codigo = 'descanso'` : ''})${conVehiculo ? `
+       LEFT JOIN fv_vehiculo v ON v.uuid = t.vehiculo_uuid` : ''}
       -- Sin COALESCE sobre la columna, para que el índice sirva (ver rutas.js).
       WHERE t.desde < $2::timestamptz
         AND (t.hasta > $1::timestamptz OR (t.hasta IS NULL AND now() > $1::timestamptz))
@@ -333,6 +344,7 @@ async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = f
   return r.rows.map(x => ({
     uuid: x.uuid || null, situacion: x.situacion,
     ini: new Date(x.ini).getTime(), fin: new Date(x.fin).getTime(),
+    ...(conVehiculo ? { matricula: x.matricula || null } : {}),
   }));
 }
 
@@ -345,7 +357,7 @@ async function intervalosEfectivos(iniMs, finMs, { uuids = null, conDescanso = f
  * Devuelve { porClave, porPersona } como `repartir`, con las claves de las
  * fechas pedidas (y alguna vecina, que se ignora).
  */
-async function cargar(fechas, { hasta } = {}) {
+async function cargar(fechas, { hasta, conVehiculo = false } = {}) {
   const lista = [...new Set(fechas.map(f => String(f).slice(0, 10)))].sort();
   if (!lista.length) return { porClave: new Map(), porPersona: new Map() };
   const db = require('../db');
@@ -358,7 +370,7 @@ async function cargar(fechas, { hasta } = {}) {
   const finMs = Math.min(Date.now(), instante(hastaF, INICIO.noche), Number(hasta) || Infinity);
 
   const [ivs, cuentas, prestadas, plan] = await Promise.all([
-    intervalosEfectivos(iniMs, finMs),
+    intervalosEfectivos(iniMs, finMs, { conVehiculo }),
     db.HAY_BD ? db.consulta(
       `SELECT externo_id, conductor_id FROM conductor_externo
         WHERE sistema = 'bolt' AND conductor_id IS NOT NULL AND externo_id IS NOT NULL`) : { rows: [] },
@@ -611,6 +623,21 @@ async function porPersonaYDia(fechas) {
 }
 
 /**
+ * Las HORAS DE CADA COCHE EN CADA TURNO de unas fechas (01/12/2026, las zonas
+ * del inicio): con la misma regla que las tarjetas de turno, cada rato es del
+ * turno de quien lo hizo, y va al coche en el que lo hizo.
+ *
+ * → { porVehiculo: Map('fecha|turno' → Map(matrícula normalizada → seg)),
+ *     porClave } solo de las fechas pedidas.
+ */
+async function porVehiculoYTurno(fechas) {
+  const quiero = new Set(fechas.map(f => String(f).slice(0, 10)));
+  const { porVehiculo, porClave } = await cargar([...quiero], { conVehiculo: true });
+  const solo = m => new Map([...m].filter(([k]) => quiero.has(k.split('|')[0])));
+  return { porVehiculo: solo(porVehiculo), porClave: solo(porClave) };
+}
+
+/**
  * CUÁNDO SE CIERRA DEL TODO UN DÍA: cuando acaba la ventana de su noche, a las
  * 12:00 del día siguiente. Antes de eso sus horas aún pueden crecer.
  */
@@ -622,6 +649,6 @@ const cierreDe = fecha => instante(sumarDias(fecha, 1), INICIO.noche);
 const DESDE = '2026-10-06';
 
 module.exports = {
-  repartir, etiquetaPlan, etiquetaNN, turnoDeAhora, porTurno, porPersonaYDia, enCursoDe, intervalosEfectivos,
+  repartir, etiquetaPlan, etiquetaNN, turnoDeAhora, porTurno, porPersonaYDia, porVehiculoYTurno, enCursoDe, intervalosEfectivos,
   enMadrid, instante, sumarDias, ventanaDe, clave, cierreDe, INICIO, ENTRA, DESDE,
 };
