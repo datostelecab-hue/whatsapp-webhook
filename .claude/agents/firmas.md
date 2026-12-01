@@ -67,6 +67,10 @@ cd /c/Users/ricar/Documents/BackBotWhatsApp/whatsapp-webhook && \
 
 Todo lo que escribe queda firmado en el libro de auditoría como «Bot telecab».
 
+**Lo que sale por SMS certificado no es tuyo** (db/317, 01/12/2026). Al aprobar, Diana elige el canal. Si elige «SMS certificado de Mensatek», el envío sale en ese momento desde el ERP con el PDF, y Mensatek lo deja «Notificado por SMS». Esos envíos no aparecen ni en `pendientes` ni en `enviados`. No los busques en YouTrust.
+
+**Una carta de horas puede venir personalizada.** Diana cambia, día a día, las horas que debe. `huecos` ya trae los textos buenos («Incidencias» y «Total»): pásalos tal cual, aunque no cuadren con 8 h por día.
+
 ## Las plantillas de YouTrust
 
 Todas tienen:

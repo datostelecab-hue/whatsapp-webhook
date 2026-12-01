@@ -69,6 +69,9 @@ const PLANTILLAS = {
   comunicado: { nombre: 'Comunicado sin leer', asunto: 'Comunicado sin leer',
     // Sin «»: no están en el alfabeto GSM con el que sale el SMS.
     texto: '{pila}: tienes un comunicado de la empresa sin leer. Léelo en tu portal de conductores y pulsa "Lo he leído".' },
+  // Lo que sale de Firmas por SMS en vez de a firma (db/317): el documento va en el enlace.
+  firma: { nombre: 'Documento de Firmas', asunto: 'Documento de la empresa',
+    texto: `{nombre}: ${EMPRESA} le notifica el documento que tiene en el enlace de este mensaje.` },
 };
 
 // Lo que dice Mensatek de cada uno (los códigos de su documentación).
@@ -168,7 +171,7 @@ async function personas(quien = {}) {
 async function crear(b = {}, quien = {}) {
   await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
   const x = limpiar(b);
-  const origen = ['sancion', 'finiquito', 'comunicado'].includes(b.origen) ? b.origen : 'manual';
+  const origen = ['sancion', 'finiquito', 'comunicado', 'firma'].includes(b.origen) ? b.origen : 'manual';
   const id = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'sms', accion: 'alta', motivo: `SMS certificado: ${x.asunto}` },
     cli => repo.insertar(cli, { ...x, origen, origenId: origen === 'manual' ? null : texto(b.origenId, 40), creadoPor: quien.usuarioId }));
   avisarCambio();
@@ -319,6 +322,7 @@ async function mandarYa(id, em) {
     cli => repo.cambiar(cli, id, { estado: sigue, creditos: gastado, error: mal ? texto(ultimoError, 300) : null }));
   console.log(`📲 [SMS] envío ${id}: ${ok} enviados, ${mal} con error, ${gastado} créditos`);
   avisarCambio();
+  if (!ok && e.origen === 'firma') await require('./firmas.service').alCambiarSms(id, { fallo: ultimoError || 'No salió' });
   return { ok, mal };
 }
 
@@ -353,6 +357,9 @@ async function recibirReport(cuerpo = {}) {
   await repo.cambiarDestinatario(null, d.id, cambios);
   avisarCambio();
   if (cambios.certificado_at && !d.certificado_adjunto_id) await guardarCertificado({ ...d, id_mensaje: idMensaje });
+  // Si salió de Firmas (db/317), allí queda notificado o vuelve con el error.
+  if (cambios.certificado_at) await require('./firmas.service').alCambiarSms(d.envio_id, { certificado: true });
+  else if (FALLIDO.has(Number(cambios.resultado))) await require('./firmas.service').alCambiarSms(d.envio_id, { fallo: cambios.estado_texto });
   return { ok: true };
 }
 

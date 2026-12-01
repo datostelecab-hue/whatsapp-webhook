@@ -115,6 +115,8 @@ const ESTADOS = {
   aprobado: { etiqueta: 'Aprobado, por enviar', tono: 'gold' },
   enviado: { etiqueta: 'Enviado, sin firmar', tono: 'azul' },
   firmado: { etiqueta: 'Firmado', tono: 'green' },
+  // Salió por SMS certificado (db/317) y Mensatek certificó la entrega.
+  notificado: { etiqueta: 'Notificado por SMS', tono: 'green' },
   rechazado: { etiqueta: 'No lo firmó', tono: 'red' },
   caducado: { etiqueta: 'Caducado', tono: 'red' },
   descartado: { etiqueta: 'Descartado', tono: 'muted' },
@@ -366,8 +368,9 @@ async function alCancelarBaja({ conductorId, ultimoDia, quien = {} }) {
  * toman de su ficha en este momento: si estaban mal, se corrigen allí y se
  * vuelve a aprobar). Queda «en nombre de» quien lo aprueba.
  */
-async function aprobar(id, { nota } = {}, quien = {}) {
+async function aprobar(id, { nota, canal } = {}, quien = {}) {
   await exigir(quien, CLAVE_APROBAR, 'Aprobar envíos a firma es de quien tiene la llave «Firmas · aprobar»');
+  if (canal === 'sms') return aprobarPorSms(id, { nota }, quien);
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'firmas', accion: 'cambio', motivo: `Aprobado para firma${texto(nota) ? `: ${texto(nota)}` : ''}` }, async cli => {
     const f = await cargar(cli, id);
     await comprobarParaAprobar(cli, f);
@@ -401,14 +404,14 @@ async function comprobarParaAprobar(cli, f) {
  * pueden (sin email…) se quedan como estaban y se dice por qué.
  * → { aprobadas, fallos: [{ id, nombre, motivo }] }
  */
-async function aprobarVarias({ ids } = {}, quien = {}) {
+async function aprobarVarias({ ids, canal } = {}, quien = {}) {
   await exigir(quien, CLAVE_APROBAR, 'Aprobar envíos a firma es de quien tiene la llave «Firmas · aprobar»');
   const lista_ = [...new Set([].concat(ids || []).map(String).filter(x => /^\d+$/.test(x)))];
   if (!lista_.length) throw error('No hay ninguno marcado');
   let aprobadas = 0;
   const fallos = [];
   for (const id of lista_) {
-    try { await aprobar(id, {}, quien); aprobadas++; }
+    try { await aprobar(id, { canal }, quien); aprobadas++; }
     catch (e) { const f = await repo.porId(id).catch(() => null); fallos.push({ id, nombre: f ? f.nombre : '', motivo: e.message }); }
   }
   return { aprobadas, fallos };
@@ -437,7 +440,9 @@ async function aBorrador(id, { nota } = {}, quien = {}) {
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'firmas', accion: 'cambio', motivo: `Vuelve a borrador${texto(nota) ? `: ${texto(nota)}` : ''}` }, async cli => {
     const f = await cargar(cli, id);
     if (!['aprobado', 'error'].includes(f.estado)) throw error('Solo vuelve a borrador el aprobado sin enviar o el que dio error', 409);
-    await repo.cambiar(cli, f.id, { estado: 'borrador', aprobado_at: null, aprobado_por: null, en_nombre_de: null });
+    // Si salió por SMS y no llegó, vuelve sin canal: al aprobarla otra vez se elige.
+    await repo.cambiar(cli, f.id, { estado: 'borrador', aprobado_at: null, aprobado_por: null, en_nombre_de: null,
+      ...(await repo.hayCanal(cli) ? { canal: 'youtrust', sms_envio_id: null } : {}) });
     await tarjeta(cli, f.id, f.titulo);
     return { estado: 'borrador' };
   });
@@ -469,6 +474,121 @@ async function cerrarComo(id, estado, nota, quien) {
   avisarCambio();
   // Si era la carta de una sanción, la sanción queda comunicada (y la suspensión, en su ficha).
   if (f0.origen === 'sancion') await require('./sanciones.service').alCerrarFirma(f0.origen_id, estado, quien);
+  return r;
+}
+
+// ── Por SMS certificado (db/317, 01/12/2026) ───────────────────────────────
+// Camilo: «que me deje escoger si lo apruebo para la gente o enviarlo
+// directamente por Mensatek con el adjunto por PDF». Al aprobar se elige: la
+// firma por YouTrust (queda aprobado y lo manda el agente) o el SMS certificado
+// de Mensatek (db/306), que sale en ese momento con el PDF: el que se subió o,
+// la carta de horas, el que hace el ERP con su texto. Hace falta, además, la
+// llave de mandar SMS certificados. Cuando Mensatek certifica la entrega, queda
+// «notificado»; si no llega, vuelve a Diana con «error».
+async function puedeSms(quien) {
+  const sms = require('./sms.service');
+  return sms.puede(quien, sms.CLAVE_ENVIAR).catch(() => false);
+}
+
+/** El PDF que va dentro del SMS: el de la carta de horas (lo hace el ERP) o el que se subió. → { nombre, buffer } */
+async function pdfParaSms(f) {
+  if (f.tipo === 'comunicacion' && f.detalle && f.detalle.semana) return require('./comunicaciones.pdf').generar(f);
+  const pdf = (await adjuntos.bytesDe(DOC, f.id).catch(() => [])).find(a => /pdf/i.test(a.mime));
+  if (pdf) return { nombre: pdf.nombre, buffer: pdf.buffer };
+  throw error(comoSe(f).plantilla
+    ? `«${comoSe(f).plantilla}» es una plantilla de YouTrust: no hay PDF que mandar por SMS. Esta sale a firma.`
+    : 'Falta el PDF que se va a mandar: súbelo en «Documento a firmar»', 409);
+}
+
+/** La carta de horas en PDF, para verla antes de mandarla por SMS. */
+async function cartaPdf(id, quien) {
+  await exigir(quien, CLAVE_VER);
+  const f = await cargar(null, id);
+  if (f.tipo !== 'comunicacion' || !f.detalle || !f.detalle.semana) throw error('Solo la carta de horas se hace en PDF aquí', 409);
+  return require('./comunicaciones.pdf').generar(f);
+}
+
+async function aprobarPorSms(id, { nota } = {}, quien = {}) {
+  const sms = require('./sms.service');
+  if (!await puedeSms(quien)) throw error('Mandarlo por SMS certificado es de quien tiene la llave «SMS certificado · enviar»', 403);
+  if (!await repo.hayCanal()) throw error('Falta aplicar la migración db/317 en Migraciones para mandarlo por SMS', 409);
+  const f = await cargar(null, id);
+  if (f.estado !== 'borrador') throw error('Solo se aprueba el que está por aprobar', 409);
+  const p = await repo.firmanteDe(Number(f.conductor_id));
+  if (!/^\+\d{8,15}$/.test(String((p && p.movil) || ''))) throw error(`${f.nombre}: falta su móvil en la ficha (Plantilla): el SMS certificado va a su móvil`, 409);
+  const pdf = await pdfParaSms(f);
+
+  // 1. El SMS, con su PDF dentro (Mensatek lo custodia con el certificado).
+  const { id: smsId } = await sms.crear({ asunto: texto(f.titulo, 160), mensaje: sms.PLANTILLAS.firma.texto, plantilla: 'firma',
+    alcance: 'personas', personas: [f.conductor_id], origen: 'firma', origenId: String(f.id) }, quien);
+  const { Readable } = require('stream');
+  await adjuntos.subirDelSistema({ tipo: sms.DUENO_PDF, duenoId: String(smsId), nombre: pdf.nombre, mime: 'application/pdf',
+    cuerpo: Readable.from(pdf.buffer), firmante: null, creadoPor: quien.usuarioId || null, origen: 'sms · desde Firmas' });
+  // 2. Sale. Si no puede (Mensatek sin configurar, falta el CIF…), el SMS se anula y se dice por qué.
+  try { await sms.enviar(smsId, quien); }
+  catch (e) { await sms.anular(smsId, quien).catch(() => {}); throw e; }
+  // 3. Este envío, mandado por SMS en nombre de quien lo aprueba.
+  const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'firmas', accion: 'cambio',
+    motivo: `Aprobado y mandado por SMS certificado${texto(nota) ? `: ${texto(nota)}` : ''}` }, async cli => {
+    const f1 = await cargar(cli, id);
+    await repo.cambiar(cli, f1.id, { estado: 'enviado', canal: 'sms', sms_envio_id: smsId, aprobado_at: 'now', aprobado_por: quien.usuarioId,
+      en_nombre_de: quien.usuarioId, enviado_at: 'now', enviado_por: quien.usuarioId,
+      firmante_nombre: p.nombre, firmante_email: p.email, firmante_movil: p.movil, ...(texto(nota) ? { nota: texto(nota) } : {}) });
+    await cerrarTarjeta(cli, f1.id, quien.usuarioId, 'Mandado por SMS certificado');
+    if (f1.origen === 'semana') await require('./comunicaciones.service').cerrarSiHecha(cli, f1.origen_id, quien.usuarioId);
+    return { estado: 'enviado', canal: 'sms', smsId };
+  });
+  avisarCambio();
+  return r;
+}
+
+/**
+ * Lo que dice Mensatek del SMS con el que salió (lo llama sms.service): con la
+ * entrega certificada, «notificado»; si no llegó, «error» y vuelve a Diana. No lanza.
+ */
+async function alCambiarSms(smsEnvioId, { certificado = false, fallo = null } = {}) {
+  try {
+    if (!await repo.hayCanal()) return;
+    const f = await repo.porSms(smsEnvioId);
+    if (!f || f.estado !== 'enviado') return;
+    const bot = await repo.bot();
+    if (certificado) {
+      await libro.conFirma({ usuarioId: bot, origen: 'firmas · SMS', accion: 'cambio', motivo: 'Entregado y certificado por Mensatek' }, cli =>
+        repo.cambiar(cli, f.id, { estado: 'notificado', cerrado_at: 'now', cerrado_por: bot, nota: 'Entregado y certificado por SMS (Mensatek)' }));
+    } else if (fallo) {
+      await libro.conFirma({ usuarioId: bot, origen: 'firmas · SMS', accion: 'cambio', motivo: `El SMS certificado no llegó: ${texto(fallo, 300)}` }, async cli => {
+        await repo.cambiar(cli, f.id, { estado: 'error', nota: `El SMS certificado no llegó: ${texto(fallo, 300)}` });
+        await tarjeta(cli, f.id, f.titulo);
+      });
+    } else return;
+    avisarCambio();
+  } catch (e) { console.error(`❌ [Firmas] el SMS ${smsEnvioId}: ${e.message}`); }
+}
+
+// ── Personalizar la carta de horas (01/12/2026) ────────────────────────────
+// Camilo: «que se pueda personalizar la carta: si fue suspendido, cuántos días
+// quiero cobrarle, o cuántas horas de X día». Solo la que está por aprobar.
+async function semanaParaPersonalizar(id, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Personalizar la carta es de quien la aprueba');
+  return require('./comunicaciones.service').semanaDeLaCarta(await cargar(null, id));
+}
+
+async function personalizar(id, { dias, motivo } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Personalizar la carta es de quien la aprueba');
+  const m = texto(motivo, 500);
+  if (m.length < 3) throw error('Di por qué se cambia (queda en el libro)');
+  const f0 = await cargar(null, id);
+  if (f0.tipo !== 'comunicacion' || !f0.detalle || !f0.detalle.semana) throw error('Solo se personaliza la carta de horas', 409);
+  if (f0.estado !== 'borrador') throw error('Solo se personaliza la que está por aprobar: si ya está aprobada, vuélvela a borrador', 409);
+  const detalle = await require('./comunicaciones.service').detallePersonalizado(f0, { pedidos: dias || {}, motivo: m, usuarioId: quien.usuarioId });
+  const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'firmas', accion: 'cambio',
+    motivo: `Carta de horas personalizada: de ${detalle.personalizada.calculado.debe} h a ${detalle.debe} h (${m})` }, async cli => {
+    const f = await cargar(cli, id);
+    if (f.estado !== 'borrador') throw error('Ya no está por aprobar', 409);
+    await repo.cambiarDetalle(cli, f.id, detalle);
+    return { debe: detalle.debe, total: detalle.total };
+  });
+  avisarCambio();
   return r;
 }
 
@@ -545,7 +665,8 @@ const delBot = {
 async function lista(quien) {
   await exigir(quien, CLAVE_VER);
   if (!await repo.hayTabla()) return { filas: [], sinTabla: true, estados: ESTADOS, tipos: TIPOS };
-  return { filas: await repo.lista(), sinTabla: false, estados: ESTADOS, tipos: TIPOS, como: COMO, puedeAprobar: await puede(quien, CLAVE_APROBAR) };
+  return { filas: await repo.lista(), sinTabla: false, estados: ESTADOS, tipos: TIPOS, como: COMO, puedeAprobar: await puede(quien, CLAVE_APROBAR),
+    puedeSms: await puedeSms(quien) };
 }
 
 async function ficha(id, quien) {
@@ -553,7 +674,9 @@ async function ficha(id, quien) {
   const f = await cargar(null, id);
   // El firmante de HOY, para ver si cambió en la ficha desde que se preparó.
   const hoy = await repo.firmanteDe(Number(f.conductor_id));
-  return { ...f, firmanteHoy: hoy, puedeAprobar: await puede(quien, CLAVE_APROBAR) };
+  // Si salió por SMS certificado, cómo va.
+  const sms = f.sms_envio_id ? await repo.smsDe(f.sms_envio_id).catch(() => null) : null;
+  return { ...f, firmanteHoy: hoy, sms, puedeAprobar: await puede(quien, CLAVE_APROBAR), puedeSms: await puedeSms(quien) };
 }
 
 async function personas(quien) {
@@ -592,5 +715,6 @@ contadores.registrarFuente('firmas', {
 
 module.exports = {
   crear, desdeFiniquito, desdeSancion, desdeBajaVoluntaria, paraPlantilla, huecosBajaOficial, desdeAlta, alCancelarBaja, aprobar, aprobarVarias, comoSe, descartar, aBorrador, cerrar, lista, ficha, personas, puede, delBot,
+  semanaParaPersonalizar, personalizar, cartaPdf, alCambiarSms,
   TIPOS, ESTADOS, CLAVE_VER, CLAVE_APROBAR, DOC, FIRMADO,
 };

@@ -52,7 +52,7 @@
     alAbrir: e => abrir(e.id),
     columnas: [
       { titulo: 'Envío', campo: 'asunto', clase: 'font-semibold',
-        pinta: (v, e) => esc(v) + `<span class="block text-xs font-normal text-telecab-muted">${esc(e.alcance_texto)} · ${esc(e.plantilla_texto)}${e.origen !== 'manual' ? ` · desde ${e.origen === 'sancion' ? 'Sanciones' : 'Finiquitos'}` : ''}</span>` },
+        pinta: (v, e) => esc(v) + `<span class="block text-xs font-normal text-telecab-muted">${esc(e.alcance_texto)} · ${esc(e.plantilla_texto)}${e.origen !== 'manual' ? ` · desde ${({ sancion: 'Sanciones', finiquito: 'Finiquitos', comunicado: 'Comunicados', firma: 'Firmas' })[e.origen] || e.origen}` : ''}</span>` },
       { titulo: 'Estado', valor: e => estado(e).etiqueta, pinta: (v, e) => etiqueta(v, estado(e).tono) },
       { titulo: 'Entregados', valor: e => (e.total ? e.entregados / e.total : -1), clase: 'whitespace-nowrap tabular-nums',
         pinta: (v, e) => (!e.total ? '<span class="text-xs text-telecab-muted">—</span>'

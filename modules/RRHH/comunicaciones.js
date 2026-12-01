@@ -61,6 +61,72 @@ function calcular({ dias = [], alta, baja = null, justificadas = new Set() }) {
   return { objetivo: r1(objetivo), horas: r1(horas), debe, carta: debe >= MINIMO, dias: deTrabajo.length, lineas };
 }
 
+/**
+ * QUÉ FUE CADA DÍA de la semana, en palabras, para quien personaliza la carta:
+ * lo mismo que mira `calcular` para pedir o no. `situaciones`: [{ desde, hasta,
+ * estado, motivo }] de su ficha (conductor_estado_hist), para decir CUÁL.
+ */
+function queFue(d, { justificadas = new Set(), situaciones = [] } = {}) {
+  if (d.fuera) return 'Sin contrato ese día';
+  if (d.clase === 'trabajado') return `Trabajó ${coma(d.horas)} h`;
+  if (d.marca === 'V') return 'Vacaciones';
+  if (d.marca === 'B') return 'Baja médica';
+  if (d.marca === 'P') return 'Permiso';
+  if (d.situacion) {
+    const s = situaciones.find(x => x.desde <= d.dia && (!x.hasta || x.hasta >= d.dia));
+    if (!s) return 'En una situación de su ficha (suspensión…)';
+    const que = String(s.estado || '').replace(/_/g, ' ');
+    return `${que.charAt(0).toUpperCase()}${que.slice(1)}${s.motivo ? `: ${s.motivo}` : ''}`;
+  }
+  if (justificadas.has(d.dia)) return 'Justificado en Ausencias';
+  if (d.sinPlaza) return 'Sin plaza en el planificador';
+  if (d.clase === 'ausencia') return 'No salió (ausencia)';
+  return 'Libra';
+}
+
+/**
+ * LA CARTA PERSONALIZADA (01/12/2026). Camilo: «que se pueda personalizar la
+ * carta: si fue suspendido, cuántos días quiero cobrarle, o cuántas horas de X
+ * día». Quien la revisa dice, día a día, las horas que debe; lo que no se dice
+ * (o 0) no va en la carta. El total es la suma: aquí no hay día largo que
+ * compense, lo ha decidido una persona.
+ *   dias     los 7 de la bitácora (para saber lo que hizo cada día)
+ *   pedidos  { 'AAAA-MM-DD': horas que debe }
+ * → { lineas, debe, carta } (carta: debe algo)
+ */
+function personalizar({ dias = [], pedidos = {} }) {
+  const deLaSemana = new Map(dias.map(d => [d.dia, d]));
+  const lineas = [];
+  for (const [dia, valor] of Object.entries(pedidos || {})) {
+    const d = deLaSemana.get(dia);
+    if (!d) throw Object.assign(new Error(`El ${dia} no es de esa semana`), { status: 400 });
+    const h = Number(valor);
+    if (!Number.isFinite(h) || h < 0 || h > 24) throw Object.assign(new Error(`Las horas del ${diaLargo(dia)} van de 0 a 24`), { status: 400 });
+    if (r1(h) <= 0) continue;
+    const hizo = r1(Number(d.horas) || 0);
+    lineas.push({ dia, tipo: hizo > 0 ? 'menos' : 'ausencia', horas: hizo, debe: r1(h) });
+  }
+  lineas.sort((a, b) => a.dia.localeCompare(b.dia));
+  const debe = r1(lineas.reduce((s, l) => s + l.debe, 0));
+  return { lineas, debe, carta: debe > 0 };
+}
+
+/**
+ * POR CONTRATO: lo que le falta para llegar a su contrato esa semana (contrato −
+ * lo que hizo), repartido a partes iguales entre los días que ya van en la
+ * carta. Es la regla de las cartas del mes (40 h en 4 días = 10 h por día): el
+ * punto de partida que se le propone a quien la personaliza, no la decisión.
+ * → { 'AAAA-MM-DD': horas }
+ */
+function porContrato({ lineas = [], contrato, hizo }) {
+  const falta = r1(Math.max(0, (Number(contrato) || 0) - (Number(hizo) || 0)));
+  if (!lineas.length || !falta) return {};
+  const cada = Math.floor((falta / lineas.length) * 10) / 10;
+  const out = {};
+  lineas.forEach((l, i) => { out[l.dia] = i === lineas.length - 1 ? r1(falta - cada * (lineas.length - 1)) : cada; });
+  return out;
+}
+
 /** Lo que va en los huecos de la plantilla de YouTrust: los días y el total. */
 function textos(c) {
   return {
@@ -78,4 +144,4 @@ function semanaDe(iso) {
   return { lunes, domingo };
 }
 
-module.exports = { calcular, textos, semanaDe, diaLargo, coma, HORAS_DIA, MINIMO };
+module.exports = { calcular, queFue, personalizar, porContrato, textos, semanaDe, diaLargo, coma, HORAS_DIA, MINIMO };

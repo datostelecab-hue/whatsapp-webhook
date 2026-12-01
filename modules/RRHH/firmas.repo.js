@@ -64,8 +64,9 @@ async function deOrigen(cli, origen, origenId) {
   return r.rows[0] || null;
 }
 
+// `canal` y `sms_envio_id` desde db/317: solo se pasan si la columna existe (`hayCanal`).
 const CAMPOS = new Set(['estado', 'nota', 'firmante_nombre', 'firmante_email', 'firmante_movil', 'aprobado_at', 'aprobado_por',
-  'enviado_at', 'enviado_por', 'en_nombre_de', 'proveedor_ref', 'proveedor_url', 'cerrado_at', 'cerrado_por']);
+  'enviado_at', 'enviado_por', 'en_nombre_de', 'proveedor_ref', 'proveedor_url', 'cerrado_at', 'cerrado_por', 'canal', 'sms_envio_id']);
 /** Cambia lo que se diga (`now` = ahora). */
 async function cambiar(cli, id, cambios) {
   const claves = Object.keys(cambios).filter(k => CAMPOS.has(k));
@@ -79,10 +80,40 @@ async function cambiar(cli, id, cambios) {
   await q(cli, `UPDATE firma_envio SET ${sets.join(', ')} WHERE id = $1`, [id, ...valores]);
 }
 
+/** La carta personalizada (01/12/2026): su `detalle` nuevo, entero. */
+async function cambiarDetalle(cli, id, detalle) {
+  await q(cli, `UPDATE firma_envio SET detalle = $2::jsonb WHERE id = $1`, [id, JSON.stringify(detalle)]);
+}
+
+let conCanal = false;
+/** ¿Ya está db/317 (el canal: YouTrust o SMS certificado)? */
+async function hayCanal(cli = null) {
+  if (conCanal) return true;
+  const r = await q(cli, `SELECT 1 FROM information_schema.columns WHERE table_name = 'firma_envio' AND column_name = 'canal'`);
+  conCanal = r.rows.length > 0;
+  return conCanal;
+}
+
+/** El envío de firma que salió con ese SMS certificado. */
+async function porSms(smsEnvioId, cli = null) {
+  return (await q(cli, `${SELECT} WHERE to_jsonb(f)->>'sms_envio_id' = $1`, [String(smsEnvioId)])).rows[0] || null;
+}
+
+/** Cómo va el SMS certificado con el que salió (su único destinatario). */
+async function smsDe(smsEnvioId) {
+  const r = await db.consulta(
+    `SELECT e.estado, d.estado_texto, d.error, ${fecha('d.entregado_at')} AS entregado, ${fecha('d.abierto_at')} AS abierto,
+            ${fecha('d.certificado_at')} AS certificado, d.certificado_adjunto_id IS NOT NULL AS con_certificado
+       FROM sms_envio e LEFT JOIN sms_destinatario d ON d.envio_id = e.id
+      WHERE e.id = $1 ORDER BY d.id LIMIT 1`, [smsEnvioId]);
+  return r.rows[0] || null;
+}
+
 const nombreDe = a => `NULLIF(btrim(COALESCE(${a}.nombre, '') || ' ' || COALESCE(NULLIF(${a}.apellidos, '.'), '')), '')`;
 const fecha = c => `to_char(${c} AT TIME ZONE 'Europe/Madrid', 'DD/MM/YYYY HH24:MI')`;
 const SELECT = `
   SELECT f.id::text AS id, f.tipo, f.titulo, f.origen, f.origen_id, f.conductor_id::text AS conductor_id, f.estado, f.nota, f.detalle,
+         COALESCE(to_jsonb(f)->>'canal', 'youtrust') AS canal, to_jsonb(f)->>'sms_envio_id' AS sms_envio_id,
          f.firmante_nombre, f.firmante_email, f.firmante_movil, f.proveedor_ref, f.proveedor_url,
          ${fecha('f.creado_at')} AS creado, ${fecha('f.aprobado_at')} AS aprobado, ${fecha('f.enviado_at')} AS enviado,
          ${fecha('f.cerrado_at')} AS cerrado,
@@ -108,8 +139,10 @@ async function porId(id, cli = null) {
   return (await q(cli, `${SELECT} WHERE f.id = $1`, [id])).rows[0] || null;
 }
 
+// Lo de YouTrust (lo que manda y pone al día el agente): lo que salió por SMS no va a YouTrust.
 async function porEstado(estado) {
-  return (await db.consulta(`${SELECT} WHERE f.estado = $1 ORDER BY f.aprobado_at NULLS LAST, f.id`, [estado])).rows;
+  return (await db.consulta(`${SELECT} WHERE f.estado = $1 AND COALESCE(to_jsonb(f)->>'canal', 'youtrust') = 'youtrust'
+    ORDER BY f.aprobado_at NULLS LAST, f.id`, [estado])).rows;
 }
 
 async function cuantos() {
@@ -122,4 +155,4 @@ async function variasPorId(cli, ids) {
   return (await q(cli, `${SELECT} WHERE f.id = ANY($1::bigint[]) ORDER BY f.id`, [ids])).rows;
 }
 
-module.exports = { variasPorId, hayTabla, bot, firmanteDe, personas, insertar, deOrigen, cambiar, lista, porId, porEstado, cuantos };
+module.exports = { variasPorId, hayTabla, hayCanal, bot, firmanteDe, personas, insertar, deOrigen, cambiar, cambiarDetalle, porSms, smsDe, lista, porId, porEstado, cuantos };

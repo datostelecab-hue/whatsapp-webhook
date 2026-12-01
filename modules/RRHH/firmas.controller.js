@@ -39,5 +39,17 @@ router.post('/api/envio/:id/aprobar', responde(async req => firmas.aprobar(req.p
 router.post('/api/envio/:id/descartar', responde(async req => firmas.descartar(req.params.id, req.body || {}, await quien(req))));
 router.post('/api/envio/:id/borrador', responde(async req => firmas.aBorrador(req.params.id, req.body || {}, await quien(req))));
 router.post('/api/envio/:id/cerrar', responde(async req => firmas.cerrar(req.params.id, req.body || {}, await quien(req))));
+// La carta de horas: personalizarla día a día y verla en PDF (la que sale por SMS) (db/317).
+router.get('/api/envio/:id/semana', responde(async req => ({ semana: await firmas.semanaParaPersonalizar(req.params.id, await quien(req)) })));
+router.post('/api/envio/:id/personalizar', responde(async req => firmas.personalizar(req.params.id, req.body || {}, await quien(req))));
+router.get('/api/envio/:id/carta.pdf', async (req, res) => {
+  try {
+    const { nombre, buffer } = await firmas.cartaPdf(req.params.id, await quien(req));
+    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(nombre)}`, 'Cache-Control': 'no-store' });
+    res.send(buffer);
+  } catch (e) {
+    res.status(e.status && e.status < 500 ? e.status : 400).type('text/plain').send(e.message);
+  }
+});
 
 module.exports = router;

@@ -21,6 +21,8 @@ test/firmas.test.js
 
 `borrador` (por aprobar) → `aprobado` (por enviar) → `enviado` → `firmado` · `rechazado` (no lo firmó) · `caducado`; y `descartado` (Diana dice que no) y `error` (no se pudo mandar: vuelve a Diana).
 
+Por SMS certificado (db/317) el camino es otro: `borrador` → `enviado` (sale al aprobar) → `notificado` (Mensatek certificó la entrega), o `error` si no llegó. Ver [[#Elegir el canal al aprobar: firma o SMS certificado (db/317, 01/12/2026)]].
+
 1. **Entra en la cola.**
    - **A mano** («Nuevo envío»): una carta de suspensión, una de sanción, un descuento, un contrato…
    - **Solo, al aprobarse un [[Finiquitos|finiquito]]**: a falta de subir el finiquito **de la gestoría**, que es el documento con los importes que se firma. El resumen del ERP no lo es.
@@ -75,7 +77,42 @@ test/comunicaciones.test.js
 - **Diana**: una **tarjeta por semana** («Revisar N comunicaciones de horas»), que se cierra sola al no quedar ninguna por aprobar. En la ficha de cada una, la semana (pedido, hecho, debe) y cada día; **«Aprobar marcadas»** las aprueba de golpe y dice cuáles no se pudieron y por qué.
 - **El envío**: `create-signature-request-from-template` con la plantilla **«Comunicación al trabajador»** (`4dd646df-3e2d-455a-b363-664b032c446c`, espacio `8cca36ee-1d49-4385-985c-d0d98930707a`): firmante «Conductor» (nombre, apellidos, email y móvil; código por SMS) y los textos **«Incidencias»** (los días) y **«Total»**. `bot.js pendientes` los da hechos, en `huecos`.
 
+### Personalizar la carta (db/317, 01/12/2026)
+
+Por qué se pidió: un conductor con contrato de 40 h estuvo suspendido de empleo y sueldo hasta el 18/11, y la semana siguiente tuvo 4 días en el cuadrante y 3 sin plaza. Su carta pedía 32 h, 8 por cada día planificado. Camilo: *«que se pueda personalizar la carta. Tipo, si fue suspendido, que se personalice. ¿Cuántos días quiero cobrarle? O cuántas horas de X día»*.
+
+- **«Personalizar la carta»** en la ficha. Solo con la carta por aprobar; si ya está aprobada, primero «Volver a borrador».
+- Salen los 7 días de la semana. Cada uno dice **qué fue**: trabajó X h, no salió, sin plaza, libra, vacaciones, baja, permiso, justificado en Ausencias o su situación de la ficha con el motivo («Suspendido: suspensión de empleo y sueldo…»).
+- Cada día lleva las **horas que debe**, con 0 ese día no va en la carta. El total es la suma: aquí no hay día largo que compense, porque lo decide una persona.
+- **«Partir de su contrato»**: propone lo que le falta para su contrato (contrato − lo que hizo), repartido a partes iguales entre los días que ya van en la carta. Con 40 h y 4 días son 10 h por día, la regla de las cartas del mes. Es un punto de partida: se puede cambiar día a día.
+- **Hay que poner un motivo.** Queda en el libro. En `detalle.personalizada` se guardan lo calculado por el sistema (`calculado`, que no se pierde aunque se personalice varias veces), el motivo, quién y cuándo. La ficha y los huecos de la plantilla («Incidencias», «Total») ya salen con lo personalizado.
+
+```
+modules/RRHH/comunicaciones.js          queFue, personalizar, porContrato (puras)
+modules/RRHH/comunicaciones.service.js  semanaDeLaCarta, detallePersonalizado
+modules/RRHH/comunicaciones.pdf.js      la carta en PDF (la del SMS)
+```
+
 **La plantilla de YouTrust** es la carta de RR. HH. sin datos de nadie (el nombre, los días y el total, en blanco). Campos: «Nombre del firmante» junto al nombre, texto de solo lectura **«Incidencias»** en el hueco de los días, **«Total»** tras «Horario de la ausencia sin justificar:», y la **firma** bajo «Fdo. Trabajador:»; firmante de marcador **«Conductor»**, firma simple **con código por SMS** (sin código hasta el 26/11/2026).
+
+## Elegir el canal al aprobar: firma o SMS certificado (db/317, 01/12/2026)
+
+Camilo: *«que me deje escoger si lo apruebo para la gente o enviarlo directamente por Mensatek con el adjunto por PDF»*.
+
+- **Al aprobar** se elige el canal:
+  - **A firma por YouTrust**: lo de siempre. Queda aprobado y lo manda el agente.
+  - **Mandar ya por SMS certificado**: sale en ese momento, como [[SMS certificado]] de Mensatek al móvil de la ficha, con el PDF dentro. No se firma: Mensatek certifica la entrega.
+  - Lo mismo con **«Aprobar marcadas»**. Los que no pueden ir por ese canal se quedan como estaban y se dice por qué.
+- **Qué PDF**:
+  - **La carta de horas**: el ERP la hace en PDF con el texto de la carta de RR. HH. y los días y el total del envío, también si se personalizó. En la ficha está «Ver la carta en PDF» para mirarla antes.
+  - **Lo que lleva su PDF subido** (una suspensión, un descuento…): ese PDF.
+  - **Las cartas de plantilla** (baja voluntaria, incorporación, documento informativo, sanción) no tienen PDF en el ERP: **solo a firma**.
+- **El final del PDF de la carta de horas cambia**: por SMS no hay firma. Donde la carta dice «Firma y Conformidad», el PDF dice «Notificación». En la nota pone que la entrega certificada por SMS acredita la recepción, en lugar de la firma. *Texto pendiente de que lo revise RR. HH. o Legal.*
+- **Hacen falta** la llave «Firmas · aprobar» y la de «SMS certificado · enviar», el móvil en la ficha y Mensatek configurado (con el teléfono, el CIF y el remitente de la empresa en Parámetros). Si no puede salir, el SMS a medias se anula, el envío sigue por aprobar y se dice por qué.
+- **El envío queda enlazado** (`canal = 'sms'`, `sms_envio_id`), y el SMS lleva origen `firma`.
+  - Cuando Mensatek certifica la entrega queda **«Notificado por SMS»**; el certificado está en el SMS, en /sms.
+  - Si no llega, vuelve a Diana con **«error»** y su tarjeta. «Volver a borrador» lo deja sin canal, para elegir otra vez.
+- **El agente no lo ve**: lo que salió por SMS no sale en `bot.js pendientes` ni en `enviados`.
 
 ## La carta de baja voluntaria (db/297, 26/11/2026)
 
@@ -119,7 +156,8 @@ La plantilla **«Carta de sanción»** se creó el mismo día (`f63c8d2b-b9c2-40
 ## Llaves
 
 - `/firmas`: mirar la cola. Diana e Ignacio.
-- `/firmas/aprobar` (`escribir`): preparar, subir el PDF, aprobar, descartar y cerrar. Diana.
+- `/firmas/aprobar` (`escribir`): preparar, subir el PDF, personalizar la carta de horas, aprobar, descartar y cerrar. Diana.
+- Para mandar por SMS certificado, además, `/sms/enviar`.
 
 `manual`: no las reparte ningún rol.
 

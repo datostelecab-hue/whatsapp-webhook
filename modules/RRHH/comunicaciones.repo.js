@@ -37,4 +37,28 @@ async function porAprobarDe(cli, lunes) {
   return r.rows[0].n;
 }
 
-module.exports = { propiaEnSemana, justificadas, porAprobarDe };
+/**
+ * Para personalizar la carta de una persona (01/12/2026): su jornada en esa
+ * semana y las situaciones de su ficha que la tocan (suspensión…), con su motivo.
+ */
+async function deLaPersona(conductorId, lunes, domingo) {
+  const [j, s] = await Promise.all([
+    db.consulta(
+      `SELECT e.jornada_horas FROM conductor_periodo_empleo e
+        WHERE e.conductor_id = $1 AND e.tipo = 'propia' AND e.alta <= $3::date AND (e.baja IS NULL OR e.baja >= $2::date)
+        ORDER BY e.alta DESC LIMIT 1`, [conductorId, lunes, domingo]),
+    db.consulta(
+      `SELECT estado, motivo, to_char(desde, 'YYYY-MM-DD') AS desde, to_char(hasta, 'YYYY-MM-DD') AS hasta
+         FROM conductor_estado_hist
+        WHERE conductor_id = $1 AND desde <= $3::date AND (hasta IS NULL OR hasta >= $2::date)
+        ORDER BY desde`, [conductorId, lunes, domingo]).catch(e => { if (e.code === '42P01') return { rows: [] }; throw e; }),
+  ]);
+  return { contrato: j.rows[0] ? Number(j.rows[0].jornada_horas) || null : null, situaciones: s.rows };
+}
+
+/** Los días justificados de UNA persona esa semana. → Set */
+async function justificadasDe(conductorId, lunes, domingo) {
+  return (await justificadas(lunes, domingo)).get(String(conductorId)) || new Set();
+}
+
+module.exports = { propiaEnSemana, justificadas, justificadasDe, deLaPersona, porAprobarDe };

@@ -105,6 +105,55 @@ async function cerrarSiHecha(cli, origenId, autorId = null) {
   await tablero.cerrarPorOrigen(cli, { tipo: T_SEMANA, origenId: lunes, autorId, nota: 'Revisadas todas las de la semana' });
 }
 
+// ── PERSONALIZAR UNA CARTA (01/12/2026) ────────────────────────────────────
+// Camilo, con un conductor suspendido de empleo y sueldo unos días y sin plaza
+// otros: la carta solo le pedía 8 h por los días que el cuadrante le dio. «Que
+// se pueda personalizar la carta: si fue suspendido, cuántos días quiero
+// cobrarle, o cuántas horas de X día». Quien la aprueba dice, día a día, lo que
+// debe; queda lo calculado (`personalizada.calculado`) y por qué se cambió.
+const r1 = n => Math.round(n * 10) / 10;
+const error = (msg, status = 400) => Object.assign(new Error(msg), { status });
+
+async function diasDeLaCarta(f) {
+  const x = f.detalle || {};
+  if (f.tipo !== 'comunicacion' || !x.semana) throw error('Solo se personaliza la carta de horas', 409);
+  const { desde, hasta } = x.semana;
+  const [porDia, persona, justif] = await Promise.all([
+    bitacora.diasDe({ desde, hasta }), repo.deLaPersona(f.conductor_id, desde, hasta), repo.justificadasDe(f.conductor_id, desde, hasta),
+  ]);
+  return { x, dias: porDia.get(String(f.conductor_id)) || [], persona, justif };
+}
+
+/**
+ * LA SEMANA DE UNA CARTA, para personalizarla: cada día con lo que fue, lo que
+ * hizo y lo que debe ahora en la carta; su contrato y lo que sería por contrato.
+ */
+async function semanaDeLaCarta(f) {
+  const { x, dias, persona, justif } = await diasDeLaCarta(f);
+  const enCarta = new Map((x.lineas || []).map(l => [l.dia, l.debe]));
+  const hizo = r1(dias.filter(d => !d.fuera).reduce((s, d) => s + (Number(d.horas) || 0), 0));
+  return {
+    semana: x.semana,
+    dias: dias.map(d => ({ dia: d.dia, que: cuenta.queFue(d, { justificadas: justif, situaciones: persona.situaciones }),
+      hizo: r1(Number(d.horas) || 0), debe: enCarta.get(d.dia) || 0 })),
+    contrato: persona.contrato, hizo, debe: x.debe,
+    calculado: x.personalizada ? x.personalizada.calculado : { debe: x.debe, objetivo: x.objetivo },
+    porContrato: persona.contrato ? cuenta.porContrato({ lineas: x.lineas || [], contrato: persona.contrato, hizo }) : {},
+    personalizada: x.personalizada || null,
+  };
+}
+
+/** El `detalle` nuevo de una carta personalizada: las líneas, el total y los huecos de la plantilla. */
+async function detallePersonalizado(f, { pedidos, motivo, usuarioId }) {
+  const { x, dias } = await diasDeLaCarta(f);
+  const p = cuenta.personalizar({ dias, pedidos });
+  if (!p.carta) throw error('Con 0 horas no hay carta: si no se le manda, descártala');
+  const calculado = x.personalizada ? x.personalizada.calculado
+    : { debe: x.debe, objetivo: x.objetivo, lineas: x.lineas || [] };
+  return { ...x, lineas: p.lineas, debe: p.debe, ...cuenta.textos(p),
+    personalizada: { calculado, motivo, por: usuarioId || null, cuando: new Date().toISOString() } };
+}
+
 // Cada martes a las 09:00, la semana pasada (de lunes a domingo).
 tareasProgramadas.registrar({
   clave: 'comunicaciones.semana',
@@ -114,4 +163,4 @@ tareasProgramadas.registrar({
   hacer: ({ periodo, cli }) => prepararSemana(calendario.sumarDias(periodo, -8), { cli }),
 });
 
-module.exports = { calcularSemana, prepararSemana, cerrarSiHecha, SIN_EMAIL, SIN_MOVIL };
+module.exports = { calcularSemana, prepararSemana, cerrarSiHecha, semanaDeLaCarta, detallePersonalizado, SIN_EMAIL, SIN_MOVIL };
