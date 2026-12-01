@@ -1217,6 +1217,9 @@ if (COMBUSTIBLE_CORREO || COMBUSTIBLE_AUDITORIA) {
       // auditarPendientes tampoco lanza.
       console.error(`❌ [CRON Combustible · auditoría] ${error.stack || error.message}`);
     }
+    // Las cargas raras (ítem 13, db/316): con la auditoría ya hecha, se juzgan y se avisa a Ignacio. No lanza.
+    const r = await require('./modules/Combustible/combustible.raras').juzgarPendientes();
+    if (r && (r.avisadas || r.anuladas)) console.log(`⛽ [CRON Combustible · raras] ${JSON.stringify(r)}`);
   }, { timezone: 'Europe/Madrid' });
 }
 

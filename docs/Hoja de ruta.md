@@ -319,6 +319,7 @@ Orden de lo que queda: A7, A8 y A9 hechas el 16/11/2026, a prueba en sus ramas. 
 - **Decidir:** qué son atesorado y disponible; el comprobante (papel, PDF o portal; WhatsApp cuesta); la diferencia mínima; si entra Barcelona.
 
 ### 13. Control de combustible (S)
+- **✔ Hecho el 01/12/2026 (db/316)**: ver [[Combustible#Las cargas raras (ítem 13, db/316)]]. Decidido por Camilo: solo Madrid, Petroprix y Ballenoil; es rara la del conductor de baja (urgente), el coche a 1.600 m o más, la que le falta el 65 % de los litros y la de fuera de turno (±2 h, nadie planificado ni trabajando con el coche); un aviso por carga, al momento; Ignacio la revisa (justificada, a investigar o para descontar). Noviembre con la regla: 23 raras de 2.256.
 - **Hay casi todo:** la carga del correo, la tarjeta casada con la persona, BOLT y bot a esa hora, y la distancia y la boya con Mapon.
 - **Falta:**
   - las tres reglas del ítem: en servicio en otro lugar, fuera de turno y conductor de baja a la fecha de la carga;

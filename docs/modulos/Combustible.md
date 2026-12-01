@@ -1,6 +1,6 @@
 ---
-tags: [modulo, combustible, correo, imap, excel, taller, bolt, mapon, whatsapp]
-aliases: [Repostajes, Ballenoil DNI & GO, Combustible por correo, Petroprix, Excel de Petroprix]
+tags: [modulo, combustible, correo, imap, excel, taller, bolt, mapon, whatsapp, avisos]
+aliases: [Repostajes, Ballenoil DNI & GO, Combustible por correo, Petroprix, Excel de Petroprix, Cargas raras]
 ruta: /combustible
 codigo: modules/Combustible/
 ---
@@ -12,6 +12,8 @@ Los repostajes que llegan **por correo**, leídos solos (22/10/2026). Camilo: *�
 Y cada uno **se audita con [[Mapon]]**, en solo lectura (db/213, 23/10/2026): a cuántos metros de la gasolinera del correo estaba el coche (GPS) y cuánto le FALTA a lo que subió el aforador del depósito para llegar a los litros pagados (boya: desde el 23/10/2026, subir de más no cuenta, y se mide con **el nivel 15 minutos antes y 30 minutos después** de la hora del correo o del Excel, db/216). La fila se pinta con el peor de los dos. Ver [[#La auditoría con Mapon (db/213)]] y [[#La boya con la ventana fija (23/10/2026, db/216)]].
 
 **Petroprix no manda correos: manda un Excel** (db/215, 23/10/2026). Camilo: *«Hay malas noticias con Petroprix y es que ellos no mandan correos por cada repostaje, entonces toca crear en el módulo un importador de excel»*. Se baja de su web y se sube con **«Importar Excel»**; cada fila es un repostaje en la misma lista y la misma auditoría. No trae quién repostó: lo dicen **BOLT y el bot de WhatsApp** (quién había abierto turno con esa matrícula), y eso se ve también en los de Ballenoil. Ver [[#Petroprix, por Excel (db/215)]].
+
+**Y las cargas raras** (ítem 13 de la [[Hoja de ruta]], db/316, 01/12/2026): de las de Madrid, solo las que no cuadran (conductor de baja, coche lejos de la gasolinera, faltan litros o fuera de turno) le llegan como aviso a quien las revisa, una a una y al momento; la de alguien de baja, urgente. Ver [[#Las cargas raras (ítem 13, db/316)]].
 
 | Pieza | Dónde |
 |---|---|
@@ -30,9 +32,55 @@ Y cada uno **se audita con [[Mapon]]**, en solo lectura (db/213, 23/10/2026): a 
 | ¿Es de verdad de Ballenoil? (firma DKIM) | `services/dkim.js` |
 | La pantalla | `modules/Combustible/vistas/combustible.ejs` (componente Listado) |
 | El cron | `app.js`, `4,14,24,34,44,54 * * * *`: el buzón y, detrás, la auditoría · cada uno con su bandera, `COMBUSTIBLE_CORREO=off` y `COMBUSTIBLE_AUDITORIA=off`; con el correo apagado, `repasar` (BOLT pendiente y el bot) |
-| Permisos | `/combustible` (mirar) y `/combustible/leer` («Leer el buzón ahora», «Auditar ahora», corregir la gasolinera e «Importar Excel»; `escribir`) |
+| Las cargas raras: el juicio, los avisos y la revisión | `combustible.raras.js` (`juzgar`, `teniaTurno` y `deBaja` son puros; `juzgarPendientes` va en el cron, detrás de la auditoría) · columnas `rara_*` de `repostaje` y la tabla `repostaje_revision` (db/316) · `POST /combustible/api/repostaje/:id/revisar` |
+| Permisos | `/combustible` (mirar), `/combustible/leer` («Leer el buzón ahora», «Auditar ahora», corregir la gasolinera e «Importar Excel»; `escribir`) y `/combustible/revisar` (revisar las cargas raras; manual, db/316 se la da a Ignacio) |
 | Subir el Excel | `POST /combustible/api/importar` (base64 en el JSON, 4 MB, como mucho 20.000 filas y 25 MB descomprimido; en `SUBEN_ARCHIVOS` de `app.js`) · `GET /combustible/api/importaciones` |
 | Comprobadores | `node scripts/comprobar-combustible.js` y `node scripts/comprobar-combustible-excel.js` (el Excel, el bot, la parada del Excel y el ritmo) |
+
+## Las cargas raras (ítem 13, db/316)
+
+Ignacio, en la hoja de ruta: revisar **solo las cargas raras, no todas**; las que no cuadran le llegan como aviso, y la del PIN de un conductor dado de baja, **urgente**. Camilo lo decidió el 01/12/2026 con los datos de noviembre delante: *«Sí, constrúyelo así»*, y que las de fuera de turno también sean raras: *«agregalos como cargas raras también en esos tramos»*.
+
+**Solo Madrid**, Petroprix y Ballenoil (Madrid reposta casi todo en Petroprix: en noviembre, 2.235 cargas contra 21 de Ballenoil). Barcelona se queda fuera.
+
+### Cuándo es rara
+
+| Motivo | Cuándo | Umbral (en [[Parametros]]) |
+|---|---|---|
+| **Conductor dado de baja** | la persona de la tarjeta no tenía contrato ese día (`conductor_periodo_empleo`). Solo con tarjeta de una persona: una provisional no es de nadie, y Petroprix no dice quién. **Urgente**, y se avisa al momento, aunque falte la auditoría | — |
+| **Coche lejos de la gasolinera** | el GPS de Mapon pone el coche a esa distancia o más | `combustible.rara_gps_m`, 1.600 m |
+| **Faltan litros** | falta ese tanto de lo pagado en el depósito (la boya). Con el aforador en su techo el salto es un mínimo y no se juzga | `combustible.rara_boya_pct`, 65 % |
+| **Fuera de turno** | a esa hora, con el margen, **nadie** tenía planificado ese coche, **ni** la persona (la de la tarjeta, la de BOLT o la del bot) tenía turno, **ni** nadie trabajaba con el coche en BOLT (viaje, espera o descanso) **ni** lo tenía abierto en el bot | `combustible.rara_margen_turno_h`, ±2 h |
+
+El turno de día va de 05:00 a 17:00 y el de noche de 17:00 a 05:00 del día siguiente (`HORA_DIA` y `HORA_NOCHE`); el plan sale de `f_cobertura`. Que la persona de la tarjeta no sea la de BOLT **no** es rara: se queda en la pantalla, sin aviso, como hasta ahora.
+
+### El aviso
+
+La pasada de cada 10 minutos (en el cron del buzón, detrás de la auditoría con Mapon) juzga las cargas nuevas y las que han cambiado desde la última vez (Mapon, BOLT o el bot las han vuelto a mirar), de los últimos 35 días. El juicio se guarda en la carga (`rara_motivos`: `NULL` sin juzgar, vacío si es normal; `rara_urgente`, `rara_detalle` con los umbrales y a quién se avisó).
+
+- Se avisa **cuando ya está todo mirado** (la auditoría acabada y BOLT sin «pendiente»), salvo la urgente, que va al momento.
+- Un aviso **por carga**, a quien tenga la función «Recibe los avisos de cargas raras de combustible» (`avisos_combustible`, de db/248: Ignacio), con enlace a la carga.
+- **Solo las cargas desde el 01/12/2026** avisan; las de antes se juzgan para el filtro, sin aviso.
+- Si una deja de ser rara antes de revisarse (otra pasada de Mapon), su aviso se anula.
+- El menú lleva el número de las raras sin revisar a quien tiene la llave de revisar.
+
+### La revisión
+
+En la ficha de la carga, el bloque **«Carga rara»** dice cada motivo con su cifra y su umbral, y quien tiene la llave `/combustible/revisar` pulsa **«Revisar»**: **justificada**, **a investigar** o **para descontar**, con una nota obligatoria. Revisarla cierra su aviso. Una por carga (`repostaje_revision`); revisarla otra vez la cambia y el [[Libro de auditoria]] guarda lo de antes.
+
+En la lista: la marca **«Urgente»** (rojo), **«Rara»** (ámbar) o **«Revisada»** junto a la fecha, la cifra «raras sin revisar» y el filtro «Cargas raras»; el Excel lleva los motivos y la revisión.
+
+### Medido el 01/12/2026: noviembre con la regla definitiva
+
+El juicio de `combustible.raras.js` pasado por las cargas de Madrid de noviembre, en producción y en solo lectura (`Scripts de análisis/combustible-raras/simular.js`): **23 raras de 2.256 (1,0 %)**, menos de un aviso al día; ninguna urgente.
+
+| Motivo | Cargas |
+|---|---|
+| Faltan litros | 16 |
+| Fuera de turno | 6 |
+| Coche lejos y faltan litros | 1 |
+
+Antes de decidir el margen se midió fuera de turno con 0, 1 y 2 horas (solo sin trabajar con el coche): 29, 18 y 8. Con el coche en «viaje» en BOLT a la hora de repostar salían 242: el estado de BOLT, por sí solo, no vale para decir si alguien estaba de servicio.
 
 ## El correo de Ballenoil
 
@@ -502,6 +550,9 @@ Contra el buzón real, desde el [[Entorno de pruebas local]]: 12 correos desde e
 Tras la revisión (22/10/2026, tarde), de nuevo contra el buzón real: **11 correos de Ballenoil (INBOX y Spam), los 11 leídos**, dos pasadas seguidas sin duplicar nada y los sin leer siguen sin leer. **Los 9 directos, con la firma DKIM de ballenoil.es válida**; los 2 reenviados, «no se puede saber». `5369LHJ` ya sale de Barcelona (por la cuenta de BOLT de la tarjeta); `6450LSR` (provisional) y `7043LJN` (del taller) siguen sin sede: no hay persona de la que sacarla. Quién llevaba el coche se contrastó **en producción, en solo lectura**, con el SQL del módulo: de los nueve que se miraron, los 8 cuyo coche está en BOLT salen con alguien conectado o que lo acababa de dejar (5 y 18 min), y el de COSLADA lo llevaba en BOLT la misma persona que dice la tarjeta. Los empates de `fv_tramo`: de 200 medidos, 163 salían mal antes del desempate y 0 después.
 
 ## Lo que queda
+
+- **Aplicar db/316 en producción** desde `/migraciones`, después de desplegar: las columnas de las cargas raras, `repostaje_revision` y la llave `/combustible/revisar` a Ignacio. La primera pasada juzga los últimos 35 días (sin avisar de las de antes del 01/12). Ver [[#Las cargas raras (ítem 13, db/316)]].
+- **Barcelona** en las cargas raras, si un día se pide: hoy solo Madrid.
 
 - **db/215 ya está en producción** (23/10, 14:55) y el primer Excel de Petroprix, importado a la vez (1.866 nuevas): el cron lo va auditando, unos 360 por hora (a las 17:18, 837 auditados y 1.052 en la cola: acaba hacia las 20:15), todavía con la boya de antes hasta que se despliegue la ventana fija y se aplique db/216 (abajo).
 - **La primera exportación de Petroprix de después del 25/10** que se solape con una anterior: mirar que «ya estaban» cuadra y si sale el aviso de «la hora corrida» (Petroprix pasando las horas de antes con el desfase de después). Ver [[#Sin duplicados: la clave de cada fila]].

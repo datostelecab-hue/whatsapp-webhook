@@ -44,5 +44,5 @@
 
 <div id="modulo"></div>
 
-<script type="application/json" id="datos-servidor"><%- json({ puedeLeer: !!puedeLeer, sede: typeof sede !== 'undefined' && sede ? sede : 'madrid' }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({ puedeLeer: !!puedeLeer, puedeRevisar: !!(typeof puedeRevisar !== 'undefined' && puedeRevisar), sede: typeof sede !== 'undefined' && sede ? sede : 'madrid' }) %></script>
 <script src="<%= est('/assets/js/vistas/Combustible/combustible.js') %>"></script>

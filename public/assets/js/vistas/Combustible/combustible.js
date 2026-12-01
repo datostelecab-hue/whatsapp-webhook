@@ -6,6 +6,24 @@
   const DEL_SERVIDOR = Casa.datos();
   const { esc, etiqueta, hace } = Listado.fmt;
   const PUEDE = DEL_SERVIDOR.puedeLeer;
+  // LAS CARGAS RARAS (ítem 13, db/316, 01/12/2026): por qué es rara cada una y
+  // quién puede revisarlas (la llave /combustible/revisar: Ignacio).
+  const PUEDE_REVISAR = !!DEL_SERVIDOR.puedeRevisar;
+  const MOTIVO_RARA = {
+    de_baja: 'Conductor dado de baja ese día',
+    gps_lejos: 'Coche lejos de la gasolinera',
+    faltan_litros: 'Faltan litros en el depósito',
+    fuera_turno: 'Fuera de turno',
+  };
+  const RESULTADO_RARA = { justificada: 'Justificada', investigar: 'A investigar', descontar: 'Para descontar' };
+  const esRara = f => Array.isArray(f.rara_motivos) && f.rara_motivos.length > 0;
+  const rarasTexto = f => (f.rara_motivos || []).map(m => MOTIVO_RARA[m] || m).join(' · ');
+  // La marca de la fila: roja si es urgente (alguien de baja), ámbar si es rara
+  // sin revisar, gris si ya se revisó. Siempre con su palabra, no solo el color.
+  const marcaRara = f => (!esRara(f) ? ''
+    : f.revision_resultado
+      ? ` <span class="tc-pastilla" title="${esc('Carga rara, revisada: ' + RESULTADO_RARA[f.revision_resultado] + '\n' + rarasTexto(f))}">Revisada</span>`
+      : ` <span class="tc-pastilla ${f.rara_urgente ? 'tc-pastilla--rojo' : 'tc-pastilla--aviso'}" title="${esc('Carga rara sin revisar: ' + rarasTexto(f))}">${f.rara_urgente ? 'Urgente' : 'Rara'}</span>`);
   // Quien entra con la sede de Barcelona ve de entrada sus repostajes; el resto,
   // los de todas, con la sede en su columna.
   const SEDE_SESION = DEL_SERVIDOR.sede;
@@ -477,6 +495,20 @@
     await lst.recargar();
   }
 
+  // Revisar una carga rara (db/316): qué fue y por qué. Cierra sus avisos.
+  async function revisarRara(d, lst) {
+    const r = await Dialogo.formulario('Revisar la carga', [
+      { id: 'resultado', etiqueta: 'Qué fue', tipo: 'lista', obligatorio: true, valor: d.revision_resultado || '',
+        opciones: Object.entries(RESULTADO_RARA).map(([valor, texto]) => ({ valor, texto })) },
+      { id: 'nota', etiqueta: 'Qué se miró o por qué', tipo: 'texto-largo', obligatorio: true, minimo: 3, valor: d.revision_nota || '' },
+    ], { textoBoton: 'Guardar la revisión', nota: rarasTexto(d) });
+    if (!r) return;
+    const x = await Api.post(`/combustible/api/repostaje/${encodeURIComponent(d.id)}/revisar`, r, { aviso: 'No se pudo guardar la revisión', bloquea: true });
+    if (!x) return;
+    Dialogo.hecho(`Revisada: ${RESULTADO_RARA[r.resultado]}`);
+    await lst.recargar();
+  }
+
   async function corregirGasolinera(d, lst) {
     let gs;
     try {
@@ -838,9 +870,12 @@
       const e = v.reduce((s, f) => s + (f.importe || 0), 0);
       const cuenta = c => v.filter(f => f.color === c).length;
       const noCoinciden = v.filter(f => boltClave(f) === 'no_coincide').length;
+      const rarasSin = v.filter(f => esRara(f) && !f.revision_resultado).length;
 
       return [
         { valor: v.length, etiqueta: v.length === 1 ? 'repostaje' : 'repostajes' },
+        rarasSin ? { valor: rarasSin, etiqueta: rarasSin === 1 ? 'rara sin revisar' : 'raras sin revisar', tono: 'red', filtro: { id: 'rara', valor: 'sin_revisar' },
+          ayuda: 'Cargas de Madrid que no cuadran: conductor de baja, coche lejos de la gasolinera, faltan litros o fuera de turno. Cada una avisa a quien las revisa.' } : null,
         { valor: lit(l, 2), etiqueta: 'en total' },
         { valor: eur(e), etiqueta: 'gastados' },
         l > 0 ? { valor: pl(e / l), etiqueta: 'de media' } : null,
@@ -908,6 +943,16 @@
     },
 
     filtros: [
+      // Las cargas raras (db/316): las de Madrid que no cuadran.
+      { id: 'rara', etiqueta: 'Cargas raras', textoTodos: 'Raras y normales',
+        pasa: (f, v) => (v === 'raras' ? esRara(f) : v === 'sin_revisar' ? esRara(f) && !f.revision_resultado
+          : v === 'revisadas' ? esRara(f) && !!f.revision_resultado : v === 'urgentes' ? !!f.rara_urgente : false),
+        opciones: filas => [
+          { valor: 'sin_revisar', texto: 'Raras sin revisar', cuenta: filas.filter(f => esRara(f) && !f.revision_resultado).length },
+          { valor: 'urgentes', texto: 'Urgentes (de baja)', cuenta: filas.filter(f => f.rara_urgente).length },
+          { valor: 'revisadas', texto: 'Raras revisadas', cuenta: filas.filter(f => esRara(f) && f.revision_resultado).length },
+          { valor: 'raras', texto: 'Todas las raras', cuenta: filas.filter(esRara).length },
+        ].filter(o => o.cuenta) },
       { id: 'sede', etiqueta: 'Sede', textoTodos: 'Todas las sedes',
         pasa: (f, v) => (v === 'sin' ? !f.sede : f.sede === v),
         opciones: filas => [
@@ -942,7 +987,7 @@
         // Un correo que se leyó pero con algo raro (sin la firma del proveedor,
         // las cuentas que no cuadran) lleva su aviso aquí; el detalle, en la ficha.
         pinta: (v, f) => esc(v) + (f.avisos && f.avisos.length
-          ? ` <i class="fa-solid fa-triangle-exclamation text-telecab-warn text-xs" title="${esc(f.avisos.join('\n'))}"></i>` : '') },
+          ? ` <i class="fa-solid fa-triangle-exclamation text-telecab-warn text-xs" title="${esc(f.avisos.join('\n'))}"></i>` : '') + marcaRara(f) },
       { titulo: 'Matrícula', campo: 'matricula', clase: 'font-mono font-semibold whitespace-nowrap',
         ayuda: 'El coche del repostaje. En ámbar si no está dado de alta en Vehículos, o si está dado de baja.',
         pinta: (v, f) => (v
@@ -990,6 +1035,8 @@
       { titulo: 'Conductor en BOLT', valor: f => f.bolt_nombre || '', soloExcel: true },
       { titulo: 'En el bot', valor: f => (conBot(f) ? f.bot_nombre || '' : ''), soloExcel: true },
       { titulo: 'BOLT y bot', valor: f => QUIEN[f.quien_caso] || '', soloExcel: true },
+      { titulo: 'Carga rara', valor: f => rarasTexto(f), soloExcel: true },
+      { titulo: 'Revisión', valor: f => (f.revision_resultado ? `${RESULTADO_RARA[f.revision_resultado]}: ${f.revision_nota || ''}` : ''), soloExcel: true },
       { titulo: 'KM', campo: 'km', soloExcel: true },
       { titulo: 'Carburante', campo: 'carburante', soloExcel: true },
     ],
@@ -1002,8 +1049,33 @@
       acciones: [
         { texto: 'Auditar ahora', id: 'auditar-ahora', icono: 'fa-satellite-dish', visible: d => PUEDE && d.estado === 'leido',
           onClick: (d, lst) => auditarAhora(d, lst, document.querySelector('[data-accion="auditar-ahora"]')) },
+        { texto: 'Revisar', id: 'revisar-rara', icono: 'fa-clipboard-check', visible: d => PUEDE_REVISAR && esRara(d),
+          onClick: (d, lst) => revisarRara(d, lst) },
       ],
       bloques: [
+        {
+          titulo: 'Carga rara', icono: 'fa-flag',
+          visible: d => esRara(d),
+          pinta: (d, hueco) => {
+            const det = d.rara_detalle || {};
+            const u = det.umbrales || {};
+            const porQue = {
+              de_baja: 'La persona de la tarjeta no tenía contrato ese día. Es urgente.',
+              gps_lejos: `El GPS pone el coche a ${metros(d.gps_distancia_m)} de la gasolinera (rara desde ${metros(u.gpsM || 1600)}).`,
+              faltan_litros: `En el depósito falta el ${pct(d.boya_error_pct)} de lo pagado (rara desde el ${u.boyaPct || 65} %).`,
+              fuera_turno: `A esa hora (±${u.margenH == null ? 2 : u.margenH} h) nadie tenía planificado este coche, ni la persona tenía turno, y nadie trabajaba con él en BOLT ni lo tenía en el bot.`,
+            };
+            hueco.className = 'p-5 space-y-3';
+            hueco.innerHTML = `
+              <ul class="space-y-1.5">${(d.rara_motivos || []).map(m => `
+                <li class="text-sm"><span class="tc-pastilla ${m === 'de_baja' ? 'tc-pastilla--rojo' : 'tc-pastilla--aviso'}">${esc(MOTIVO_RARA[m] || m)}</span>
+                  <span class="text-telecab-text/80 ml-1">${esc(porQue[m] || '')}</span></li>`).join('')}</ul>
+              ${d.revision_resultado
+                ? `<p class="text-sm"><b>Revisada: ${esc(RESULTADO_RARA[d.revision_resultado])}</b>${d.revision_por ? ` · ${esc(d.revision_por)}` : ''}${d.revision_local ? `, ${esc(d.revision_local)}` : ''}</p>
+                   <p class="text-sm text-telecab-text/80 whitespace-pre-line">${esc(d.revision_nota || '')}</p>`
+                : `<p class="text-xs text-telecab-muted">Sin revisar.${PUEDE_REVISAR ? ' Pulsa «Revisar» arriba para decir qué fue.' : ''}</p>`}`;
+          },
+        },
         {
           titulo: 'Auditoría con Mapon', icono: 'fa-satellite-dish',
           visible: d => d.estado === 'leido',

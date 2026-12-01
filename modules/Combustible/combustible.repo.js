@@ -1020,12 +1020,33 @@ const JOIN_GASOLINERAS = `
        LEFT JOIN gasolinera g  ON g.id = r.gasolinera_id
        LEFT JOIN gasolinera gc ON gc.id = r.gps_cercana_id`;
 
+// LAS CARGAS RARAS (db/316, 01/12/2026): por qué es rara y cómo la revisó
+// Ignacio. Sin db/316 la lista y la ficha salen como antes (se vuelve a mirar
+// cada diez minutos).
+let hay316 = null, mirado316 = 0;
+async function con316() {
+  if (hay316 === true) return true;
+  if (hay316 === false && Date.now() - mirado316 < 10 * 60 * 1000) return false;
+  mirado316 = Date.now();
+  try { hay316 = (await db.consulta(`SELECT to_regclass('public.repostaje_revision') IS NOT NULL AS hay`)).rows[0].hay; }
+  catch (_) { hay316 = false; }
+  return hay316;
+}
+const CAMPOS_RARAS = `,
+  r.rara_motivos, CASE WHEN r.rara_urgente THEN true END AS rara_urgente,
+  rv.resultado AS revision_resultado, rv.nota AS revision_nota, ${LOCAL('rv.revisado_at')} AS revision_local,
+  NULLIF(btrim(COALESCE(urv.nombre, '') || ' ' || COALESCE(NULLIF(urv.apellidos, '.'), '')), '') AS revision_por`;
+const JOIN_RARAS = `
+       LEFT JOIN repostaje_revision rv ON rv.repostaje_id = r.id
+       LEFT JOIN usuario urv ON urv.id = rv.revisado_por`;
+
 /** Los repostajes entre dos días (de Madrid), del más reciente al más antiguo. */
 async function lista({ desde, hasta }) {
+  const raras = await con316();
   const r = await db.consulta(
-    `SELECT ${CAMPOS_LISTA}
+    `SELECT ${CAMPOS_LISTA}${raras ? CAMPOS_RARAS : ''}
        FROM repostaje r
-       LEFT JOIN conductor c ON c.id = r.conductor_id${JOIN_GASOLINERAS}
+       LEFT JOIN conductor c ON c.id = r.conductor_id${JOIN_GASOLINERAS}${raras ? JOIN_RARAS : ''}
       WHERE COALESCE(r.repostaje_at, r.recibido_at) >= ($1::date::timestamp AT TIME ZONE ${MADRID})
         AND COALESCE(r.repostaje_at, r.recibido_at) <  (($2::date + 1)::timestamp AT TIME ZONE ${MADRID})
       ORDER BY COALESCE(r.repostaje_at, r.recibido_at) DESC, r.id DESC`, [desde, hasta]);
@@ -1034,8 +1055,9 @@ async function lista({ desde, hasta }) {
 
 /** Un repostaje con todo: el correo, lo casado y quién más lo repite. */
 async function ficha(id) {
+  const raras = await con316();
   const r = await db.consulta(
-    `SELECT ${CAMPOS_LISTA},
+    `SELECT ${CAMPOS_LISTA}${raras ? CAMPOS_RARAS + ', r.rara_detalle' : ''},
             r.mensaje_id, r.buzon, r.buzon_carpeta, r.remitente, r.reenviado_por, r.asunto, r.cuerpo_texto, r.lector_version,
             r.remitente_verificado, r.firma_detalle,
             ${LOCAL('r.recibido_at')} AS recibido_local, ${LOCAL('r.cargo_at')} AS cargo_local,
@@ -1064,12 +1086,100 @@ async function ficha(id) {
        LEFT JOIN vehiculo v   ON v.id = r.vehiculo_id${JOIN_GASOLINERAS}
        LEFT JOIN conductor cbot ON cbot.id = r.bot_conductor_id
        LEFT JOIN repostaje_importacion ri ON ri.id = r.importacion_id
-       LEFT JOIN usuario ui ON ui.id = ri.usuario_id
+       LEFT JOIN usuario ui ON ui.id = ri.usuario_id${raras ? JOIN_RARAS : ''}
       WHERE r.id = $1`, [id]);
   return r.rows[0] || null;
 }
 
+// ── LAS CARGAS RARAS (db/316) ───────────────────────────────────────────────
+
+/**
+ * Las cargas que toca juzgar: de la sede, leídas y no repetidas, desde `desde`,
+ * que aún no se han juzgado o que han cambiado desde entonces (la auditoría con
+ * Mapon, BOLT o el bot las han mirado otra vez).
+ */
+async function paraJuzgar({ sede, desde, limite = 3000 }) {
+  const r = await db.consulta(
+    `SELECT r.id::text AS id, r.proveedor, r.matricula, r.estacion, r.importe::float AS importe, r.litros::float AS litros,
+            (extract(epoch FROM r.repostaje_at) * 1000)::float AS ms,
+            to_char(r.repostaje_at AT TIME ZONE ${MADRID}, 'YYYY-MM-DD') AS dia,
+            ${LOCAL('r.repostaje_at')} AS cuando,
+            r.vehiculo_id::text AS vehiculo_id, r.conductor_id::text AS conductor_id, r.tarjeta_provisional,
+            r.bolt_conductor_id::text AS bolt_conductor_id, r.bot_conductor_id::text AS bot_conductor_id,
+            r.bolt_estado, r.bolt_situacion, r.bot_estado, r.auditoria_estado,
+            r.gps_distancia_m, r.boya_error_pct::float AS boya_error_pct, r.boya_tipo, r.boya_corregida,
+            r.boya_techo::float AS boya_techo, r.boya_despues::float AS boya_despues,
+            r.rara_motivos, r.rara_detalle, r.rara_avisada_at IS NOT NULL AS avisada,
+            EXISTS (SELECT 1 FROM repostaje_revision rv WHERE rv.repostaje_id = r.id) AS revisada
+       FROM repostaje r
+      WHERE r.sede = $1 AND r.estado = 'leido' AND r.repetido_de IS NULL AND r.repostaje_at >= $2::timestamptz
+        AND (r.rara_juzgada_at IS NULL OR r.auditoria_at > r.rara_juzgada_at
+             OR r.bolt_mirado_at > r.rara_juzgada_at OR r.bot_mirado_at > r.rara_juzgada_at)
+      ORDER BY r.repostaje_at
+      LIMIT $3`, [sede, desde, limite]);
+  return r.rows;
+}
+
+/** El plan (f_cobertura, día y noche) entre dos fechas: [{ dia, conductor_id, vehiculo_id, turno }]. */
+async function planEntre(desde, hasta) {
+  const r = await db.consulta(
+    `SELECT DISTINCT to_char(c.dia, 'YYYY-MM-DD') AS dia, c.conductor_id::text AS conductor_id,
+            c.vehiculo_id::text AS vehiculo_id, t.codigo AS turno
+       FROM f_cobertura($1::date, $2::date, TRUE) c JOIN turno t ON t.id = c.turno_id
+      WHERE t.codigo IN ('dia', 'noche')`, [desde, hasta]);
+  return r.rows;
+}
+
+/** Los contratos de unas personas: [{ conductor_id, alta, baja }] ('YYYY-MM-DD'; baja null si sigue). */
+async function contratosDe(ids) {
+  if (!ids.length) return [];
+  const r = await db.consulta(
+    `SELECT conductor_id::text AS conductor_id, to_char(alta, 'YYYY-MM-DD') AS alta, to_char(baja, 'YYYY-MM-DD') AS baja
+       FROM conductor_periodo_empleo WHERE conductor_id = ANY($1::bigint[])`, [ids]);
+  return r.rows;
+}
+
+/** Guarda el juicio de una carga. `avisada`: si se acaba de avisar (pone la hora). */
+async function guardarJuicio(id, { motivos, urgente, detalle, avisada = false }) {
+  await db.consulta(
+    `UPDATE repostaje SET rara_motivos = $2::text[], rara_urgente = $3, rara_detalle = $4::jsonb, rara_juzgada_at = now(),
+            rara_avisada_at = CASE WHEN $5 THEN COALESCE(rara_avisada_at, now()) ELSE rara_avisada_at END
+      WHERE id = $1`, [id, motivos, !!urgente, JSON.stringify(detalle || {}), !!avisada]);
+}
+
+/** Lo de una carga para revisarla. */
+async function paraRevisar(id) {
+  const r = await db.consulta(
+    `SELECT r.id::text AS id, r.sede, r.rara_motivos, r.rara_detalle, r.matricula,
+            rv.resultado AS revision_resultado
+       FROM repostaje r LEFT JOIN repostaje_revision rv ON rv.repostaje_id = r.id
+      WHERE r.id = $1`, [id]);
+  return r.rows[0] || null;
+}
+
+/** La revisión de una carga (una por carga; revisar otra vez la cambia, y el libro guarda lo de antes). */
+async function guardarRevision(cli, { id, resultado, nota, usuarioId }) {
+  await cli.query(
+    `INSERT INTO repostaje_revision (repostaje_id, resultado, nota, revisado_por)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (repostaje_id) DO UPDATE SET resultado = EXCLUDED.resultado, nota = EXCLUDED.nota,
+       revisado_por = EXCLUDED.revisado_por, revisado_at = now()`, [id, resultado, nota, usuarioId || null]);
+}
+
+/** Las raras sin revisar de la sede desde un día (el número del menú). */
+async function rarasSinRevisar({ sede, desde }) {
+  const r = await db.consulta(
+    `SELECT count(*)::int AS n, count(*) FILTER (WHERE r.rara_urgente)::int AS urgentes
+       FROM repostaje r
+      WHERE r.sede = $1 AND r.repostaje_at >= $2::timestamptz AND r.estado = 'leido' AND r.repetido_de IS NULL
+        AND r.rara_motivos IS NOT NULL AND cardinality(r.rara_motivos) > 0
+        AND NOT EXISTS (SELECT 1 FROM repostaje_revision rv WHERE rv.repostaje_id = r.id)`, [sede, desde]);
+  return r.rows[0];
+}
+
 module.exports = {
+  // Las cargas raras (db/316).
+  con316, paraJuzgar, planEntre, contratosDe, guardarJuicio, paraRevisar, guardarRevision, rarasSinRevisar,
   empezarLectura, cerrarLectura, ultimaLectura, lecturas, purgarLecturas,
   yaGuardados, claveUid, guardar, releido, paraReleer,
   paraRecasar, recasado, cocheDe, candidatosNombre,

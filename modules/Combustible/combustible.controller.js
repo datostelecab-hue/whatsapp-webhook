@@ -40,12 +40,17 @@ async function puedeLeer(req) {
   } catch (_) { return false; }
 }
 
+const raras = require('./combustible.raras');
+const quien = async req => ({ usuarioId: await quienEs(req), rol: (req.usuario || {}).rol });
+
 router.get('/', async (req, res) => {
   res.render('combustible', {
     titulo: 'Combustible',
     seccion: 'combustible',
     layout: 'layout-gestion',
     puedeLeer: await puedeLeer(req),
+    // Las cargas raras (db/316): quién puede revisarlas.
+    puedeRevisar: await raras.puedeRevisar(await quien(req)).catch(() => false),
     // La sede de la sesión (`sede`) ya la pone services/sesion en res.locals.
   });
 });
@@ -100,6 +105,12 @@ router.post('/api/repostaje/:id/auditar', responde(async req => {
 }));
 
 // Las gasolineras de la lista del proveedor, para elegir a mano.
+// Revisar una carga rara (db/316): justificada, a investigar o para descontar, con nota.
+router.post('/api/repostaje/:id/revisar', responde(async req => {
+  await raras.revisar(req.params.id, req.body || {}, await quien(req));
+  return { ficha: await combustible.ficha(req.params.id) };
+}));
+
 router.get('/api/gasolineras', responde(async req => ({ gasolineras: await combustible.gasolineras(req.query.proveedor) })));
 
 // Casar a mano la estación de un repostaje con una gasolinera (vale para todos

@@ -218,6 +218,8 @@ const CATALOGO = [
     // solo, así que tampoco se pierde nada sin ella.
     { clave: '/combustible', etiqueta: 'Combustible (repostajes por correo)', hijos: [
       { clave: '/combustible/leer', etiqueta: 'Combustible · leer el buzón ahora, auditar con Mapon y corregir la gasolinera', escribir: true },
+      // db/316: revisar las cargas raras (justificada, a investigar o para descontar). Ignacio.
+      { clave: '/combustible/revisar', etiqueta: 'Combustible · revisar las cargas raras', manual: true },
     ] },
   ] },
   { grupo: 'Operaciones', items: [
