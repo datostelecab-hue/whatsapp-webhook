@@ -19,34 +19,21 @@
 //     prestadas; cada segundo una vez. Al acabar la ventana vuelve a cero.
 //   · HORAS CON EL COCHE: desde que lo vinculó (el turno abierto de fichaje).
 //   · KM con BOLT y fuera de BOLT: los de su coche vinculado desde que lo
-//     vinculó, según la situación del tramo (viaje o espera = con BOLT;
-//     descanso, desconectado o sin clasificar = fuera), sea quien sea el que
-//     esté en BOLT con él (la regla del banco de KM). Salen del odómetro de cada
-//     tramo de Flota Viva; un tramo a medias cuenta su parte. Es la cifra EN
-//     VIVO: el banco de KM del día cierra con su propia cuenta.
+//     vinculó, sea quien sea el que esté en BOLT con él (la regla del banco de
+//     KM): con BOLT, lo rodado en viaje o espera; fuera, todo lo demás que rodó
+//     el coche (descanso, desconectado). Desde el 01/12/2026 con LA CUENTA DE LA
+//     CASA (flotaViva/rutas.kmDeCocheEnRato: el odómetro del cuadro o, si no lo
+//     da, los trayectos del GPS, repartidos por tiempo entre los tramos), no con
+//     el odómetro apuntado en cada tramo, que llega tarde y echaba a «fuera» km
+//     que eran del viaje. Es la cifra EN VIVO: el banco de KM del día cierra con
+//     su propia cuenta.
 //   · EL ESTADO EN BOLT, el de ahora: de la foto del ahora (la misma que el
 //     mapa y Control), de la cuenta suya más reciente.
 'use strict';
 
 const repo = require('./portal.repo');
 const reparto = require('../../services/flotaViva/repartoTurnos');
-
-/**
- * LOS KM DEL COCHE, pura: de los tramos de su coche que tocan [iniMs, finMs),
- * los km con BOLT (situación efectiva) y fuera (con un decimal).
- */
-function kmDe(tramos, iniMs, finMs) {
-  let kmBolt = 0, kmFuera = 0;
-  for (const t of tramos || []) {
-    const a = Math.max(t.desdeMs, iniMs), b = Math.min(t.hastaMs, finMs);
-    const dentro = Math.max(0, b - a);
-    if (!dentro || t.odoIni == null || t.odoFin == null || !(t.odoFin > t.odoIni)) continue;
-    const largo = t.hastaMs - t.desdeMs;
-    const km = ((t.odoFin - t.odoIni) / 1000) * (largo > 0 ? dentro / largo : 1);
-    if (t.efectivo) kmBolt += km; else kmFuera += km;
-  }
-  return { kmBolt: Math.round(kmBolt * 10) / 10, kmFuera: Math.round(kmFuera * 10) / 10 };
-}
+const rutas = require('../../services/flotaViva/rutas');
 
 const ddmm = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
@@ -100,11 +87,13 @@ async function cronometro(persona, { ahoraMs = Date.now() } = {}) {
   if (!coche.puede) return { ...base, puede: false, aviso: coche.aviso };
   if (!coche.vinculado || !coche.inicioSeg) return { ...base, puede: true, vinculado: false };
   const inicioMs = coche.inicioSeg * 1000;
-  const tramos = await repo.tramosDelCoche({ matricula: coche.matricula, desdeMs: inicioMs, hastaMs: ahoraMs });
+  // Con sus cuentas: si en BOLT va con otro coche (el «coche cambiado»), su rato en BOLT también cuenta.
+  const km = await rutas.kmDeCocheEnRato({ matricula: coche.matricula, iniMs: inicioMs, finMs: ahoraMs, cuentas: uuids })
+    .catch(e => { console.error('❌ [Portal] los km del coche:', e.message); return { kmBolt: null, kmFuera: null }; });
   return {
     ...base, puede: true, vinculado: true, matricula: coche.matricula, desde: coche.desde, oficina: !!coche.oficina,
-    inicioMs, conCoche: Math.max(0, Math.round((ahoraMs - inicioMs) / 1000)), ...kmDe(tramos, inicioMs, ahoraMs),
+    inicioMs, conCoche: Math.max(0, Math.round((ahoraMs - inicioMs) / 1000)), kmBolt: km.kmBolt, kmFuera: km.kmFuera,
   };
 }
 
-module.exports = { cronometro, kmDe, delTurno, estadoBolt };
+module.exports = { cronometro, delTurno, estadoBolt };

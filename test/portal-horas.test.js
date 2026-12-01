@@ -23,30 +23,56 @@ const H = 3600 * 1000;
 const T0 = Date.parse('2026-11-24T06:00:00Z');   // vinculó a las 07:00 de Madrid
 const t = (fecha, hora) => R.instante(fecha, hora);
 
-test('los km del coche, con y sin BOLT: un tramo a medias cuenta su parte', () => {
-  const r = horas.kmDe([
-    // Antes de vincular: solo cuenta la media hora que cae dentro.
-    { situacion: 'espera', efectivo: true, desdeMs: T0 - 0.5 * H, hastaMs: T0 + 0.5 * H, odoIni: 0, odoFin: 10000 },
-    { situacion: 'viaje', efectivo: true, desdeMs: T0 + 0.5 * H, hastaMs: T0 + 2 * H, odoIni: 10000, odoFin: 40000 },
-    { situacion: 'descanso', efectivo: false, desdeMs: T0 + 2 * H, hastaMs: T0 + 2.5 * H, odoIni: 40000, odoFin: 43000 },
-    { situacion: 'desconectado', efectivo: false, desdeMs: T0 + 2.5 * H, hastaMs: T0 + 3 * H, odoIni: 43000, odoFin: 45000 },
-    { situacion: 'viaje', efectivo: true, desdeMs: T0 + 3 * H, hastaMs: T0 + 3.5 * H, odoIni: null, odoFin: 99000 },
-  ], T0, T0 + 4 * H);
-  assert.deepEqual([r.kmBolt, r.kmFuera], [35, 5], '5 de la espera (la mitad) + 30 del viaje; 3 en descanso + 2 desconectado');
+const rutas = require('../services/flotaViva/rutas');
+
+test('los km del coche (01/12/2026): la cuenta de la casa, no el odómetro apuntado en el tramo', () => {
+  const tr = (a, b, efectivo) => ({ ini: T0 + a * H, fin: T0 + b * H, efectivo });
+  const tramos = [tr(-0.5, 0.5, true), tr(0.5, 2, true), tr(2, 2.5, false), tr(2.5, 3, false)];
+  // El odómetro del cuadro, con su hora: 10 km de 06:30 a 07:30 (5 caen dentro), 30 de viaje, 3 en descanso.
+  const can = [
+    { ini: T0 - 0.5 * H, fin: T0 + 0.5 * H, metros: 10000 },
+    { ini: T0 + 0.5 * H, fin: T0 + 2 * H, metros: 30000 },
+    { ini: T0 + 2 * H, fin: T0 + 2.5 * H, metros: 3000 },
+    // Sin ningún tramo de BOLT encima (nadie conectado): también es fuera.
+    { ini: T0 + 3.2 * H, fin: T0 + 3.4 * H, metros: 2000 },
+  ];
+  const gps = can.map(x => ({ ...x, metros: Math.round(x.metros * 0.96) }));
+  assert.deepEqual(rutas.kmDeUnCoche({ can, gps, tramos, iniMs: T0, finMs: T0 + 4 * H }), { kmBolt: 35, kmFuera: 5, fuente: 'can' });
+  // El CAN calló un rato (se queda muy por debajo del GPS): manda el GPS.
+  const calla = can.slice(0, 1);
+  const r = rutas.kmDeUnCoche({ can: calla, gps, tramos, iniMs: T0, finMs: T0 + 4 * H });
+  assert.deepEqual([r.fuente, r.kmBolt, r.kmFuera], ['gps', 33.6, 4.8]);
+  // Lo que fallaba (30/11): los km de un viaje que el odómetro del tramo echaba a la espera de
+  // después. Aquí cada trozo cae donde pasó, por su hora: el viaje se queda los suyos.
+  const viajeYEspera = rutas.kmDeUnCoche({
+    can: [{ ini: T0, fin: T0 + 0.5 * H, metros: 12000 }, { ini: T0 + 0.5 * H, fin: T0 + H, metros: 1000 }],
+    tramos: [tr(0, 0.5, true), tr(0.5, 1, true), tr(1, 2, false)], iniMs: T0, finMs: T0 + 2 * H,
+  });
+  assert.deepEqual([viajeYEspera.kmBolt, viajeYEspera.kmFuera], [13, 0]);
 });
 
-test('los tramos del coche: solo los de su coche, con quien sea en BOLT', () => conBase(async ({ consulta }) => {
-  await consulta(`INSERT INTO fv_vehiculo (uuid, matricula) VALUES ('veh-prueba', '1234 PRB'), ('veh-otro', '9999ZZZ')`);
+test('los km del coche, de la base: odómetro del cuadro y tramos de su coche, con quien sea en BOLT', () => conBase(async ({ consulta }) => {
+  await consulta(`INSERT INTO fv_vehiculo (uuid, matricula, mapon_unit) VALUES ('veh-prueba', '1234 PRB', 9001), ('veh-otro', '9999ZZZ', 9002)`);
   await consulta(`INSERT INTO fv_conductor (uuid, nombre) VALUES ('cuenta-suya', 'Suya'), ('cuenta-otra', 'Otra')`);
   const iso = ms => new Date(ms).toISOString();
-  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, odometro_ini_m, odometro_fin_m) VALUES
-    ('veh-prueba', 'cuenta-suya', 'viaje', $1, $2, 1000, 21000),
-    ('veh-prueba', 'cuenta-otra', 'descanso', $2, $3, 21000, 23000),
-    ('veh-otro', 'cuenta-suya', 'espera', $3, $4, 0, 500)`,
+  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta) VALUES
+    ('veh-prueba', 'cuenta-suya', 'viaje', $1, $2),
+    ('veh-prueba', 'cuenta-otra', 'descanso', $2, $3),
+    ('veh-otro', 'cuenta-suya', 'espera', $3, $4)`,
   [iso(T0 + 0.5 * H), iso(T0 + 1.5 * H), iso(T0 + 2 * H), iso(T0 + 2.5 * H)]);
-  const tr = await repo.tramosDelCoche({ matricula: '1234PRB', desdeMs: T0, hastaMs: T0 + 3 * H });
-  assert.equal(tr.length, 2, 'lo suyo con otro coche no son km de este');
-  assert.deepEqual(Object.values(horas.kmDe(tr, T0, T0 + 3 * H)), [20, 2]);
+  await consulta(`INSERT INTO fv_odometro (unit_id, inicio, fin, metros) VALUES
+    (9001, $1, $2, 20000), (9001, $2, $3, 2000), (9002, $3, $4, 500)`,
+  [iso(T0 + 0.5 * H), iso(T0 + 1.5 * H), iso(T0 + 2 * H), iso(T0 + 2.5 * H)]);
+  const r = await rutas.kmDeCocheEnRato({ matricula: '1234PRB', iniMs: T0, finMs: T0 + 3 * H });
+  assert.deepEqual(r, { kmBolt: 20, kmFuera: 2, fuente: 'can' }, 'lo de otro coche no cuenta; el descanso de otra cuenta en su coche, fuera');
+  assert.deepEqual(await rutas.kmDeCocheEnRato({ matricula: '0000XXX', iniMs: T0, finMs: T0 + 3 * H }), { kmBolt: null, kmFuera: null, fuente: null },
+    'un coche que no conocemos: no se sabe (la pantalla dice «—»)');
+  // El «coche cambiado»: en BOLT va con otro coche, pero conduce este. Con sus cuentas, su rato cuenta con BOLT.
+  await consulta(`INSERT INTO fv_vehiculo (uuid, matricula, mapon_unit) VALUES ('veh-fisico', '5555FIS', 9003)`);
+  await consulta(`INSERT INTO fv_odometro (unit_id, inicio, fin, metros) VALUES (9003, $1, $2, 15000)`, [iso(T0 + 2 * H), iso(T0 + 2.5 * H)]);
+  const cambiado = { matricula: '5555FIS', iniMs: T0, finMs: T0 + 3 * H };
+  assert.deepEqual(await rutas.kmDeCocheEnRato(cambiado), { kmBolt: 0, kmFuera: 15, fuente: 'can' });
+  assert.deepEqual(await rutas.kmDeCocheEnRato({ ...cambiado, cuentas: ['cuenta-suya'] }), { kmBolt: 15, kmFuera: 0, fuente: 'can' });
 }));
 
 test('su turno en curso: el de día de 00:00 a 24:00, el de noche de 12:00 a 12:00, y vuelve a cero', () => {
@@ -114,7 +140,7 @@ test('lo que lleva en su turno, de la base: sus cuentas y las prestadas, cada se
 }));
 
 test('el cronómetro: las horas de su turno siempre; con coche, además las horas con el coche y sus km', async () => {
-  const reales = { estado: coche.estado, tramos: repo.tramosDelCoche, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt };
+  const reales = { estado: coche.estado, km: rutas.kmDeCocheEnRato, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt };
   try {
     repo.cuentasBolt = async () => ['cuenta-suya'];
     ahora.foto = async () => ({ porConductor: new Map([['cuenta-suya', { situacion: 'espera', etiqueta: 'En espera', conectado: true, desde: new Date(T0 + 3.9 * H) }]]) });
@@ -131,7 +157,7 @@ test('el cronómetro: las horas de su turno siempre; con coche, además las hora
     assert.equal((await horas.cronometro({ id: '1' }, { ahoraMs: T0 + 4 * H })).trabajando, 4 * 3600, 'sin uso de coches, también');
 
     coche.estado = async () => ({ puede: true, vinculado: true, matricula: '1234PRB', inicioSeg: T0 / 1000, desde: 'desde las 07:00' });
-    repo.tramosDelCoche = async () => [{ situacion: 'viaje', efectivo: true, desdeMs: T0, hastaMs: T0 + H, odoIni: 0, odoFin: 30000 }];
+    rutas.kmDeCocheEnRato = async () => ({ kmBolt: 30, kmFuera: 0, fuente: 'can' });
     const con = await horas.cronometro({ id: '1', telefono: '612345678' }, { ahoraMs: T0 + 4 * H });
     assert.equal(con.vinculado, true);
     assert.equal(con.conCoche, 4 * 3600, 'horas con el coche: desde que lo vinculó');
@@ -142,6 +168,6 @@ test('el cronómetro: las horas de su turno siempre; con coche, además las hora
     assert.equal(caida.turno, null, 'si no se pueden leer las horas, se dice; el coche sale igual');
     assert.equal(caida.vinculado, true);
   } finally {
-    coche.estado = reales.estado; repo.tramosDelCoche = reales.tramos; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso; repo.cuentasBolt = reales.cuentas;
+    coche.estado = reales.estado; rutas.kmDeCocheEnRato = reales.km; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso; repo.cuentasBolt = reales.cuentas;
   }
 });

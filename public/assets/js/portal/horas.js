@@ -16,7 +16,7 @@
   const pon = (sel, txt) => { const el = $(sel); if (el) el.textContent = txt; };
   const dur = s => { s = Math.max(0, Math.round(Number(s) || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`; };
   const reloj = s => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
-  const km = n => `${Number(n || 0).toFixed(1).replace('.', ',')} km`;
+  const km = n => (n == null ? '—' : `${Number(n).toFixed(1).replace('.', ',')} km`);   // null: no se pudieron leer
   const haceTxt = ms => {
     const s = Math.max(0, Math.round((Date.now() + desfase - ms) / 1000));
     return s < 60 ? 'ahora mismo' : s < 3600 ? `desde hace ${Math.round(s / 60)} min` : `desde hace ${dur(s)}`;

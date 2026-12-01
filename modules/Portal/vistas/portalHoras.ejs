@@ -9,7 +9,7 @@
   const h = horas || {};
   const dur = s => { s = Math.max(0, Math.round(Number(s) || 0)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60); return hh ? `${hh} h ${String(mm).padStart(2, '0')} min` : `${mm} min`; };
   const reloj = s => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
-  const km = n => `${String(Number(n || 0).toFixed(1)).replace('.', ',')} km`;
+  const km = n => (n == null ? '—' : `${String(Number(n).toFixed(1)).replace('.', ',')} km`);   // null: no se pudieron leer
   const b = h.bolt;
   const t = h.turno;
   const pctViaje = h.trabajando ? Math.round((h.viaje / h.trabajando) * 100) : 0;

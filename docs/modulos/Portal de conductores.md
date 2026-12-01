@@ -139,11 +139,11 @@ Camilo (01/12, al auditarlo): *«En los de espera y viaje, tiene que mostrarle s
   - **Comprobado en producción** (solo lectura, 01/12/2026 a las 10:55): 8 conductores de día y 8 de la noche anterior. La cifra del portal es la misma que el ERP le apunta en ese turno (`porPersonaYDia`, la de la Bitácora y los reportes), con 0–1 s de diferencia. Cada consulta tarda de 65 a 200 ms: solo lee sus tramos, por el índice de la cuenta, y el plan de la flota se guarda un minuto.
 - **Con el coche vinculado** (sin él, «Vincular coche»):
   - **Horas con el coche**: desde que lo vinculó (`fichaje_turno.inicio`). El reloj corre cada segundo con la hora del servidor.
-  - **KM con BOLT y fuera de BOLT**: los de su coche desde que lo vinculó, según la situación de cada tramo, sea quien sea el que esté en BOLT con él:
-    - viaje o espera cuentan como con BOLT;
-    - descanso, desconectado o sin clasificar cuentan como fuera.
-
-    Salen del odómetro de cada tramo de Flota Viva (`fv_tramo`, solo los de ese coche: `portal.repo.tramosDelCoche`), y un tramo a medias cuenta su parte. El final de cada tramo sigue la regla de la casa (`rutas.FIN_KM`).
+  - **KM con BOLT y fuera de BOLT**: los de su coche desde que lo vinculó, sea quien sea el que esté en BOLT con él (la regla del banco de KM). «Con BOLT» es lo rodado en viaje o espera; «fuera», todo lo demás que rodó el coche (descanso, desconectado, sin nadie).
+    - **Desde el 01/12/2026, con la cuenta de la casa** (`flotaViva/rutas.kmDeCocheEnRato`, la misma regla que el inicio, Control y el banco de KM): el odómetro del cuadro con su hora (`fv_odometro`) o, si no cubre el rato, los trayectos del GPS (`fv_ruta`), repartidos por tiempo entre los tramos.
+    - **Antes salían del odómetro apuntado en cada tramo, y ese odómetro llega tarde.** Medido con el 30/11: la espera que va detrás de un viaje salía a 66 km/h (de verdad, a 21) y el viaje a 15 km/h (de verdad, a 29). Con los 65 coches vinculados el 01/12 a mediodía, «fuera» bajó del 26 % al 10 %.
+    - **Coche cambiado:** también cuentan los ratos en BOLT de las cuentas del conductor aunque en BOLT vaya con otro coche. Antes todo le salía «fuera».
+    - Si el coche no está en Flota Viva o no tiene equipo de Mapon, sale «—» en vez de «0 km».
 - Se pide otra vez cada 30 s (`/horas/vivo`), y no con la pestaña escondida.
 - **Antes del 01/12** viaje y espera contaban desde que vinculaba el coche, y sin coche no salía nada. Además, una cuenta suya prestada a otro le sumaba horas ajenas, y dos cuentas que se pisaban contaban doble.
 - Prueba: `test/portal-horas.test.js`. Cubre:

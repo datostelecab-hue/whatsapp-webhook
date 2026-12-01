@@ -711,6 +711,83 @@ ${SOLAPE_KM}
   return m;
 }
 
+// ── LOS KM DE UN COCHE EN UN RATO (01/12/2026, el portal) ───────────────────
+// «Tus km con el coche» del portal salían del odómetro apuntado en cada tramo
+// (odometro_ini_m/fin_m), que llega TARDE: medido con el 30/11, la espera que va
+// detrás de un viaje salía a 66 km/h (la de verdad, a 21) y el viaje a 15 km/h
+// (de verdad, 29). Aquí, la misma regla que todo lo demás (FUENTE_KM + SOLAPE_KM),
+// para UN coche y leída por sus índices: el odómetro del cuadro si cubre el rato
+// (UMBRAL_CAN), si no los trayectos del GPS; cada trozo, repartido por el tiempo
+// que pasa dentro de cada tramo de BOLT del coche.
+
+/**
+ * La cuenta, pura. `can` y `gps`: [{ ini, fin, metros }] (ms); `tramos`: [{ ini,
+ * fin, efectivo }] del coche (cualquier conductor). → { kmBolt, kmFuera, fuente }:
+ * con BOLT lo rodado en viaje o espera; fuera, todo lo demás que rodó el coche
+ * en el rato (descanso, desconectado, sin nadie).
+ */
+function kmDeUnCoche({ can = [], gps = [], tramos = [], iniMs, finMs }) {
+  const dentro = (x, a, b) => Math.max(0, Math.min(x.fin, b) - Math.max(x.ini, a));
+  const enRato = xs => xs.reduce((s, x) => s + (x.fin > x.ini ? x.metros * dentro(x, iniMs, finMs) / (x.fin - x.ini) : 0), 0);
+  const mCan = enRato(can), mGps = enRato(gps);
+  const porCan = can.length > 0 && mCan >= UMBRAL_CAN * mGps;
+  const src = porCan ? can : gps;
+  const total = porCan ? mCan : mGps;
+  // Los ratos con BOLT, fundidos: el tramo del coche y el del conductor (en otro
+  // coche de BOLT) pueden ser el mismo rato, y un metro cuenta una vez.
+  const ratos = [];
+  tramos.filter(t => t.efectivo).map(t => [Math.max(t.ini, iniMs), Math.min(t.fin, finMs)]).filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]).forEach(([a, b]) => {
+      const u = ratos[ratos.length - 1];
+      if (u && a <= u[1]) u[1] = Math.max(u[1], b); else ratos.push([a, b]);
+    });
+  let conBolt = 0;
+  ratos.forEach(([a, b]) => src.forEach(x => { if (x.fin > x.ini) conBolt += x.metros * dentro(x, a, b) / (x.fin - x.ini); }));
+  conBolt = Math.min(conBolt, total);
+  const km = m => Math.round(m / 100) / 10;
+  return { kmBolt: km(conBolt), kmFuera: km(total - conBolt), fuente: porCan ? 'can' : gps.length ? 'gps' : null };
+}
+
+/**
+ * Lo mismo, leído de la base para la matrícula de un coche. Con `cuentas` (las
+ * de BOLT de quien lo tiene vinculado) cuentan también SUS tramos aunque en BOLT
+ * vayan a otro coche: el «coche cambiado» (BOLT con un coche, conduciendo otro)
+ * dejaba todos sus km «fuera de BOLT» estando trabajando.
+ */
+async function kmDeCocheEnRato({ matricula, iniMs, finMs, cuentas = [] }) {
+  // Sin el coche en Flota Viva o sin equipo de Mapon no se sabe: null (la pantalla dice «—», no «0 km»).
+  const nada = { kmBolt: null, kmFuera: null, fuente: null };
+  const mat = String(matricula || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  if (!mat) return nada;
+  if (!(finMs > iniMs)) return { kmBolt: 0, kmFuera: 0, fuente: null };
+  const v = (await db.consulta(
+    `SELECT uuid, mapon_unit FROM fv_vehiculo
+      WHERE upper(regexp_replace(COALESCE(matricula, ''), '[^0-9A-Za-z]', '', 'g')) = $1`, [mat])).rows;
+  const units = [...new Set(v.map(x => x.mapon_unit).filter(x => x != null).map(String))];
+  if (!v.length || !units.length) return nada;
+  const ini = new Date(iniMs).toISOString(), fin = new Date(finMs).toISOString();
+  const ms = rows => rows.map(x => ({ ini: Number(x.a), fin: Number(x.b), metros: Number(x.metros), efectivo: !!x.efectivo }));
+  const [can, gps, tramos] = await Promise.all([
+    db.consulta(
+      `SELECT extract(epoch FROM inicio) * 1000 AS a, extract(epoch FROM fin) * 1000 AS b, metros
+         FROM fv_odometro
+        WHERE unit_id = ANY($1::bigint[]) AND inicio >= $2::timestamptz - interval '1 day'
+          AND inicio < $3::timestamptz AND fin > $2::timestamptz AND fin > inicio`, [units, ini, fin]),
+    db.consulta(
+      `SELECT extract(epoch FROM inicio) * 1000 AS a, extract(epoch FROM fin) * 1000 AS b, metros
+         FROM fv_ruta
+        WHERE unit_id = ANY($1::bigint[]) AND inicio >= $2::timestamptz - interval '1 day'
+          AND inicio < $3::timestamptz AND fin IS NOT NULL AND fin > $2::timestamptz AND fin > inicio`, [units, ini, fin]),
+    db.consulta(
+      `SELECT extract(epoch FROM t.desde) * 1000 AS a, extract(epoch FROM ${FIN_KM}) * 1000 AS b, 0 AS metros, s.efectivo
+         FROM fv_tramo t JOIN fv_cat_situacion s ON s.codigo = t.situacion
+        WHERE (t.vehiculo_uuid = ANY($1::text[]) OR t.conductor_uuid = ANY($4::text[]))
+          AND t.desde < $3::timestamptz AND (t.hasta IS NULL OR t.hasta > $2::timestamptz)
+          AND t.desde >= $2::timestamptz - interval '${TOPE_TRAMO_ABIERTO}'`, [v.map(x => x.uuid), ini, fin, (cuentas || []).map(String)]),
+  ]);
+  return kmDeUnCoche({ can: ms(can.rows), gps: ms(gps.rows), tramos: ms(tramos.rows), iniMs, finMs });
+}
+
 async function minutosEfectivos(dia, turno = 'operativo') {
   const [hi, off, hf] = TURNOS[turno] || TURNOS.operativo;
   const r = await db.consulta(
@@ -1582,9 +1659,11 @@ module.exports = db.conEsquema({
   ingestarRutas, guardarLote, ingestarOdometro, odometroDeUnidad, kmPorCoche, kmConectadoDesconectado,
   horasEfectivasPorConductor, minutosEfectivos, matriculasBoltPorConductor,
   bucketsTurno, sankeyFlota, diagnosticoKm, actividadPorConductor, actividadDeVariosTurnos, kmPorVentanas, kmFueraEnVentana,
-  kmSinDuenio,
+  kmSinDuenio, kmDeCocheEnRato,
 });
 module.exports.TURNOS = TURNOS;
+// La cuenta pura de los km de un coche en un rato (el portal), para las pruebas.
+module.exports.kmDeUnCoche = kmDeUnCoche;
 // La Auditoría decide con el MISMO umbral: dos criterios distintos para elegir
 // fuente darían dos cifras distintas del mismo día, que es justo lo que no puede pasar.
 module.exports.UMBRAL_CAN = UMBRAL_CAN;
