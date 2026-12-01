@@ -137,12 +137,20 @@ test('lo que lleva en su turno, de la base: sus cuentas y las prestadas, cada se
   assert.equal(r.nn, true, 'sin cuadrante: por la hora a la que empezó');
   assert.ok(r.iniMs <= n - 30 * M && n < r.finMs, 'la ventana de su turno contiene ahora');
   assert.deepEqual([...r.cuentas].sort(), ['h-a', 'h-b', 'h-c']);
+  // Para las tarjetas (01/12/2026): los trozos del turno con su hora y su coche, el descanso y lo conectado.
+  const durPor = sit => r.piezas.filter(x => x.situacion === sit).reduce((sum, x) => sum + x.fin - x.ini, 0) / 1000;
+  assert.deepEqual([durPor('viaje'), durPor('espera')], [10 * 60, 15 * 60], 'los mismos segundos que arriba');
+  assert.ok(r.piezas.every(x => x.matricula === '1111HHH'), 'cada trozo con su coche');
+  assert.deepEqual(r.descansos.map(x => [(x.fin - x.ini) / 1000, x.matricula]), [[3 * 60, '1111HHH']]);
+  assert.equal(r.conectado.reduce((sum, x) => sum + x.fin - x.ini, 0) / 1000, 28 * 60, 'de -30 a -2: viaje, espera y descanso, sin la cuenta prestada a otro');
 }));
 
-test('el cronómetro: las horas de su turno siempre; con coche, además las horas con el coche y sus km', async () => {
-  const reales = { estado: coche.estado, km: rutas.kmDeCocheEnRato, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt };
+test('el cronómetro: las horas de su turno y sus tarjetas siempre; con coche, además las horas con el coche', async () => {
+  const tarjetas = require('../modules/Portal/portal.tarjetas');
+  const reales = { estado: coche.estado, tj: tarjetas.tarjetasDe, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt };
   try {
     repo.cuentasBolt = async () => ['cuenta-suya'];
+    tarjetas.tarjetasDe = async (persona, enCurso) => (enCurso ? { viaje: { seg: 3 * 3600, viajes: 9, kmCliente: 61.2 } } : null);
     ahora.foto = async () => ({ porConductor: new Map([['cuenta-suya', { situacion: 'espera', etiqueta: 'En espera', conectado: true, desde: new Date(T0 + 3.9 * H) }]]) });
     R.enCursoDe = async () => ({ fecha: '2026-11-23', turno: 'noche', nn: false, clave: '2026-11-23|noche', iniMs: 0, finMs: 1,
       viajeSeg: 3 * 3600, esperaSeg: 3600, seg: 4 * 3600, descansoSeg: 600, cuentas: ['cuenta-suya'] });
@@ -152,22 +160,26 @@ test('el cronómetro: las horas de su turno siempre; con coche, además las hora
       'sin coche también ve lo que lleva en su turno');
     assert.equal(sin.turno.ventana, 'de las 12:00 del 23/11 a las 12:00 del 24/11');
     assert.equal(sin.turno.reinicio, 'Vuelve a cero el 24/11 a las 12:00.');
+    assert.deepEqual([sin.tarjetas.viaje.viajes, sin.tarjetas.viaje.kmCliente], [9, 61.2], 'y sus tarjetas');
 
     coche.estado = async () => ({ puede: false, aviso: { titulo: 'No tienes activado el uso de coches' } });
     assert.equal((await horas.cronometro({ id: '1' }, { ahoraMs: T0 + 4 * H })).trabajando, 4 * 3600, 'sin uso de coches, también');
 
     coche.estado = async () => ({ puede: true, vinculado: true, matricula: '1234PRB', inicioSeg: T0 / 1000, desde: 'desde las 07:00' });
-    rutas.kmDeCocheEnRato = async () => ({ kmBolt: 30, kmFuera: 0, fuente: 'can' });
     const con = await horas.cronometro({ id: '1', telefono: '612345678' }, { ahoraMs: T0 + 4 * H });
     assert.equal(con.vinculado, true);
     assert.equal(con.conCoche, 4 * 3600, 'horas con el coche: desde que lo vinculó');
-    assert.deepEqual([con.trabajando, con.kmBolt, con.kmFuera], [4 * 3600, 30, 0]);
+    assert.equal(con.trabajando, 4 * 3600);
+
+    tarjetas.tarjetasDe = async () => { throw new Error('caída de las tarjetas'); };
+    assert.equal((await horas.cronometro({ id: '1', telefono: '612345678' }, { ahoraMs: T0 + 4 * H })).tarjetas, null,
+      'sin tarjetas, las horas salen igual');
 
     R.enCursoDe = async () => { throw new Error('caída'); };
     const caida = await horas.cronometro({ id: '1', telefono: '612345678' }, { ahoraMs: T0 + 4 * H });
     assert.equal(caida.turno, null, 'si no se pueden leer las horas, se dice; el coche sale igual');
     assert.equal(caida.vinculado, true);
   } finally {
-    coche.estado = reales.estado; rutas.kmDeCocheEnRato = reales.km; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso; repo.cuentasBolt = reales.cuentas;
+    coche.estado = reales.estado; tarjetas.tarjetasDe = reales.tj; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso; repo.cuentasBolt = reales.cuentas;
   }
 });

@@ -463,6 +463,28 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .hor-km dd { font-size: 1.25rem; }
 @media (prefers-reduced-motion: reduce) { .hor-barra-viaje { transition: none; } }
 
+/* Las tarjetas de Mis horas (01/12/2026): una por estado, que se despliega al
+   tocarla (sin JavaScript, como la ayuda). Arriba, el estado con sus km y el
+   tiempo; dentro, los detalles. */
+.hor-tarjetas { display: flex; flex-direction: column; gap: .6rem; }
+.hor-tj > summary { list-style: none; cursor: pointer; min-height: 60px; display: grid; grid-template-columns: auto 1fr auto auto;
+  align-items: center; gap: .75rem; padding: .7rem 1rem; -webkit-tap-highlight-color: transparent; }
+.hor-tj > summary::-webkit-details-marker { display: none; }
+.hor-tj > summary:focus-visible { outline: 2px solid rgb(var(--acento)); outline-offset: -2px; border-radius: 16px; }
+.hor-tj-tit { display: flex; flex-direction: column; min-width: 0; font-weight: 600; font-size: 1rem; line-height: 1.25; }
+.hor-tj-tit small { font-weight: 500; font-size: .8125rem; color: rgb(var(--suave)); font-variant-numeric: tabular-nums; }
+.hor-tj-cifra { font-weight: 700; font-size: 1.125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* El + y el − de la ayuda, más pequeños. */
+.hor-tj > summary::after { content: ''; width: 24px; height: 24px; border-radius: 50%; background-color: rgb(var(--sup2));
+  background-image: linear-gradient(rgb(var(--acento)), rgb(var(--acento))), linear-gradient(rgb(var(--acento)), rgb(var(--acento)));
+  background-size: 10px 2px, 2px 10px; background-position: center; background-repeat: no-repeat; }
+.hor-tj[open] > summary::after { background-size: 10px 2px, 2px 0; }
+.hor-tj-det { display: flex; flex-direction: column; gap: .5rem; padding: 0 1rem 1rem; }
+.hor-tj-det .extras dd { font-variant-numeric: tabular-nums; }
+/* La espera fuera de la M-30: el mismo color, en anillo, para distinguirla de un vistazo. */
+.hor-fuera { background: transparent; box-shadow: inset 0 0 0 2.5px rgb(var(--acento)); }
+.hor-tj-nota { padding: 0 .25rem; }
+
 /* ── Para todos (24/11/2026, heurísticas de Nielsen) ─────────────────────── */
 /* «Un momento…»: el botón pulsado se apaga y lo dice, con su ruedita. */
 .boton.cargando, .boton:disabled { opacity: .75; cursor: progress; }

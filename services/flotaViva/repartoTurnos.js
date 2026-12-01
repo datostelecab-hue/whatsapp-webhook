@@ -194,8 +194,14 @@ function cortes(ini, fin) {
  *   porVehiculo Map('fecha|turno' → Map(matrícula → seg)), si los intervalos
  *               traen `matricula` (el coche en el que se hizo cada rato: las
  *               zonas del inicio, 01/12/2026)
+ *   piezas      Map(persona → Map('fecha|turno' → [{ ini, fin, situacion,
+ *               matricula }])), SOLO de las personas de `piezasDe` (un Set): los
+ *               trozos de cada turno con su hora, para las tarjetas de «Mis
+ *               horas» del portal (01/12/2026), que los cruzan con la M-30 y con
+ *               los pedidos. Sin `piezasDe`, vacío: el reparto de la flota no
+ *               guarda trozos.
  */
-function repartir(intervalos, planDe) {
+function repartir(intervalos, planDe, { piezasDe = null } = {}) {
   const porPersona = new Map();
   // Las sesiones SIN PLAN de cada persona, con el turno de su último trozo: dicen
   // de qué turno es ahora quien sigue trabajando sin plan (`turnoDeAhora`).
@@ -209,9 +215,16 @@ function repartir(intervalos, planDe) {
   const porClave = new Map();
   const resultado = new Map();
   const porVehiculo = new Map();
-  const suma = (persona, et, situacion, seg, matricula) => {
+  const piezas = new Map();
+  const suma = (persona, et, situacion, seg, matricula, ini, fin) => {
     if (seg <= 0) return;
     const k = clave(et.fecha, et.turno);
+    if (piezasDe && piezasDe.has(persona)) {
+      if (!piezas.has(persona)) piezas.set(persona, new Map());
+      const pp = piezas.get(persona);
+      if (!pp.has(k)) pp.set(k, []);
+      pp.get(k).push({ ini, fin, situacion, matricula: matricula || null });
+    }
     if (matricula) {
       if (!porVehiculo.has(k)) porVehiculo.set(k, new Map());
       const v = porVehiculo.get(k);
@@ -254,7 +267,7 @@ function repartir(intervalos, planDe) {
       for (let i = 0; i + 1 < bordes.length; i++) {
         const a = bordes[i], b = bordes[i + 1];
         const et = etiquetaPlan((a + b) / 2, plan);
-        if (et) suma(persona, et, iv.situacion, (b - a) / 1000, iv.matricula);
+        if (et) suma(persona, et, iv.situacion, (b - a) / 1000, iv.matricula, a, b);
         else sueltos.push({ ini: a, fin: b, situacion: iv.situacion, matricula: iv.matricula });
       }
     });
@@ -281,13 +294,13 @@ function repartir(intervalos, planDe) {
       }
       s.piezas.forEach(iv => tramos.forEach(tr => {
         const a = Math.max(iv.ini, tr.desde), b = Math.min(iv.fin, tr.hasta);
-        if (b > a) suma(persona, tr.et, iv.situacion, (b - a) / 1000, iv.matricula);
+        if (b > a) suma(persona, tr.et, iv.situacion, (b - a) / 1000, iv.matricula, a, b);
       }));
       if (!sesionesNN.has(persona)) sesionesNN.set(persona, []);
       sesionesNN.get(persona).push({ ini: s.ini, fin: s.fin, et: tramos[tramos.length - 1].et });
     });
   });
-  return { porClave, porPersona: resultado, sesionesNN, porVehiculo };
+  return { porClave, porPersona: resultado, sesionesNN, porVehiculo, piezas };
 }
 
 /**
@@ -485,7 +498,13 @@ async function planDeFlota(desdeF, hastaF) {
  *
  * → { fecha, turno ('dia'|'noche'), nn, clave, iniMs, finMs, viajeSeg,
  *     esperaSeg, seg, descansoSeg, cuentas: [uuid] } (cuentas = las que cuentan
- *     ahora como suyas, para buscarle en la foto del «ahora»)
+ *     ahora como suyas, para buscarle en la foto del «ahora»), y para las
+ *     tarjetas del portal (01/12/2026), en ms:
+ *       piezas      [{ ini, fin, situacion, matricula }] su viaje y su espera
+ *                   de ESTE turno (los mismos segundos de arriba)
+ *       descansos   [{ ini, fin, matricula }] su descanso dentro de la ventana
+ *       conectado   [{ ini, fin }] todo lo que estuvo en BOLT (viaje, espera o
+ *                   descanso) dentro de la ventana, fundido
  */
 async function enCursoDe(conductorId, { ahoraMs = Date.now() } = {}) {
   const persona = 'c' + conductorId;
@@ -526,13 +545,13 @@ async function enCursoDe(conductorId, { ahoraMs = Date.now() } = {}) {
     return p ? String(p.conductor_id) === String(conductorId) : propias.has(uuid);
   };
   const uuids = [...new Set([...propias, ...prestamos.keys()])];
-  const todos = await intervalosEfectivos(iniMs, finMs, { uuids, conDescanso: true });
+  const todos = await intervalosEfectivos(iniMs, finMs, { uuids, conDescanso: true, conVehiculo: true });
   const suyos = todos.filter(iv => iv.uuid && esSuya(String(iv.uuid), iv.ini));
   const efectivos = suyos.filter(iv => iv.situacion !== 'descanso').map(iv => ({ ...iv, persona }));
   const plan = planes.get(persona) || new Map();
   const VACIO = new Set();
   const planDe = (p, fecha) => (p === persona ? plan.get(fecha) : null) || VACIO;
-  const r = repartir(efectivos, planDe);
+  const r = repartir(efectivos, planDe, { piezasDe: new Set([persona]) });
   const et = turnoDeAhora(r, persona, planDe, ahoraMs);
   const [vIni, vFin] = ventanaDe(et.fecha, et.turno);
   const x = ((r.porPersona.get(persona) || new Map()).get(clave(et.fecha, et.turno))) || { seg: 0, viajeSeg: 0, esperaSeg: 0 };
@@ -547,11 +566,17 @@ async function enCursoDe(conductorId, { ahoraMs = Date.now() } = {}) {
       if (iv.fin > a) descanso += iv.fin - a;
       if (iv.fin > hastaYa) hastaYa = iv.fin;
     });
+  const tope = Math.min(vFin, ahoraMs);
+  const enVentana = iv => ({ ...iv, ini: Math.max(iv.ini, vIni), fin: Math.min(iv.fin, tope) });
   return {
     fecha: et.fecha, turno: et.turno, nn: !!et.nn, clave: clave(et.fecha, et.turno), iniMs: vIni, finMs: vFin,
     viajeSeg: Math.round(x.viajeSeg || 0), esperaSeg: Math.round(x.esperaSeg || 0), seg: Math.round(x.seg || 0),
     descansoSeg: Math.round(descanso / 1000),
     cuentas: uuids.filter(u => esSuya(u, ahoraMs)),
+    piezas: (((r.piezas.get(persona) || new Map()).get(clave(et.fecha, et.turno))) || []).slice().sort((a, b) => a.ini - b.ini),
+    descansos: suyos.filter(iv => iv.situacion === 'descanso').map(enVentana).filter(iv => iv.fin > iv.ini)
+      .map(iv => ({ ini: iv.ini, fin: iv.fin, matricula: iv.matricula || null })),
+    conectado: require('./ratos').fundir(suyos.map(enVentana)),
   };
 }
 

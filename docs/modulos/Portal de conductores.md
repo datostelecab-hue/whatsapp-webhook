@@ -144,6 +144,33 @@ Camilo (01/12, al auditarlo): *«En los de espera y viaje, tiene que mostrarle s
     - **Antes salían del odómetro apuntado en cada tramo, y ese odómetro llega tarde.** Medido con el 30/11: la espera que va detrás de un viaje salía a 66 km/h (de verdad, a 21) y el viaje a 15 km/h (de verdad, a 29). Con los 65 coches vinculados el 01/12 a mediodía, «fuera» bajó del 26 % al 10 %.
     - **Coche cambiado:** también cuentan los ratos en BOLT de las cuentas del conductor aunque en BOLT vaya con otro coche. Antes todo le salía «fuera».
     - Si el coche no está en Flota Viva o no tiene equipo de Mapon, sale «—» en vez de «0 km».
+### Las tarjetas por estado (01/12/2026, db/315)
+
+Camilo: *«que las tarjetas de tiempo sean de la siguiente forma: de viaje mostrando KM, lo podríamos sacar de BOLT para que no sea la consulta tan larga cruzando tiempos con Mapon; de espera (en la M-30) y de espera (fuera de la M-30), un desplegable con KM y viajes rechazados o no contestados; descanso/desconectado, KM por fuera. Que cada tarjeta se pueda desplegar con los detalles»*.
+
+Debajo de «Horas trabajando en tu turno», una tarjeta por estado que se despliega al tocarla (sin JavaScript, como la Ayuda). Todo es **del turno en curso**, con los mismos trozos de viaje y espera que dan sus horas. El código está en `modules/Portal/portal.tarjetas.js`, con `repartoTurnos.enCursoDe` devolviendo sus `piezas`.
+
+- **En viaje**: el tiempo, y los km **de BOLT**, sin cruzar con Mapon.
+  - **Km con el cliente**: `ride_distance` de cada viaje, de recogerle a dejarle.
+  - **Km yendo a recoger**: `road_distance_at_matching`, lo que tenía hasta el cliente al aceptar.
+  - **Los viajes hechos.**
+
+  Cada viaje cuenta por la parte de su hora que cae en sus trozos de viaje del turno. Comprobado con el 30/11: la suma de `ride_distance` (18.925 km) es el «km en viaje» del resumen de BOLT (18.766 km, un 0,8 % de diferencia), y lo de ir a recoger (5.117 km) es lo que nuestro viaje lleva de más.
+- **En espera, en la M-30** y **En espera, fuera de la M-30**: el tiempo, los km y las **ofertas que no cogió**, rechazadas (`driver_rejected`) y sin contestar (`driver_did_not_respond`).
+  - La espera se parte con los ratos dentro y fuera que guarda el directo de la API v2 (`conductor_m30`, ver abajo).
+  - Cada oferta va por dónde estaba él al llegar. Si aún no se guardaba su posición, va por dónde estaba el cliente, que le llega cerca.
+  - Lo que no tiene posición (antes de db/315) sale aparte en una línea.
+- **Descanso / desconectado**: el tiempo de descanso y los km por fuera de BOLT.
+  - **En descanso**: los km del coche en su descanso.
+  - **Desconectado**: los km que hizo con el coche vinculado sin estar en BOLT (ni en viaje, ni en espera, ni en descanso).
+- **De qué coche son los km de Mapon** (espera, descanso y desconectado): del que tenía vinculado en ese momento y, si no, del suyo en BOLT. Se calculan con la cuenta de la casa (`rutas.kmDeCocheEnGrupos`): una lectura por coche, con todos sus grupos.
+- **Ya no sale el bloque «Tus km con el coche»** desde que se vinculó: lo sustituyen los km de cada tarjeta, del turno. «Horas con el coche» se queda.
+- **Sin db/315** sigue funcionando: los km de viaje salen «—» y toda la espera sale «sin posición». Los km de viaje aparecen con la siguiente ingesta completa de pedidos, cada hora, que rellena las últimas 48 h.
+- **Comprobado en producción** (solo lectura, 01/12/2026, aún sin db/315), con 6 conductores: el tiempo de cada tarjeta suma exactamente lo de su turno. Tarda unos 70 ms el turno y unos 110 ms las tarjetas, con 20 s de caché por persona; la primera vez, en frío, 2,5 s.
+- Pruebas: `test/portal-tarjetas.test.js`.
+
+**Dónde espera cada conductor (`conductor_m30`, db/315).** `services/flotaViva/m30Conductor.js`, cada 5 s desde el directo de la v2 (`enLinea.js`, que ahora también trae la posición, solo en memoria). Con el polígono de la M-30 (`modules/Mapa/m30.js`) se guarda cada RATO seguido dentro o fuera: una fila al conectarse, otra cada vez que cruza, y se cierra al desconectarse. Si deja de verse 3 minutos, se cierra donde se le vio por última vez. No se guarda un punto por minuto: eso serían unas 78.000 filas al día, y así son unas pocas miles. Se apaga con `M30_CONDUCTOR=off`.
+
 - Se pide otra vez cada 30 s (`/horas/vivo`), y no con la pestaña escondida.
 - **Antes del 01/12** viaje y espera contaban desde que vinculaba el coche, y sin coche no salía nada. Además, una cuenta suya prestada a otro le sumaba horas ajenas, y dos cuentas que se pisaban contaban doble.
 - Prueba: `test/portal-horas.test.js`. Cubre:

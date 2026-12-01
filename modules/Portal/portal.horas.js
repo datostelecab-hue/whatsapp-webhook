@@ -17,23 +17,20 @@
 //     su turno sale del cuadrante y, sin plan, de la hora a la que empezó
 //     (antes de las 12:00, día). Con sus cuentas de BOLT y las que tenga
 //     prestadas; cada segundo una vez. Al acabar la ventana vuelve a cero.
+//   · LAS TARJETAS (01/12/2026, portal.tarjetas.js): viaje con sus km de BOLT,
+//     espera dentro y fuera de la M-30 con sus km y las ofertas que no cogió, y
+//     descanso/desconectado con los km por fuera. Del mismo turno.
 //   · HORAS CON EL COCHE: desde que lo vinculó (el turno abierto de fichaje).
-//   · KM con BOLT y fuera de BOLT: los de su coche vinculado desde que lo
-//     vinculó, sea quien sea el que esté en BOLT con él (la regla del banco de
-//     KM): con BOLT, lo rodado en viaje o espera; fuera, todo lo demás que rodó
-//     el coche (descanso, desconectado). Desde el 01/12/2026 con LA CUENTA DE LA
-//     CASA (flotaViva/rutas.kmDeCocheEnRato: el odómetro del cuadro o, si no lo
-//     da, los trayectos del GPS, repartidos por tiempo entre los tramos), no con
-//     el odómetro apuntado en cada tramo, que llega tarde y echaba a «fuera» km
-//     que eran del viaje. Es la cifra EN VIVO: el banco de KM del día cierra con
-//     su propia cuenta.
+//   · Los KM van en las tarjetas, del turno (01/12/2026). Antes había un bloque
+//     «Tus km con el coche» desde que lo vinculó (con BOLT y fuera); lo
+//     sustituyen los km de cada tarjeta. Los de Mapon, con la cuenta de la casa
+//     (rutas.kmDeCocheEnGrupos), nunca con el odómetro apuntado en cada tramo.
 //   · EL ESTADO EN BOLT, el de ahora: de la foto del ahora (la misma que el
 //     mapa y Control), de la cuenta suya más reciente.
 'use strict';
 
 const repo = require('./portal.repo');
 const reparto = require('../../services/flotaViva/repartoTurnos');
-const rutas = require('../../services/flotaViva/rutas');
 
 const ddmm = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
 
@@ -73,9 +70,9 @@ async function estadoBolt(uuids) {
 
 /**
  * EL CRONÓMETRO: { ahoraMs, bolt, sinCuentaBolt, turno, viaje, espera,
- * descanso, trabajando, utilizacion } siempre (turno null si no se han podido
- * leer las horas), y del coche { puede, vinculado, matricula, desde, inicioMs,
- * conCoche (s), kmBolt, kmFuera }.
+ * descanso, trabajando, utilizacion, tarjetas } siempre (turno y tarjetas null
+ * si no se han podido leer), y del coche { puede, vinculado, matricula, desde,
+ * inicioMs, conCoche (s) }.
  */
 async function cronometro(persona, { ahoraMs = Date.now() } = {}) {
   const [coche, enCurso] = await Promise.all([
@@ -83,16 +80,18 @@ async function cronometro(persona, { ahoraMs = Date.now() } = {}) {
     reparto.enCursoDe(persona.id, { ahoraMs }).catch(e => { console.error('❌ [Portal] las horas del turno:', e.message); return null; }),
   ]);
   const uuids = enCurso ? enCurso.cuentas : await repo.cuentasBolt(persona.id);
-  const base = { ahoraMs, bolt: await estadoBolt(uuids), sinCuentaBolt: !uuids.length, ...delTurno(enCurso) };
+  const [bolt, tarjetas] = await Promise.all([
+    estadoBolt(uuids),
+    require('./portal.tarjetas').tarjetasDe(persona, enCurso, { ahoraMs })
+      .catch(e => { console.error('❌ [Portal] las tarjetas de Mis horas:', e.message); return null; }),
+  ]);
+  const base = { ahoraMs, bolt, sinCuentaBolt: !uuids.length, ...delTurno(enCurso), tarjetas };
   if (!coche.puede) return { ...base, puede: false, aviso: coche.aviso };
   if (!coche.vinculado || !coche.inicioSeg) return { ...base, puede: true, vinculado: false };
   const inicioMs = coche.inicioSeg * 1000;
-  // Con sus cuentas: si en BOLT va con otro coche (el «coche cambiado»), su rato en BOLT también cuenta.
-  const km = await rutas.kmDeCocheEnRato({ matricula: coche.matricula, iniMs: inicioMs, finMs: ahoraMs, cuentas: uuids })
-    .catch(e => { console.error('❌ [Portal] los km del coche:', e.message); return { kmBolt: null, kmFuera: null }; });
   return {
     ...base, puede: true, vinculado: true, matricula: coche.matricula, desde: coche.desde, oficina: !!coche.oficina,
-    inicioMs, conCoche: Math.max(0, Math.round((ahoraMs - inicioMs) / 1000)), kmBolt: km.kmBolt, kmFuera: km.kmFuera,
+    inicioMs, conCoche: Math.max(0, Math.round((ahoraMs - inicioMs) / 1000)),
   };
 }
 

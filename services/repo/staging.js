@@ -70,6 +70,24 @@ async function guardarStateLogs(logs, descargaId = null) {
   return r.rowCount;
 }
 
+// LOS KM Y LAS HORAS DE CADA VIAJE (db/315, 01/12/2026): la distancia con el
+// cliente (ride_distance), lo que había hasta recogerle (road_distance_at_matching),
+// cuándo aceptó y cuándo recogió, y la parada de recogida. Mientras la migración
+// no esté aplicada se guarda como antes: desplegar sin ella no rompe la ingesta.
+// Se vuelve a mirar cada diez minutos hasta que esté.
+let con315 = null, mirado315 = 0;
+async function hay315() {
+  if (con315 === true) return true;
+  if (con315 === false && Date.now() - mirado315 < 10 * 60 * 1000) return false;
+  mirado315 = Date.now();
+  try {
+    const r = await db.consulta(
+      `SELECT 1 FROM information_schema.columns WHERE table_name = 'bolt_order' AND column_name = 'distancia_m'`);
+    con315 = r.rowCount > 0;
+  } catch (_) { con315 = false; }
+  return con315;
+}
+
 /**
  * Aterriza las ordenes de BOLT en bolt_order, con maduracion.
  *
@@ -82,6 +100,7 @@ async function guardarStateLogs(logs, descargaId = null) {
  */
 async function guardarOrders(ordenes, descargaId = null) {
   let tocadas = 0;
+  const v315 = await hay315();
   for (const o of ordenes || []) {
     const driver = o.driver_uuid || null;
     const creado = Number(o.order_created_timestamp);
@@ -97,20 +116,48 @@ async function guardarOrders(ordenes, descargaId = null) {
     // parada de bajada —la real si BOLT la da, si no la pedida— y la matrícula.
     // Es lo que deja al mapa decir si un coche que espera fuera de la M-30 está
     // volviendo o dando vueltas.
-    const bajada = (Array.isArray(o.order_stops) ? o.order_stops : []).filter(s => s && s.type === 'dropoff').pop() || {};
+    const paradas = Array.isArray(o.order_stops) ? o.order_stops : [];
+    const bajada = paradas.filter(s => s && s.type === 'dropoff').pop() || {};
     const coord = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
     const destLat = coord(bajada.real_lat) != null ? coord(bajada.real_lat) : coord(bajada.lat);
     const destLng = coord(bajada.real_lng) != null ? coord(bajada.real_lng) : coord(bajada.lng);
     const placa = String(o.vehicle_license_plate || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || null;
+    const params = [o.id || o.order_id || o.order_reference || null, driver, o.order_status || null,
+      creado, Number(o.order_finished_timestamp) || 0,
+      Number(p.tip) || 0, Number(p.toll_fee) || 0, Number(p.net_earnings) || 0, descargaId,
+      o.payment_method || null, num(p.ride_price), num(p.cash_discount), num(p.booking_fee),
+      placa, Number(o.order_drop_off_timestamp) || 0,
+      o.destination_address ? String(o.destination_address).slice(0, 300) : null, destLat, destLng];
+    // db/315: los metros (enteros, o NULL si BOLT no los da), las dos horas y la recogida.
+    let extra = { cols: '', vals: '', upd: '' };
+    if (v315) {
+      const subida = paradas.find(s => s && s.type === 'pickup') || {};
+      const metros = v => (coord(v) == null || coord(v) < 0 ? null : Math.round(coord(v)));
+      params.push(metros(o.ride_distance), metros(o.road_distance_at_matching),
+        Number(o.order_accepted_timestamp) || 0, Number(o.order_pickup_timestamp) || 0,
+        coord(subida.real_lat) != null ? coord(subida.real_lat) : coord(subida.lat),
+        coord(subida.real_lng) != null ? coord(subida.real_lng) : coord(subida.lng));
+      extra = {
+        cols: ', distancia_m, recogida_m, aceptado_ts, recogido_ts, origen_lat, origen_lng',
+        vals: `, $19, $20, CASE WHEN $21 > 0 THEN to_timestamp($21) END, CASE WHEN $22 > 0 THEN to_timestamp($22) END, $23, $24`,
+        upd: `,
+         distancia_m = COALESCE(EXCLUDED.distancia_m, bolt_order.distancia_m),
+         recogida_m = COALESCE(EXCLUDED.recogida_m, bolt_order.recogida_m),
+         aceptado_ts = COALESCE(EXCLUDED.aceptado_ts, bolt_order.aceptado_ts),
+         recogido_ts = COALESCE(EXCLUDED.recogido_ts, bolt_order.recogido_ts),
+         origen_lat = COALESCE(EXCLUDED.origen_lat, bolt_order.origen_lat),
+         origen_lng = COALESCE(EXCLUDED.origen_lng, bolt_order.origen_lng)`,
+      };
+    }
     const r = await db.consulta(
       `INSERT INTO bolt_order
          (order_ref, driver_uuid, estado, creado_ts, finalizado_ts, propina, peaje, neto, descarga_id,
           metodo_pago, precio, dto_efectivo, tarifa_reserva,
-          matricula_norm, dejado_ts, destino, destino_lat, destino_lng)
+          matricula_norm, dejado_ts, destino, destino_lat, destino_lng${extra.cols})
        VALUES ($1, $2, $3, to_timestamp($4),
                CASE WHEN $5 > 0 THEN to_timestamp($5) END,
                $6, $7, $8, $9, $10, $11, $12, $13,
-               $14, CASE WHEN $15 > 0 THEN to_timestamp($15) END, $16, $17, $18)
+               $14, CASE WHEN $15 > 0 THEN to_timestamp($15) END, $16, $17, $18${extra.vals})
        ON CONFLICT (driver_uuid, creado_ts) WHERE driver_uuid IS NOT NULL
        DO UPDATE SET
          estado = EXCLUDED.estado,
@@ -125,14 +172,9 @@ async function guardarOrders(ordenes, descargaId = null) {
          dejado_ts = COALESCE(EXCLUDED.dejado_ts, bolt_order.dejado_ts),
          destino = COALESCE(EXCLUDED.destino, bolt_order.destino),
          destino_lat = COALESCE(EXCLUDED.destino_lat, bolt_order.destino_lat),
-         destino_lng = COALESCE(EXCLUDED.destino_lng, bolt_order.destino_lng)
+         destino_lng = COALESCE(EXCLUDED.destino_lng, bolt_order.destino_lng)${extra.upd}
        RETURNING id`,
-      [o.id || o.order_id || o.order_reference || null, driver, o.order_status || null,
-       creado, Number(o.order_finished_timestamp) || 0,
-       Number(p.tip) || 0, Number(p.toll_fee) || 0, Number(p.net_earnings) || 0, descargaId,
-       o.payment_method || null, num(p.ride_price), num(p.cash_discount), num(p.booking_fee),
-       placa, Number(o.order_drop_off_timestamp) || 0,
-       o.destination_address ? String(o.destination_address).slice(0, 300) : null, destLat, destLng]);
+      params);
     if (r.rowCount) tocadas++;
   }
   return tocadas;

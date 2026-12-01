@@ -168,6 +168,9 @@ Después de los tramos, y en este orden:
 1. `franjas.revisar()` — las incidencias que obligan a llamar (ver [[Jornada y turnos]]). Va después a propósito: lee `fv_ahora`, y antes miraría la foto anterior. **Apagadas desde el 08/09/2026** (`FV_ALERTAS`): no se encienden sin pasar antes sus km (`km_franja`, de `km_m`) a la cuenta de la casa; ver el aviso en `franjas.js`.
 1. Justo al terminar la vuelta, **avisa a la [[El ahora de la flota|foto del ahora]]** (`invalidar('vuelta')`): los tramos son nuevos y la foto que tengan las pantallas ya no vale.
 
+> [!note] Dónde espera cada conductor (01/12/2026, db/315)
+> Aparte de la vuelta, cada 5 s, con la lista de conectados de la API v2 (`enLinea.js`), `m30Conductor.js` guarda en `conductor_m30` cada rato seguido de cada conductor dentro o fuera de la M-30 (con el polígono de `modules/Mapa/m30.js`). Es la única posición con hora que se guarda: `fv_posicion` es solo la última de cada coche. La usan las tarjetas de «Mis horas» del [[Portal de conductores]] para partir la espera. Se apaga con `M30_CONDUCTOR=off`.
+
 > [!note] Dos apuntes en el mismo segundo (25/09/2026)
 > Antes de reproducir los apuntes, el motor los ordena con `desempate.ordenar()`:
 > empatados, gana el de más rango (espera < viaje < descanso < desconectado). Es

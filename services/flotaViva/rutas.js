@@ -749,25 +749,21 @@ function kmDeUnCoche({ can = [], gps = [], tramos = [], iniMs, finMs }) {
 }
 
 /**
- * Lo mismo, leído de la base para la matrícula de un coche. Con `cuentas` (las
- * de BOLT de quien lo tiene vinculado) cuentan también SUS tramos aunque en BOLT
- * vayan a otro coche: el «coche cambiado» (BOLT con un coche, conduciendo otro)
- * dejaba todos sus km «fuera de BOLT» estando trabajando.
+ * Los trozos de km de UN coche alrededor de un rato, de la base: el odómetro del
+ * cuadro y los trayectos del GPS (en ms), y sus uuid de BOLT. null si el coche no
+ * está en Flota Viva o no tiene equipo de Mapon (no se sabe).
  */
-async function kmDeCocheEnRato({ matricula, iniMs, finMs, cuentas = [] }) {
-  // Sin el coche en Flota Viva o sin equipo de Mapon no se sabe: null (la pantalla dice «—», no «0 km»).
-  const nada = { kmBolt: null, kmFuera: null, fuente: null };
+async function trozosDeCoche({ matricula, iniMs, finMs }) {
   const mat = String(matricula || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
-  if (!mat) return nada;
-  if (!(finMs > iniMs)) return { kmBolt: 0, kmFuera: 0, fuente: null };
+  if (!mat) return null;
   const v = (await db.consulta(
     `SELECT uuid, mapon_unit FROM fv_vehiculo
       WHERE upper(regexp_replace(COALESCE(matricula, ''), '[^0-9A-Za-z]', '', 'g')) = $1`, [mat])).rows;
   const units = [...new Set(v.map(x => x.mapon_unit).filter(x => x != null).map(String))];
-  if (!v.length || !units.length) return nada;
+  if (!v.length || !units.length) return null;
   const ini = new Date(iniMs).toISOString(), fin = new Date(finMs).toISOString();
-  const ms = rows => rows.map(x => ({ ini: Number(x.a), fin: Number(x.b), metros: Number(x.metros), efectivo: !!x.efectivo }));
-  const [can, gps, tramos] = await Promise.all([
+  const ms = rows => rows.map(x => ({ ini: Number(x.a), fin: Number(x.b), metros: Number(x.metros) }));
+  const [can, gps] = await Promise.all([
     db.consulta(
       `SELECT extract(epoch FROM inicio) * 1000 AS a, extract(epoch FROM fin) * 1000 AS b, metros
          FROM fv_odometro
@@ -778,14 +774,59 @@ async function kmDeCocheEnRato({ matricula, iniMs, finMs, cuentas = [] }) {
          FROM fv_ruta
         WHERE unit_id = ANY($1::bigint[]) AND inicio >= $2::timestamptz - interval '1 day'
           AND inicio < $3::timestamptz AND fin IS NOT NULL AND fin > $2::timestamptz AND fin > inicio`, [units, ini, fin]),
-    db.consulta(
-      `SELECT extract(epoch FROM t.desde) * 1000 AS a, extract(epoch FROM ${FIN_KM}) * 1000 AS b, 0 AS metros, s.efectivo
-         FROM fv_tramo t JOIN fv_cat_situacion s ON s.codigo = t.situacion
-        WHERE (t.vehiculo_uuid = ANY($1::text[]) OR t.conductor_uuid = ANY($4::text[]))
-          AND t.desde < $3::timestamptz AND (t.hasta IS NULL OR t.hasta > $2::timestamptz)
-          AND t.desde >= $2::timestamptz - interval '${TOPE_TRAMO_ABIERTO}'`, [v.map(x => x.uuid), ini, fin, (cuentas || []).map(String)]),
   ]);
-  return kmDeUnCoche({ can: ms(can.rows), gps: ms(gps.rows), tramos: ms(tramos.rows), iniMs, finMs });
+  return { uuids: v.map(x => x.uuid), can: ms(can.rows), gps: ms(gps.rows) };
+}
+
+/**
+ * Los km de UN coche en varios grupos de ratos (01/12/2026, las tarjetas de «Mis
+ * horas»: la espera dentro y fuera de la M-30, el descanso, lo desconectado). La
+ * fuente se elige una vez para todo el rato [iniMs, finMs), con la misma regla
+ * que todo lo demás (UMBRAL_CAN), y cada trozo cuenta la parte que cae en cada
+ * rato. `grupos`: { nombre: [{ ini, fin }] }. → { fuente, km: { nombre: km } };
+ * km a null si el coche no se conoce.
+ */
+async function kmDeCocheEnGrupos({ matricula, iniMs, finMs, grupos = {} }) {
+  const nombres = Object.keys(grupos);
+  const nulos = { fuente: null, km: Object.fromEntries(nombres.map(n => [n, null])) };
+  if (!(finMs > iniMs)) return { fuente: null, km: Object.fromEntries(nombres.map(n => [n, 0])) };
+  const t = await trozosDeCoche({ matricula, iniMs, finMs });
+  if (!t) return nulos;
+  const { fundir, cruzar } = require('./ratos');
+  const enRato = (xs, a, b) => xs.reduce((sum, x) => sum + (x.fin > x.ini
+    ? x.metros * Math.max(0, Math.min(x.fin, b) - Math.max(x.ini, a)) / (x.fin - x.ini) : 0), 0);
+  const porCan = t.can.length > 0 && enRato(t.can, iniMs, finMs) >= UMBRAL_CAN * enRato(t.gps, iniMs, finMs);
+  const src = porCan ? t.can : t.gps;
+  const km = {};
+  nombres.forEach(n => {
+    const ratos = cruzar(fundir(grupos[n] || []), [{ ini: iniMs, fin: finMs }]);
+    km[n] = Math.round(ratos.reduce((sum, r) => sum + enRato(src, r.ini, r.fin), 0) / 100) / 10;
+  });
+  return { fuente: porCan ? 'can' : t.gps.length ? 'gps' : null, km };
+}
+
+/**
+ * Lo mismo, leído de la base para la matrícula de un coche. Con `cuentas` (las
+ * de BOLT de quien lo tiene vinculado) cuentan también SUS tramos aunque en BOLT
+ * vayan a otro coche: el «coche cambiado» (BOLT con un coche, conduciendo otro)
+ * dejaba todos sus km «fuera de BOLT» estando trabajando.
+ */
+async function kmDeCocheEnRato({ matricula, iniMs, finMs, cuentas = [] }) {
+  // Sin el coche en Flota Viva o sin equipo de Mapon no se sabe: null (la pantalla dice «—», no «0 km»).
+  const nada = { kmBolt: null, kmFuera: null, fuente: null };
+  if (!String(matricula || '').replace(/[^0-9A-Za-z]/g, '')) return nada;
+  if (!(finMs > iniMs)) return { kmBolt: 0, kmFuera: 0, fuente: null };
+  const t = await trozosDeCoche({ matricula, iniMs, finMs });
+  if (!t) return nada;
+  const ini = new Date(iniMs).toISOString(), fin = new Date(finMs).toISOString();
+  const tramos = await db.consulta(
+    `SELECT extract(epoch FROM t.desde) * 1000 AS a, extract(epoch FROM ${FIN_KM}) * 1000 AS b, s.efectivo
+       FROM fv_tramo t JOIN fv_cat_situacion s ON s.codigo = t.situacion
+      WHERE (t.vehiculo_uuid = ANY($1::text[]) OR t.conductor_uuid = ANY($4::text[]))
+        AND t.desde < $3::timestamptz AND (t.hasta IS NULL OR t.hasta > $2::timestamptz)
+        AND t.desde >= $2::timestamptz - interval '${TOPE_TRAMO_ABIERTO}'`, [t.uuids, ini, fin, (cuentas || []).map(String)]);
+  return kmDeUnCoche({ can: t.can, gps: t.gps, iniMs, finMs,
+    tramos: tramos.rows.map(x => ({ ini: Number(x.a), fin: Number(x.b), efectivo: !!x.efectivo })) });
 }
 
 async function minutosEfectivos(dia, turno = 'operativo') {
@@ -1659,7 +1700,7 @@ module.exports = db.conEsquema({
   ingestarRutas, guardarLote, ingestarOdometro, odometroDeUnidad, kmPorCoche, kmConectadoDesconectado,
   horasEfectivasPorConductor, minutosEfectivos, matriculasBoltPorConductor,
   bucketsTurno, sankeyFlota, diagnosticoKm, actividadPorConductor, actividadDeVariosTurnos, kmPorVentanas, kmFueraEnVentana,
-  kmSinDuenio, kmDeCocheEnRato,
+  kmSinDuenio, kmDeCocheEnRato, kmDeCocheEnGrupos,
 });
 module.exports.TURNOS = TURNOS;
 // La cuenta pura de los km de un coche en un rato (el portal), para las pruebas.

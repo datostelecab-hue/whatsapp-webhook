@@ -120,8 +120,14 @@ function traducir(d) {
   }
   const v = d.vehicle || {};
   const desde = d.current_state && d.current_state.changed_at ? new Date(d.current_state.changed_at) : null;
+  // Dónde está (db/315, 01/12/2026): solo para saber si espera dentro o fuera de
+  // la M-30 (m30Conductor.js). Se queda en memoria; a la base va solo «dentro o fuera».
+  const loc = d.current_location || {};
+  const coord = x => (x === null || x === undefined || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
   return {
     uuid: String(d.uuid),
+    lat: coord(loc.lat),
+    lng: coord(loc.lng),
     situacion,
     estadoBolt: code,
     desde: desde && !isNaN(desde) ? desde : null,

@@ -668,8 +668,13 @@ if (process.env.BOLT_V2_DIRECTO === 'off') {
 if (process.env.BOLT_V2_DIRECTO !== 'off') {
   programar('*/5 * * * * *', async () => {
     try {
-      const r = await require('./services/flotaViva/enLinea').refrescar();
+      const enLinea = require('./services/flotaViva/enLinea');
+      const r = await enLinea.refrescar();
       if (r && r.cambio) require('./services/flotaViva/ahora').invalidar('v2');
+      // Dentro o fuera de la M-30, cada rato (db/315): con la lista que vale.
+      // No lanza; sin db/315 no hace nada. Se apaga con M30_CONDUCTOR=off.
+      const v = enLinea.vigente();
+      if (v) require('./services/flotaViva/m30Conductor').apuntar([...v.porUuid.values()], v.at.getTime());
     } catch (error) {
       console.error(`❌ [BOLT v2] ${error.message}`);
     }

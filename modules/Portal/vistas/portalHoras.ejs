@@ -1,18 +1,27 @@
 <%
-  /* MIS HORAS (24/11/2026; por turno desde el 01/12/2026). Arriba, su estado en
-     BOLT. Luego las horas de BOLT de SU TURNO EN CURSO (viaje, espera,
-     utilización, descanso), tenga o no coche: el de día de 00:00 a 23:59 y el
-     de noche de 12:00 a 12:00; al acabar vuelve a cero. Y, con el coche
-     vinculado, las horas con el coche (desde que lo vinculó) y sus km. Los
-     números salen de portal.horas.cronometro; el reloj de «Horas con el coche»
-     corre en el móvil (portal/horas.js) y lo demás se pide otra vez cada 30 s. */
+  /* MIS HORAS (24/11/2026; por turno desde el 01/12/2026; tarjetas desde el
+     01/12/2026). Arriba, su estado en BOLT. Luego lo que lleva trabajando en SU
+     TURNO EN CURSO (el de día de 00:00 a 23:59, el de noche de 12:00 a 12:00; al
+     acabar vuelve a cero) y una TARJETA por estado que se despliega con sus
+     detalles (portal.tarjetas.js):
+       · En viaje: sus km de BOLT, con el cliente y yendo a recoger, y los viajes.
+       · En espera, en la M-30 / fuera de la M-30: los km y las ofertas que no
+         cogió (rechazadas y sin contestar).
+       · Descanso / desconectado: los km por fuera de BOLT.
+     Y, con el coche vinculado, las horas con el coche (desde que lo vinculó).
+     El reloj del coche corre en el móvil (portal/horas.js) y lo demás se pide
+     otra vez cada 30 s: cada cifra lleva `data-v` (dónde está en la respuesta) y
+     `data-f` (cómo se escribe). */
   const h = horas || {};
   const dur = s => { s = Math.max(0, Math.round(Number(s) || 0)); const hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60); return hh ? `${hh} h ${String(mm).padStart(2, '0')} min` : `${mm} min`; };
   const reloj = s => { s = Math.max(0, Math.floor(Number(s) || 0)); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
   const km = n => (n == null ? '—' : `${String(Number(n).toFixed(1)).replace('.', ',')} km`);   // null: no se pudieron leer
   const b = h.bolt;
   const t = h.turno;
+  const tj = h.tarjetas;
   const pctViaje = h.trabajando ? Math.round((h.viaje / h.trabajando) * 100) : 0;
+  const sp = tj && tj.esperaSinPosicion;
+  const haySinPosicion = !!(sp && (sp.seg > 0 || sp.rechazados || sp.sinContestar));
 %>
 <div>
   <h1>Mis horas</h1>
@@ -31,14 +40,14 @@
   </div>
 </section>
 
-<div data-horas-vivo data-ahora-ms="<%= h.ahoraMs %>" data-turno="<%= t ? t.clave : '' %>" data-vinculado="<%= h.vinculado ? '1' : '' %>">
+<div data-horas-vivo data-ahora-ms="<%= h.ahoraMs %>" data-turno="<%= t ? t.clave : '' %>" data-vinculado="<%= h.vinculado ? '1' : '' %>" data-tarjetas="<%= tj ? '1' : '' %>">
 
 <% if (t) { %>
-  <%# Las horas de BOLT de su turno en curso: siempre, con o sin coche. %>
+  <%# Lo que lleva trabajando en su turno en curso: siempre, con o sin coche. %>
   <section class="caja" aria-labelledby="t-trab">
     <div class="caja-in hor-grande">
       <p class="hor-etq" id="t-trab">Horas trabajando en tu turno</p>
-      <p class="hor-cifra" data-trabajando><%= dur(h.trabajando) %></p>
+      <p class="hor-cifra" data-v="trabajando" data-f="dur"><%= dur(h.trabajando) %></p>
       <p class="suave peq"><b><%= t.nombre %></b>, <%= t.ventana %>. <%= t.reinicio %></p>
       <% if (t.nn) { %>
       <p class="suave peq">Este turno no está en tu cuadrante: va por la hora a la que empiezas a trabajar (antes de las 12:00, día; desde las 12:00, noche).</p>
@@ -47,18 +56,85 @@
       <div class="hor-barra" role="img" data-barra aria-label="Viaje <%= dur(h.viaje) %> y espera <%= dur(h.espera) %>">
         <i class="hor-barra-viaje" data-barra-viaje style="width:<%= pctViaje %>%"></i>
       </div>
-      <dl class="extras hor-desglose">
-        <div><dt><span class="hor-punto hor-viaje" aria-hidden="true"></span> En viaje</dt><dd data-viaje><%= dur(h.viaje) %></dd></div>
-        <div><dt><span class="hor-punto hor-espera" aria-hidden="true"></span> En espera</dt><dd data-espera><%= dur(h.espera) %></dd></div>
-        <div><dt>Utilización</dt><dd data-utilizacion><%= h.utilizacion == null ? '—' : h.utilizacion + ' %' %></dd></div>
-        <div><dt><span class="hor-punto hor-descanso" aria-hidden="true"></span> En descanso</dt><dd data-descanso><%= dur(h.descanso) %></dd></div>
-      </dl>
-      <p class="suave peq" style="margin-top:.75rem">Trabajando es el tiempo en viaje y en espera en BOLT; el descanso no cuenta. La utilización es, de ese tiempo, el que estuviste en viaje.</p>
+      <p class="suave peq">Trabajando es el tiempo en viaje y en espera en BOLT; el descanso no cuenta. Utilización: <b data-v="utilizacion" data-f="pct"><%= h.utilizacion == null ? '—' : h.utilizacion + ' %' %></b> (de ese tiempo, el que estuviste en viaje).</p>
       <% if (h.sinCuentaBolt) { %>
-      <p class="aviso peq" style="margin-top:.75rem">Tu ficha no tiene cuenta de BOLT enlazada: no se pueden contar tus horas de BOLT. Avisa a RRHH.</p>
+      <p class="aviso peq" style="margin-top:.5rem">Tu ficha no tiene cuenta de BOLT enlazada: no se pueden contar tus horas de BOLT. Avisa a RRHH.</p>
       <% } %>
     </div>
   </section>
+
+  <% if (tj) { %>
+  <%# Una tarjeta por estado; al tocarla se despliega con sus detalles. %>
+  <section class="hor-tarjetas" aria-label="Tu turno, estado a estado">
+    <details class="caja hor-tj">
+      <summary>
+        <span class="hor-punto hor-viaje" aria-hidden="true"></span>
+        <span class="hor-tj-tit">En viaje<small data-v="tarjetas.viaje.kmCliente" data-f="kmCliente"><%= tj.viaje.kmCliente == null ? 'km: —' : km(tj.viaje.kmCliente) + ' con el cliente' %></small></span>
+        <b class="hor-tj-cifra" data-v="tarjetas.viaje.seg" data-f="dur"><%= dur(tj.viaje.seg) %></b>
+      </summary>
+      <div class="hor-tj-det">
+        <dl class="extras">
+          <div><dt>Viajes</dt><dd data-v="tarjetas.viaje.viajes" data-f="n"><%= tj.viaje.viajes %></dd></div>
+          <div><dt>Km con el cliente</dt><dd data-v="tarjetas.viaje.kmCliente" data-f="km"><%= km(tj.viaje.kmCliente) %></dd></div>
+          <div><dt>Km yendo a recoger</dt><dd data-v="tarjetas.viaje.kmRecoger" data-f="km"><%= km(tj.viaje.kmRecoger) %></dd></div>
+        </dl>
+        <p class="suave peq">Los km los da BOLT: con el cliente, de recogerle a dejarle; yendo a recoger, lo que tenías hasta él al aceptar el viaje.</p>
+      </div>
+    </details>
+
+    <% [['esperaDentro', 'en la M-30'], ['esperaFuera', 'fuera de la M-30']].forEach(function (e) { const x = tj[e[0]]; %>
+    <details class="caja hor-tj">
+      <summary>
+        <span class="hor-punto hor-espera<%= e[0] === 'esperaFuera' ? ' hor-fuera' : '' %>" aria-hidden="true"></span>
+        <span class="hor-tj-tit">En espera, <%= e[1] %><small data-v="tarjetas.<%= e[0] %>.km" data-f="kmSub"><%= x.km == null ? 'km: —' : km(x.km) %></small></span>
+        <b class="hor-tj-cifra" data-v="tarjetas.<%= e[0] %>.seg" data-f="dur"><%= dur(x.seg) %></b>
+      </summary>
+      <div class="hor-tj-det">
+        <dl class="extras">
+          <div><dt>Km</dt><dd data-v="tarjetas.<%= e[0] %>.km" data-f="km"><%= km(x.km) %></dd></div>
+          <div><dt>Viajes rechazados</dt><dd data-v="tarjetas.<%= e[0] %>.rechazados" data-f="n"><%= x.rechazados %></dd></div>
+          <div><dt>Sin contestar</dt><dd data-v="tarjetas.<%= e[0] %>.sinContestar" data-f="n"><%= x.sinContestar %></dd></div>
+        </dl>
+      </div>
+    </details>
+    <% }) %>
+
+    <%# La espera de antes de que se guardara dónde estabas (db/315): va aparte. %>
+    <p class="suave peq hor-tj-nota" data-sin-posicion <%= haySinPosicion ? '' : 'hidden' %>>
+      <span data-v="tarjetas.esperaSinPosicion.seg" data-f="dur"><%= dur(sp && sp.seg) %></span> de espera sin saber si era en la M-30 (aún no se guardaba dónde estabas),
+      con <span data-v="tarjetas.esperaSinPosicion.km" data-f="km"><%= km(sp && sp.km) %></span>,
+      <span data-v="tarjetas.esperaSinPosicion.rechazados" data-f="n"><%= (sp && sp.rechazados) || 0 %></span> rechazados y
+      <span data-v="tarjetas.esperaSinPosicion.sinContestar" data-f="n"><%= (sp && sp.sinContestar) || 0 %></span> sin contestar.
+    </p>
+
+    <details class="caja hor-tj">
+      <summary>
+        <span class="hor-punto hor-descanso" aria-hidden="true"></span>
+        <span class="hor-tj-tit">Descanso / desconectado<small data-v="tarjetas.descanso.kmFuera" data-f="kmFuera"><%= tj.descanso.kmFuera == null ? 'km: —' : km(tj.descanso.kmFuera) + ' por fuera' %></small></span>
+        <b class="hor-tj-cifra" data-v="tarjetas.descanso.seg" data-f="dur"><%= dur(tj.descanso.seg) %></b>
+      </summary>
+      <div class="hor-tj-det">
+        <dl class="extras">
+          <div><dt>Km en descanso</dt><dd data-v="tarjetas.descanso.kmDescanso" data-f="km"><%= km(tj.descanso.kmDescanso) %></dd></div>
+          <div><dt>Km desconectado</dt><dd data-v="tarjetas.descanso.kmDesconectado" data-f="km"><%= km(tj.descanso.kmDesconectado) %></dd></div>
+          <div><dt>Total por fuera</dt><dd data-v="tarjetas.descanso.kmFuera" data-f="km"><%= km(tj.descanso.kmFuera) %></dd></div>
+        </dl>
+        <p class="suave peq">El tiempo es el de descanso. Desconectado son los km que hiciste con el coche vinculado sin estar en BOLT.</p>
+      </div>
+    </details>
+  </section>
+  <% } else { %>
+  <section class="caja">
+    <div class="caja-in">
+      <dl class="extras">
+        <div><dt><span class="hor-punto hor-viaje" aria-hidden="true"></span> En viaje</dt><dd data-v="viaje" data-f="dur"><%= dur(h.viaje) %></dd></div>
+        <div><dt><span class="hor-punto hor-espera" aria-hidden="true"></span> En espera</dt><dd data-v="espera" data-f="dur"><%= dur(h.espera) %></dd></div>
+        <div><dt><span class="hor-punto hor-descanso" aria-hidden="true"></span> En descanso</dt><dd data-v="descanso" data-f="dur"><%= dur(h.descanso) %></dd></div>
+      </dl>
+      <p class="aviso peq" style="margin-top:.75rem">Ahora mismo no se pueden leer los km ni las ofertas. Prueba otra vez en un rato.</p>
+    </div>
+  </section>
+  <% } %>
 <% } else { %>
   <p class="aviso">Ahora mismo no se pueden leer tus horas de BOLT. Prueba otra vez en un rato.</p>
 <% } %>
@@ -69,7 +145,7 @@
   <section class="caja">
     <div class="caja-in">
       <p>No tienes ningún coche vinculado.</p>
-      <p class="suave peq">Vincúlalo al empezar y aquí verás cuánto tiempo llevas con él y sus km.</p>
+      <p class="suave peq">Vincúlalo al empezar y aquí verás cuánto tiempo llevas con él.</p>
       <a class="boton" href="/coche" style="margin-top:.75rem; text-decoration:none">Vincular coche</a>
     </div>
   </section>
@@ -80,17 +156,6 @@
         <p class="hor-etq" id="t-con">Horas con el coche</p>
         <p class="hor-reloj" data-con-coche><%= reloj(h.conCoche) %></p>
         <p class="suave peq"><span class="matricula"><%= h.matricula %></span> Vinculado <%= h.desde %></p>
-      </div>
-    </section>
-
-    <section class="caja" aria-labelledby="t-km">
-      <div class="caja-in">
-        <p class="hor-etq" id="t-km">Tus km con el coche</p>
-        <dl class="extras hor-km">
-          <div><dt>Con BOLT</dt><dd data-km-bolt><%= km(h.kmBolt) %></dd></div>
-          <div><dt>Fuera de BOLT</dt><dd data-km-fuera><%= km(h.kmFuera) %></dd></div>
-        </dl>
-        <p class="suave peq" style="margin-top:.5rem">Desde que lo vinculaste. Fuera de BOLT es lo que anda el coche contigo en descanso o desconectado. Es la cuenta en vivo: el banco de KM cierra cada día con la suya.</p>
       </div>
     </section>
   </div>
