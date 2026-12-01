@@ -56,7 +56,7 @@ El correo sale por el «Correo para procesos» de siempre ([[Correo]]). El asunt
 **Puntuación**: la nota de cada semana, que es la de [[Calificacion de conductores#La puntuación de cada semana, para el portal de conductores (19/10/2026, db/210)|la puntuación semanal sellada]]:
 
 - la última, con sus tres partes **en puntos**: horas, utilización y velocidad, más los excesos que le cuentan (ya se le avisaron por WhatsApp);
-- una barra por semana, desde septiembre;
+- una barra por semana, desde septiembre; debajo de cada una, el día de su lunes, y el mes solo en la primera y cuando cambia (01/12/2026: con «12/10» las diez fechas no cabían en un móvil y se cortaban; `formato.pieRacha`, prueba en `test/portal-racha.test.js`);
 - las anteriores, plegadas;
 - y cómo se calcula.
 

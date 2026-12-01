@@ -231,8 +231,10 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .racha-barra.l-D { background: rgb(var(--rojo) / .75); }
 .racha-barra.l-NE { background: none; border: 1px dashed rgb(var(--linea)); height: 4px; }
 .racha-pie { display: flex; gap: 6px; padding: .35rem 1.1rem .9rem; }
-.racha-pie span { flex: 1; text-align: center; font-size: .6875rem; color: rgb(var(--suave)); min-width: 0; white-space: nowrap; overflow: hidden; }
+.racha-pie span { flex: 1; text-align: center; font-size: .75rem; font-variant-numeric: tabular-nums; color: rgb(var(--suave)); min-width: 0; white-space: nowrap; }
 .racha-pie span:last-child { color: rgb(var(--texto)); font-weight: 600; }
+/* El mes, debajo del día, solo cuando cambia (01/12/2026): «12/10» no cabía en una décima de la tarjeta. */
+.racha-pie small { display: block; font-size: .6875rem; font-weight: 600; color: rgb(var(--suave)); }
 
 /* Las semanas, plegadas. */
 .semanas { list-style: none; margin: 0; padding: 0; }

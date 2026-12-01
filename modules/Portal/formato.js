@@ -43,8 +43,23 @@ function semanaLarga(desde, hasta) {
     : `del ${d1} de ${MESES_LARGOS[m1 - 1]} al ${d2} de ${MESES_LARGOS[m2 - 1]}`;
 }
 
-/** El día de la barra de la racha: «12/10». */
+/** Un día corto: «12/10». */
 const corta = iso => { const [, m, d] = partes(iso); return `${d}/${m}`; };
+
+/**
+ * DEBAJO DE LAS BARRAS DE LA RACHA (01/12/2026): con diez semanas en un móvil, «12/10» no cabía en su décima parte
+ * y se cortaba («12/1(»). Ahora cada barra lleva solo el día de su lunes, y el mes («oct») va debajo de la primera
+ * semana y de cada una en la que cambia el mes. [{ dia: '12', mes: 'oct' | '' }], de la más antigua a la más reciente.
+ */
+function pieRacha(semanas) {
+  let antes = null;
+  return (semanas || []).map(s => {
+    const [, m, d] = partes(s.desde);
+    const mes = m !== antes ? MESES[m - 1] : '';
+    antes = m;
+    return { dia: String(d), mes };
+  });
+}
 
 /** «637945245» → «637 94 52 45»; y el enlace para llamar. */
 function telefono(t) {
@@ -88,4 +103,4 @@ function nombrePropio(s) {
     : w.replace(/(^|[-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()))).join(' ');
 }
 
-module.exports = { fecha, nombreDia, semana, semanaLarga, corta, telefono, telHref, total, euros, sinNota, claseLetra, nombrePropio };
+module.exports = { fecha, nombreDia, semana, semanaLarga, corta, pieRacha, telefono, telHref, total, euros, sinNota, claseLetra, nombrePropio };

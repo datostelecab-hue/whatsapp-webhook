@@ -33,7 +33,8 @@
     <div class="racha-sem"><div class="racha-barra l-<%= f.claseLetra(s.letra) %>" style="height:<%= s.letra === 'N/E' ? 4 : Math.max(4, Number(s.total) || 0) %>%"></div></div>
   <% }) %>
   </div>
-  <div class="racha-pie" aria-hidden="true"><% racha.forEach(s => { %><span><%= f.corta(s.desde) %></span><% }) %></div>
+  <%# Debajo de cada barra, el día de su lunes; el mes, solo cuando cambia (f.pieRacha, 01/12/2026). %>
+  <div class="racha-pie" aria-hidden="true"><% f.pieRacha(racha).forEach(p => { %><span><%= p.dia %><% if (p.mes) { %><small><%= p.mes %></small><% } %></span><% }) %></div>
 </section>
 <% } %>
 
