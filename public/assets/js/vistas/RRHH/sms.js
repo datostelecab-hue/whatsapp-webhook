@@ -184,7 +184,13 @@
       if (!p) return;
       plantilla = p.plantilla;
     }
-    const base = PLANTILLAS[plantilla] || { asunto: '', texto: '' };
+    let base = PLANTILLAS[plantilla] || { asunto: '', texto: '' };
+    // EL REQUERIMIENTO (01/12/2026): antes del texto, para qué y antes de qué fecha; con eso se rellenan sus huecos.
+    if (!d && base.motivos) {
+      const r = await paraQue(base);
+      if (!r) return;
+      base = { ...base, ...r };
+    }
     const v = await Dialogo.formulario(d ? 'Corregir el SMS certificado' : 'Nuevo SMS certificado', [
       { id: 'asunto', etiqueta: 'Asunto (para reconocerlo en la lista)', tipo: 'texto', obligatorio: true, max: 160, valor: d ? d.asunto : base.asunto },
       { id: 'mensaje', etiqueta: 'Texto del SMS', tipo: 'texto-largo', obligatorio: true, minimo: 10, max: 1500, valor: d ? d.mensaje : base.texto,
@@ -204,6 +210,36 @@
     Dialogo.hecho('Guardado');
     await lista.recargar();
     abrir(r.id);
+  }
+
+  /**
+   * EL REQUERIMIENTO: para qué (uno de sus motivos, u «Otro» escrito) y antes de qué fecha. Rellena «[para qué]» y
+   * «[fecha límite]» del texto, y el asunto. → { texto, asunto } o null si se cancela.
+   */
+  async function paraQue(base) {
+    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    let v = { motivo: '', otro: '', fecha: '' };
+    for (;;) {
+      const r = await Dialogo.formulario('Requerimiento: para qué y hasta cuándo', [
+        { id: 'motivo', etiqueta: 'Para qué', tipo: 'lista', obligatorio: true, valor: v.motivo,
+          opciones: base.motivos.map(m => ({ valor: m.clave, texto: m.etiqueta })).concat([{ valor: 'otro', texto: 'Otro (lo escribo yo)' }]) },
+        { id: 'otro', etiqueta: 'Si es «Otro»: le requiere para…', tipo: 'texto', max: 120, valor: v.otro, marcador: 'la entrega de su carné de conducir',
+          ayuda: 'Completa la frase: «… le requiere para la entrega de su carné de conducir antes del …».' },
+        { id: 'fecha', etiqueta: 'Antes del', tipo: 'fecha', obligatorio: true, valor: v.fecha ? dmy(v.fecha) : '' },
+      ], { textoBoton: 'Seguir', nota: 'Con esto se rellena el texto. En el paso siguiente aún se puede retocar.' });
+      if (!r) return null;
+      v = r;
+      const otro = String(v.otro || '').trim().replace(/[.\s]+$/, '');
+      const fallo = v.motivo === 'otro' && otro.length < 5 ? 'Con «Otro», escribe para qué se le requiere.'
+        : !v.fecha ? 'Pon la fecha límite.' : v.fecha < hoy ? 'La fecha límite ya ha pasado.' : null;
+      if (fallo) { await Dialogo.aviso({ titulo: 'Falta algo', texto: fallo, tono: 'aviso' }); continue; }
+      const m = base.motivos.find(x => x.clave === v.motivo);
+      const frase = m ? m.frase : otro;
+      return {
+        texto: base.texto.replace('[para qué]', frase).replace('[fecha límite]', dmy(v.fecha)),
+        asunto: `Requerimiento: ${m ? m.etiqueta.toLowerCase() : otro}`.slice(0, 160),
+      };
+    }
   }
 
   async function creditos() {

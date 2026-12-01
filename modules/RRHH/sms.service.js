@@ -56,8 +56,20 @@ const ESTADOS = {
 const EMPRESA = 'TIBUS LUXURY SERVICES, S.L.';
 const PLANTILLAS = {
   libre: { nombre: 'Texto libre', asunto: '', texto: '' },
+  // EL REQUERIMIENTO (01/12/2026, Camilo: «que en el mensaje de requerimiento me ponga opciones de para qué (…) como
+  // regularización de nómina, regularización de horas, etc. Y la fecha también puesta antes de mandar»). Al elegirla,
+  // la pantalla pregunta para qué (uno de estos motivos u otro escrito) y antes de qué fecha, y rellena los huecos.
   requerimiento: { nombre: 'Requerimiento', asunto: 'Requerimiento',
-    texto: `{nombre}: ${EMPRESA} le requiere para que [qué se le pide] antes del [fecha]. Para cualquier duda, contacte con la oficina.` },
+    texto: `{nombre}: ${EMPRESA} le requiere para [para qué] antes del [fecha límite]. Para cualquier duda, contacte con la oficina.`,
+    motivos: [
+      { clave: 'nomina', etiqueta: 'Regularización de nómina', frase: 'la regularización de su nómina' },
+      { clave: 'horas', etiqueta: 'Regularización de horas', frase: 'la regularización de sus horas' },
+      { clave: 'efectivo', etiqueta: 'Entrega del efectivo pendiente', frase: 'la entrega del efectivo pendiente' },
+      { clave: 'justificante', etiqueta: 'Justificante de una ausencia', frase: 'la entrega del justificante de su ausencia' },
+      { clave: 'firma', etiqueta: 'Firma de documentación pendiente', frase: 'la firma de la documentación pendiente' },
+      { clave: 'material', etiqueta: 'Devolución del material de la empresa', frase: 'la devolución del material de la empresa' },
+      { clave: 'datos', etiqueta: 'Actualizar sus datos (DNI, email o teléfono)', frase: 'la actualización de sus datos (DNI, email o teléfono)' },
+    ] },
   sancion: { nombre: 'Comunicación de sanción', asunto: 'Comunicación de sanción',
     texto: `{nombre}: ${EMPRESA} le notifica una comunicación de sanción. Tiene el documento en el enlace de este mensaje.` },
   suspension: { nombre: 'Suspensión de empleo y sueldo', asunto: 'Suspensión de empleo y sueldo',
@@ -119,6 +131,16 @@ async function emisor() {
   };
 }
 
+/**
+ * LOS HUECOS SIN RELLENAR (01/12/2026): «[para qué]», «[fecha límite]»… Un requerimiento llegó al móvil con
+ * «le requiere para que [qué se le pide] antes del [fecha]». Con un hueco entre corchetes, ni se guarda ni sale.
+ */
+const huecosDe = m => (String(m || '').match(/\[[^\]\n]{1,40}\]/g) || []);
+const sinHuecos = (m, status = 400) => {
+  const h = huecosDe(m);
+  if (h.length) throw error(`El texto tiene ${h.length === 1 ? 'un hueco' : 'huecos'} sin rellenar: ${h.join(', ')}. Cámbialo por lo que toca antes de ${status === 409 ? 'mandarlo' : 'guardarlo'}.`, status);
+};
+
 function limpiar(b = {}) {
   const asunto = texto(b.asunto, 160);
   const mensaje = texto(b.mensaje, 1500);
@@ -127,6 +149,7 @@ function limpiar(b = {}) {
   const aceptacion = Math.max(0, Math.min(15, Math.round(Number(b.aceptacion) || 0)));
   if (!asunto) throw error('Falta el asunto (para reconocerlo en la lista)');
   if (mensaje.length < 10) throw error('Escribe el texto del SMS');
+  sinHuecos(mensaje);
   if (!alcance) throw error('Di a quién va');
   const personas = alcance === 'personas'
     ? [...new Set([].concat(b.personas || []).map(Number).filter(n => Number.isInteger(n) && n > 0))] : null;
@@ -281,6 +304,8 @@ async function enviar(id, quien = {}, { esperar = false } = {}) {
     const e = await repo.porId(cli, id);
     if (!e) throw error('Ese envío no existe', 404);
     if (e.estado !== 'borrador') throw error('Ya se mandó (o está anulado)', 409);
+    // Un borrador de antes de esta regla, con «[para qué]» o «[fecha]» sin cambiar: no sale.
+    sinHuecos(e.mensaje, 409);
     const van = await repo.destinatariosDe(cli, { alcance: e.alcance, personas: e.personas });
     if (!van.length) throw error('No va a nadie', 409);
     for (const p of van) {
@@ -489,6 +514,7 @@ contadores.registrarFuente('sms', {
 });
 
 module.exports = {
+  _huecosDe: huecosDe,
   lista, ficha, personas, crear, editar, anular, enviar, borradorDesde, creditos, recibirReport, comprobar, receptorValido, expediente,
   rellenar, puede, PLANTILLAS, ESTADOS, CLAVE_VER, CLAVE_ENVIAR, DUENO_PDF, DUENO_CERT, _mandarYa: mandarYa,
 };
