@@ -32,6 +32,10 @@ test/caja.test.js
 Ignacio: *«Reciben efectivo Daiane, Ignacio y, solo como suplente, Fernando… No se puede registrar un cobro sin conductor ni receptor»*.
 
 - El recibo de [[Administracion|Recaudación]] tiene un campo nuevo, «Lo recibió». Lista a quienes tienen la función **«Recibe efectivo»** (`caja_receptor`, en [[Organizacion]]), con el suplente marcado. Viene marcado quien apunta, si es de ellos.
+- **La función sale del puesto** (Administración, Dirección de operaciones y el CEO de suplente) **o se da a una persona a mano** en Organización. Quien no la tiene no sale en «Lo recibió», aunque apunte el cobro. Con db/318 (01/12/2026), Camilo: *«ella también puede recibir efectivo»*:
+  - Se le dio a **Mercedes**, a ella sola: no a todo su puesto, «Captación, documentación y altas».
+  - Su primer cobro, el 443, había quedado a nombre de Ignacio y pasó a ella.
+  - Para dársela a otra persona no hace falta migración: «Organización» → la persona → funciones.
 - Sin receptor, o con uno que no tiene la función, **no se guarda**.
 - Se guarda en `recaudacion_movimiento.recibido_por`. `usuario_id` sigue siendo quien lo apuntó.
 - Solo el cobro en mano lo lleva: el cambio, la nómina, la transferencia y las salidas no.
