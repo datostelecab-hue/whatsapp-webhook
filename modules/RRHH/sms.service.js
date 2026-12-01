@@ -35,6 +35,7 @@ const adjuntos = require('../../services/adjuntos');
 const contadores = require('../../services/contadores');
 const tareasProgramadas = require('../../services/tareasProgramadas');
 const calendario = require('../../services/calendario');
+const { dniValido } = require('../../services/dni');
 
 const CLAVE_VER = '/sms';
 const CLAVE_ENVIAR = '/sms/enviar';
@@ -120,8 +121,6 @@ function rellenar(plantilla, p) {
     .replace(/\{nombre\}/g, p.nombre || '').replace(/\{pila\}/g, p.pila || '')
     .replace(/\{dni\}/g, p.dni || '').replace(/\{fecha\}/g, hoyDmy());
 }
-/** El DNI como lo quiere Mensatek en Identificar: en mayúsculas, sin espacios ni guiones. */
-const dniLimpio = d => String(d || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
 async function emisor() {
   const v = async (k, def = '') => texto(await parametros.valor(k).catch(() => def), 160);
@@ -179,7 +178,7 @@ async function ficha(id, quien = {}) {
   let previa = null;
   if (e.estado === 'borrador') {
     const van = await repo.destinatariosDe(null, { alcance: e.alcance, personas: e.personas });
-    previa = { total: van.length, sinMovil: van.filter(p => !p.movil).length, sinDni: van.filter(p => !p.dni).length,
+    previa = { total: van.length, sinMovil: van.filter(p => !p.movil).length, sinDni: van.filter(p => !dniValido(p.dni)).length,
       ejemplo: van[0] ? rellenar(e.mensaje, van[0]) : null };
   }
   // Solo los vivos, y solo cuentan los PDF: lo demás no sale nunca (y no deja mandarlo).
@@ -311,7 +310,9 @@ async function enviar(id, quien = {}, { esperar = false } = {}) {
     for (const p of van) {
       const movil = mensatek.movilDe(p.movil);
       await repo.guardarDestinatario(cli, id, {
-        conductorId: p.id, movil, identificar: p.dni ? 'DNI' : 'MOVIL', error: movil ? null : 'Sin móvil en su ficha',
+        // Con un DNI o NIE de verdad, se abre con él; si no (no hay, es un pasaporte o el teléfono de la ficha de
+        // pruebas), con el móvil: la página de Mensatek no deja escribir algo que no sea un DNI (01/12/2026).
+        conductorId: p.id, movil, identificar: dniValido(p.dni) ? 'DNI' : 'MOVIL', error: movil ? null : 'Sin móvil en su ficha',
       });
     }
     await repo.cambiar(cli, id, { estado: 'enviando', enviado_por: quien.usuarioId, enviado_at: 'now', error: null });
@@ -338,7 +339,7 @@ async function mandarYa(id, em) {
       const fichero = b64 ? await mensatek.cargarPdf({ nombre: nombrePdf(d.id), base64: b64 }) : null;
       const r = await mensatek.enviarCertificado({
         movil: d.movil, mensaje: rellenar(e.mensaje, d), referencia: `tc-${d.id}`,
-        identificar: d.dni ? `DNI-${dniLimpio(d.dni)}` : 'MOVIL', aceptacion: e.aceptacion,
+        identificar: dniValido(d.dni) ? `DNI-${dniValido(d.dni)}` : 'MOVIL', aceptacion: e.aceptacion,
         fichero, remitente: em.remitente, contacto: em.contacto, telContacto: em.telContacto, cif: em.cif,
         diasValidez: em.diasValidez,
       });

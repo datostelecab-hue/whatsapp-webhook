@@ -21,7 +21,7 @@ aliases: [SMS certificado, Mensatek, Notificaciones certificadas]
 
 - **Todo el módulo**: envíos libres o con plantilla, y Sanciones y Finiquitos preparan el suyo desde su ficha.
 - **Remitente**: el que tenga la cuenta de Mensatek por defecto (parámetro `mensatek.remitente` vacío). Uno propio tiene que estar registrado en la CNMC y validado en la cuenta.
-- **Para abrir la notificación, el conductor escribe su DNI** (`Identificar = DNI-…`). Sin DNI en su ficha, el móvil en el que la recibió.
+- **Para abrir la notificación, el conductor escribe su DNI** (`Identificar = DNI-…`). Sin DNI en su ficha, el móvil en el que la recibió. **Y si su documento no es un DNI o NIE válido** (con su letra de control: `services/dni.js`), también con el móvil (01/12/2026): la ficha de pruebas lleva su teléfono como documento, el SMS salió pidiendo ese «DNI» y la página de Mensatek no dejaba entrar. El 01/12/2026, de 229 conductores de alta, 196 tenían un DNI o NIE válido, 30 ninguno y 2 otro formato (pasaporte). La previa del envío dice cuántos abrirán con el móvil. Prueba: `test/sms-dni-valido.test.js`.
 - **Lo manda Diana sola** (llave `/sms/enviar`), sin segundo visto bueno.
 
 ## Cómo va

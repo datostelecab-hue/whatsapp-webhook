@@ -99,7 +99,7 @@
       <button data-accion="anular" class="tc-boton tc-boton--chico">Anular</button>` : '';
     const previa = d.previa ? `<p class="text-sm mb-3">Iría a <b>${d.previa.total}</b> ${d.previa.total === 1 ? 'persona' : 'personas'}${
       d.previa.sinMovil ? `; <span class="text-telecab-red">${d.previa.sinMovil} sin móvil</span> (no se les manda)` : ''}${
-      d.previa.sinDni ? `; ${d.previa.sinDni} sin DNI en su ficha (abrirán con su móvil)` : ''}.</p>` : '';
+      d.previa.sinDni ? `; ${d.previa.sinDni} sin un DNI o NIE válido en su ficha (abrirán con su móvil)` : ''}.</p>` : '';
     const ejemplo = d.previa && d.previa.ejemplo
       ? `<h3 class="text-xs font-semibold text-telecab-muted mb-1">Así le llega a la primera persona</h3>
          <div class="text-sm whitespace-pre-line rounded-lg border border-telecab-border p-3 mb-4">${esc(d.previa.ejemplo)}</div>` : '';
