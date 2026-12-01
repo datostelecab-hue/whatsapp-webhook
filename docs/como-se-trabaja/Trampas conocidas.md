@@ -611,6 +611,12 @@ de `unit/list` llega **estancado** entre vueltas, así que la resta da cero.
 
 `fv_ruta` es la fuente que cuadró con el informe de BOLT **al 0,03 %**.
 
+**Medido otra vez el 01/12/2026** con el 30/11 (Scripts de análisis/bolt-v2):
+- **El odómetro apuntado en cada tramo** (`odometro_ini_m/fin_m`) **llega tarde.** La espera que va detrás de un viaje salía a 66 km/h (la de verdad, a 21), y el viaje a 15 km/h (de verdad, a 29). Lo usaba «Tus km con el coche» del portal, que pasó a la cuenta de la casa (`rutas.kmDeCocheEnRato`).
+- **`km_m` se queda muy corto.** En descanso sumaba 369 km donde la cuenta oficial da 2.461.
+- **Hoy solo lo leen las franjas de Flota Viva,** apagadas desde el 08/09/2026 (`FV_ALERTAS`). No se encienden sin cambiar antes sus km: ver el aviso en `franjas.js`.
+- **El historial por coche** (`/flota-viva/api/historial/:matricula`), que también lo leía, se quitó: no lo pedía ninguna pantalla.
+
 ### El GPS miente en los coches donde falla; manda el CAN
 
 `services/flotaViva/rutas.js`

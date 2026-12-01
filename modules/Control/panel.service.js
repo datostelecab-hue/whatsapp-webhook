@@ -124,31 +124,10 @@ async function estado() {
   };
 }
 
-/** El historial de un coche: en qué ha estado y cuánto ha rodado en cada cosa. */
-async function historial(matricula, dias = 2) {
-  const r = await db.consulta(
-    `SELECT t.situacion, s.etiqueta, t.estado_bolt, t.desde, t.hasta,
-            c.nombre AS conductor, c.telefono,
-            EXTRACT(EPOCH FROM (COALESCE(t.hasta, now()) - t.desde))::bigint AS segundos,
-            round(t.km_m / 1000.0, 1) AS km, t.km_dudoso
-       FROM fv_tramo t
-       JOIN fv_vehiculo v      ON v.uuid = t.vehiculo_uuid
-       JOIN fv_cat_situacion s ON s.codigo = t.situacion
-       LEFT JOIN fv_conductor c ON c.uuid = t.conductor_uuid
-      WHERE v.matricula = $1 AND t.desde >= now() - ($2 || ' days')::interval
-      ORDER BY t.desde DESC`, [String(matricula || '').toUpperCase(), String(dias)]);
-
-  return r.rows.map(x => ({
-    situacion: x.situacion, etiqueta: x.etiqueta, estadoBolt: x.estado_bolt,
-    desde: x.desde, hasta: x.hasta, conductor: x.conductor || '', telefono: x.telefono || '',
-    duracion: duracion(x.segundos), km: x.km == null ? null : Number(x.km),
-    kmDudoso: !!x.km_dudoso,
-  }));
-}
-
 /**
- * Como historial, pero POR CONDUCTOR: sus trazos de hoy en CUALQUIER coche (no solo
- * el que tenía planificado). El enlace conductor→BOLT (conductor_externo) da el/los
+ * El historial de UN CONDUCTOR: sus trazos de hoy en CUALQUIER coche (no solo el que
+ * tenía planificado). (El de un coche, que daba los km de fv_tramo.km_m, se quitó
+ * el 01/12/2026: no lo pedía ninguna pantalla.) El enlace conductor→BOLT (conductor_externo) da el/los
  * uuid con los que rodó; de ahí sus tramos. Cada trazo lleva su matrícula, porque el
  * conductor puede cambiar de coche a lo largo del día.
  */
@@ -616,6 +595,6 @@ async function partes({ desde, hasta } = {}) {
 
 // Aseguran el esquema solas (ver db.conEsquema).
 module.exports = db.conEsquema({
-  estado, historial, historialConductor, incidencias, gestiones, justificar, seguir, seguimientos,
+  estado, historialConductor, incidencias, gestiones, justificar, seguir, seguimientos,
   clasificacionDe, cierre, partes, duracion,
 });

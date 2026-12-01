@@ -45,9 +45,7 @@ const hoyMadrid = () => new Intl.DateTimeFormat('en-CA',
 
 const estado = () => panel.estado();
 
-const historial = (matricula, dias) => panel.historial(matricula, Number(dias) || 2);
-
-/** Como el anterior pero POR CONDUCTOR: sus trazos en cualquier coche. */
+/** El historial de un conductor: sus trazos en cualquier coche. */
 const historialConductor = (conductorId, dias) =>
   panel.historialConductor(conductorId, Number(dias) || 1);
 
@@ -232,7 +230,7 @@ async function kmDeHoy(dia) {
 }
 
 module.exports = {
-  estado, historial, historialConductor, refrescar, diagnosticoAhora,
+  estado, historialConductor, refrescar, diagnosticoAhora,
   incidencias, clasificacionDe, franjas, gestiones,
   justificar, heLlamado, seguimientos, cierre, partes,
   maponDe, maponRutas,

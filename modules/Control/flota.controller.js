@@ -44,10 +44,9 @@ router.get('/partes', (req, res) => res.redirect(302, '/control/historico'));
 
 router.get('/api/estado', responde(() => flota.estado()));
 
-router.get('/api/historial/:matricula', responde(async req =>
-  ({ historial: await flota.historial(req.params.matricula, req.query.dias) })));
-
-// Como el anterior pero POR CONDUCTOR: sus trazos de hoy en cualquier coche.
+// El historial de UN CONDUCTOR: sus trazos de hoy en cualquier coche (lo pide En
+// directo). El de un coche (/api/historial/:matricula) se quitó el 01/12/2026: no
+// lo pedía ninguna pantalla y daba los km de fv_tramo.km_m, que se quedan cortos.
 router.get('/api/historial-conductor/:conductorId', responde(async req =>
   ({ historial: await flota.historialConductor(req.params.conductorId, req.query.dias) })));
 

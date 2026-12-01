@@ -272,6 +272,9 @@ async function tomarCorte(franja, diaOperativo) {
  * El panel en vivo sigue leyendo `fv_ahora` a pelo, con los totales de verdad:
  * ahí lo que se quiere saber es cuánto lleva un coche sin conexión, venga de
  * donde venga. Son dos preguntas distintas y no comparten respuesta.
+ *
+ * ⚠️ `km_franja` sale de `fv_tramo.km_m`, que se queda muy corto (01/12/2026):
+ * ver el aviso de ALERTAS_ACTIVAS antes de volver a usarlo.
  */
 async function estadoDeFranja(franja, diaOperativo) {
   const r = await db.consulta(
@@ -367,7 +370,30 @@ async function conectadoEnFranja(franja, diaOperativo) {
 // El módulo NO se borra: el histórico de incidencias y los partes siguen ahí
 // para consultarlos, y `revisar()` cierra lo que quedara abierto. Para volver a
 // encenderlas basta con FV_ALERTAS=1.
+//
+// ⚠️ NO ENCENDERLAS SIN CAMBIAR ANTES SUS KM (01/12/2026). Los km de las
+// franjas —`km_franja`, que deciden «rueda en descanso» y «rueda estando
+// desconectado»— salen de `fv_tramo.km_m` (lo de fv_ahora menos el corte de
+// fv_corte): la cuenta que hace el motor en cada vuelta con el odómetro que da
+// Mapon en ese momento, que llega tarde y a ratos. Se queda MUY corta. Medido
+// con el 30/11 (Scripts de análisis/bolt-v2/franjas-km.js), en los tramos de los
+// conductores con actividad:
+//   · descanso:     369 km con km_m · 2.461 km con la cuenta oficial
+//   · desconectado: 528 km con km_m · 3.403 km con la cuenta oficial
+// Con el listón de 5 km habrían saltado 27 avisos de «rueda en descanso» donde
+// de verdad hubo 98, y 6 de esos 27 serían falsos (el resto se escapaban).
+// Antes de encenderlas, `km_franja` tiene que salir de la cuenta de la casa
+// (rutas.js: el odómetro del cuadro o, si no cubre, los trayectos del GPS,
+// repartidos por tiempo entre los tramos). Ya está hecha para estas ventanas en
+// `rutas.kmFueraEnVentana` (cuenta desde que abre la franja, pero POR
+// CONDUCTOR; las franjas van por coche) y, para un coche y un rato,
+// `rutas.kmDeCocheEnRato`. Ver «Los km salen de fv_ruta, nunca de
+// fv_tramo.km_m» en docs/como-se-trabaja/Trampas conocidas.md.
 const ALERTAS_ACTIVAS = process.env.FV_ALERTAS === '1';
+if (ALERTAS_ACTIVAS) {
+  console.warn('⚠️  [FLOTA VIVA] FV_ALERTAS=1: las franjas avisan con los km de fv_tramo.km_m, que se quedan muy cortos. ' +
+    'Ver el aviso de services/flotaViva/franjas.js antes de fiarse de «rueda en descanso» y «rueda estando desconectado».');
+}
 
 async function revisar() {
   if (!ALERTAS_ACTIVAS) {

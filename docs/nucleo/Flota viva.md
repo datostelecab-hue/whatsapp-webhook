@@ -120,7 +120,7 @@ La regla anterior —«cuenta donde EMPIEZA»— funciona con trayectos cortos y
 
 ## Los km del tramo NO son la resta del odómetro
 
-Dentro del propio motor hay una segunda cuenta de km (`kmDelTrozo` y `repartirKm` en `motor.js`), la que alimenta `fv_tramo.km_m` y el panel.
+Dentro del propio motor hay una segunda cuenta de km (`kmDelTrozo` y `repartirKm` en `motor.js`), la que alimenta `fv_tramo.km_m`. **Desde el 01/12/2026 solo la leen las franjas, que están apagadas.** Se queda muy corta: el 30/11, en descanso, 369 km frente a 2.461 de la cuenta oficial. El historial por coche, que la enseñaba, se quitó porque no lo pedía ninguna pantalla. Ver [[Trampas conocidas]].
 
 Aquí estaba el fallo que **sacó 18,9 km en un coche que llevaba tres minutos parado**: los km eran `odómetro final − odómetro inicial`, y eso da por hecho que el odómetro avanza a la vez que el coche. Un equipo que estuvo sin cobertura se pone al día de golpe y ese salto son kilómetros de horas antes.
 
@@ -165,7 +165,7 @@ Un estado de BOLT que no sabemos traducir **no se calla**: se apunta en `fv_esta
 
 Después de los tramos, y en este orden:
 
-1. `franjas.revisar()` — las incidencias que obligan a llamar (ver [[Jornada y turnos]]). Va después a propósito: lee `fv_ahora`, y antes miraría la foto anterior.
+1. `franjas.revisar()` — las incidencias que obligan a llamar (ver [[Jornada y turnos]]). Va después a propósito: lee `fv_ahora`, y antes miraría la foto anterior. **Apagadas desde el 08/09/2026** (`FV_ALERTAS`): no se encienden sin pasar antes sus km (`km_franja`, de `km_m`) a la cuenta de la casa; ver el aviso en `franjas.js`.
 1. Justo al terminar la vuelta, **avisa a la [[El ahora de la flota|foto del ahora]]** (`invalidar('vuelta')`): los tramos son nuevos y la foto que tengan las pantallas ya no vale.
 
 > [!note] Dos apuntes en el mismo segundo (25/09/2026)
