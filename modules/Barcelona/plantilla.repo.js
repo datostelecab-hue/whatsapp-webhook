@@ -293,6 +293,29 @@ async function porTelefono(s9, sede = SEDE) {
   return r.rows[0] || {};
 }
 
+/**
+ * De quién es un documento y si esa persona es de la plantilla de la sede
+ * (02/12/2026): desde Barcelona solo se ven y se retiran los de su gente.
+ */
+async function duenoDocumento(docId, sede = SEDE) {
+  if (!/^\d+$/.test(String(docId || ''))) return null;
+  const r = await db.consulta(
+    `SELECT d.id, d.conductor_id, d.tipo, d.vigente,
+            (d.conductor_id IN (${GENTE})) AS de_la_sede
+       FROM documento d WHERE d.id = $2`, [sede, Number(docId)]);
+  return r.rows[0] || null;
+}
+
+/** Las fichas de la plantilla con ese DNI o NIE (comparado sin espacios, puntos ni guiones). */
+async function fichasPorDni(dni, sede = SEDE) {
+  const limpio = String(dni || '').replace(/[\s.-]/g, '').toUpperCase();
+  if (!limpio) return [];
+  const r = await db.consulta(
+    `SELECT c.id, ${NOMBRE} AS nombre FROM conductor c
+      WHERE c.id IN (${GENTE}) AND upper(regexp_replace(COALESCE(c.dni_nie, ''), '[\\s.-]', '', 'g')) = $2`, [sede, limpio]);
+  return r.rows;
+}
+
 // ── ESCRITURA ──────────────────────────────────────────────────────────────
 // Todas en una transacción: el libro de auditoría (los disparadores de
 // sede_contrato y sede_conductor_bolt) firma con quien hace la petición.
@@ -415,7 +438,7 @@ async function todosLosChoques() {
 }
 
 module.exports = {
-  porTelefono,
+  porTelefono, duenoDocumento, fichasPorDni,
   SEDE, hayTablas,
   lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
   cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,

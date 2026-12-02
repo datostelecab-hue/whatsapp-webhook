@@ -4,6 +4,10 @@
 // de BOLT y del planificador al crear las fichas están «por confirmar» hasta
 // que se corrigen aquí o llega el Excel de altas de RR. HH. Lo contractual y lo
 // personal es de RR. HH.: Tráfico lo ve y no lo toca.
+//
+// Sus documentos (02/12/2026): el bloque «Documentos» de la ficha (ver, subir,
+// retirar) y, en la lista, «Subir documentos» para muchos de una vez: cada
+// fichero dice en su nombre el DNI o NIE de su dueño y qué es.
 
 (function () {
   const { rol: ROL } = Casa.datos();
@@ -93,6 +97,7 @@
     acciones: RRHH ? [
       { texto: 'Persona nueva', icono: 'fa-user-plus', onClick: lst => nueva(lst) },
       { texto: 'Importar Excel de altas', icono: 'fa-file-import', onClick: lst => importar(lst) },
+      { texto: 'Subir documentos', icono: 'fa-file-arrow-up', onClick: lst => subirVarios(lst) },
       { texto: 'Plantilla del Excel', icono: 'fa-file-excel', onClick: () => { window.location.href = `${BASE}/api/excel/modelo`; } },
     ] : [],
 
@@ -129,6 +134,7 @@
         { texto: 'Datos personales', icono: 'fa-pen', visible: d => d.puede.datos, onClick: (d, l) => datos(d, l) },
         { texto: 'Teléfono', icono: 'fa-phone', visible: d => d.puede.datos, onClick: (d, l) => telefono(d, l) },
         { texto: 'Enlazar cuenta de BOLT', icono: 'fa-link', visible: d => d.puede.rrhh, onClick: (d, l) => enlazar(d, l) },
+        { texto: 'Subir documento', icono: 'fa-file-arrow-up', visible: d => d.puede.rrhh, onClick: d => subirUno(d) },
       ],
       bloques: [
         { titulo: 'Su contrato en Barcelona', icono: 'fa-file-signature', campos: [
@@ -201,6 +207,8 @@
           { etiqueta: 'Dónde se cambian', visible: d => d.de_madrid, ancho: 'sm:col-span-2', html: true,
             valor: d => `Es una ficha de Madrid: sus datos se cambian en la <a class="underline" href="/plantilla#${encodeURIComponent(d.id)}">Plantilla de Madrid</a>.` },
         ] },
+        // Sus papeles: DNI, carné, cuenta, vida laboral… (02/12/2026).
+        { titulo: 'Documentos', icono: 'fa-folder-open', pinta: (d, hueco) => pintarDocumentos(d, hueco) },
         { titulo: 'En Madrid', icono: 'fa-building', visible: d => d.madrid.length > 0, pinta: (d, hueco) => {
           hueco.className = 'p-5 text-sm';
           hueco.innerHTML = `<ul class="space-y-1">${d.madrid.map(p => `<li>${esc(p.tipo === 'ett' ? `ETT ${p.ett_nombre || ''}` : 'Propia')} · ${esc(dmy(p.alta))} → ${p.baja ? esc(dmy(p.baja)) : 'sigue'}${p.causa_baja ? ` · ${esc(CAUSAS[p.causa_baja] || p.causa_baja)}` : ''}</li>`).join('')}</ul>`;
@@ -346,6 +354,130 @@
     if (ok && await api(`${BASE}/api/conductor/${d.id}/bolt/${encodeURIComponent(uuid)}`, 'DELETE', undefined, 'No se ha podido soltar')) {
       Dialogo.hecho('Cuenta soltada'); await LST.recargar(); LST.abrir(d.id);
     }
+  }
+
+  // ── Los documentos ───────────────────────────────────────────────────────
+
+  let TIPOS_DOC = null;
+  async function tiposDocumento() {
+    if (!TIPOS_DOC) TIPOS_DOC = ((await Api.get(`${BASE}/api/tipos-documento`)) || {}).tipos || [];
+    return TIPOS_DOC;
+  }
+  const leerFichero = file => new Promise((ok, ko) => {
+    const fr = new FileReader();
+    fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => ko(new Error(`No se pudo leer «${file.name}»`));
+    fr.readAsDataURL(file);
+  });
+
+  /** El bloque de la ficha: sus documentos vigentes, con «Ver» y, para RR. HH., «Retirar». */
+  async function pintarDocumentos(d, hueco) {
+    hueco.className = 'p-5 text-sm';
+    hueco.innerHTML = '<p class="text-telecab-muted">Cargando…</p>';
+    let r;
+    try { r = await Api.get(`${BASE}/api/conductor/${encodeURIComponent(d.id)}/documentos`); }
+    catch (e) { hueco.innerHTML = `<p class="text-telecab-red">${esc(e.message)}</p>`; return; }
+    const docs = (r && r.documentos) || [];
+    if (!docs.length) {
+      hueco.innerHTML = `<p class="text-telecab-muted">Sin documentos.${d.puede.rrhh ? ' Súbelos con «Subir documento», o muchos a la vez desde la lista con «Subir documentos».' : ''}</p>`;
+      return;
+    }
+    hueco.innerHTML = `<ul class="divide-y divide-telecab-border">${docs.map(x => `
+      <li class="py-2 flex items-start gap-3">
+        <i class="fa-solid ${/pdf/.test(x.mime || '') ? 'fa-file-pdf' : /image/.test(x.mime || '') ? 'fa-file-image' : 'fa-file'} text-telecab-muted mt-0.5" aria-hidden="true"></i>
+        <div class="flex-1 min-w-0">
+          <p class="font-semibold">${esc(x.tipo_etiqueta || x.tipo)}</p>
+          <p class="text-xs text-telecab-muted truncate" title="${esc(x.nombre_archivo || '')}">${esc(x.nombre_archivo || '')}</p>
+          <p class="text-xs text-telecab-muted">Subido el ${esc(dmyh(String(x.subido_at || '').replace('T', ' ')))}${x.subido_nombre ? ` por ${esc(x.subido_nombre)}` : ''}${x.fecha_caduca ? ` · caduca el ${esc(dmy(String(x.fecha_caduca).slice(0, 10)))}` : ''}</p>
+        </div>
+        <a class="tc-boton tc-boton--chico" href="${BASE}/api/documento/${encodeURIComponent(x.id)}/descargar" target="_blank" rel="noopener">Ver</a>
+        ${d.puede.rrhh ? `<button type="button" class="tc-boton tc-boton--chico" data-retirar="${esc(x.id)}" aria-label="Retirar ${esc(x.tipo_etiqueta || x.tipo)}">Retirar</button>` : ''}
+      </li>`).join('')}</ul>`;
+    hueco.querySelectorAll('[data-retirar]').forEach(b => b.addEventListener('click', async () => {
+      const ok = await Dialogo.confirmar({ titulo: 'Retirar el documento', si: 'Retirar', no: 'Volver', tono: 'aviso',
+        texto: 'Deja de estar vigente en su ficha. El archivo no se borra: queda en su historial.' });
+      if (ok && await api(`${BASE}/api/documento/${encodeURIComponent(b.dataset.retirar)}`, 'DELETE')) {
+        Dialogo.hecho('Documento retirado'); await LST.recargar(); LST.abrir(d.id);
+      }
+    }));
+  }
+
+  /** Un documento a la ficha que se está viendo. */
+  async function subirUno(d) {
+    const tipos = await tiposDocumento();
+    const v = await Dialogo.formulario(`Subir un documento de ${d.nombre_completo}`, [
+      { id: 'tipo', etiqueta: 'Qué es', tipo: 'lista', obligatorio: true, opciones: tipos.map(t => ({ valor: t.codigo, texto: t.etiqueta })),
+        buscador: { marcador: 'Buscar el tipo…', tope: 16 } },
+      { id: 'fichero', etiqueta: 'El fichero', tipo: 'ficheros', multiple: false, obligatorio: true, accept: 'image/*,application/pdf,.doc,.docx' },
+      { id: 'fechaEmision', etiqueta: 'Fecha de expedición', tipo: 'fecha', ayuda: 'Si la tiene (el carné, el DNI…). Se puede poner después.' },
+      { id: 'fechaCaduca', etiqueta: 'Fecha de caducidad', tipo: 'fecha', ayuda: 'Con ella avisa antes de que caduque.' },
+    ], { textoBoton: 'Subir' });
+    if (!v || !v.fichero || !v.fichero[0]) return;
+    const file = v.fichero[0];
+    let base64;
+    try { base64 = await leerFichero(file); } catch (e) { return Dialogo.aviso({ titulo: 'No se pudo leer', texto: e.message, tono: 'error' }); }
+    const r = await api(`${BASE}/api/documento`, 'POST', { conductorId: d.id, tipo: v.tipo, nombre: file.name, mime: file.type, base64,
+      fechaEmision: v.fechaEmision || null, fechaCaduca: v.fechaCaduca || null }, 'No se ha podido subir');
+    if (r) { Dialogo.hecho('Documento subido'); await LST.recargar(); LST.abrir(d.id); }
+  }
+
+  /**
+   * MUCHOS DE UNA VEZ: cada fichero dice en su nombre de quién es y qué es
+   * («X1234567L - carné - exp 07-10-2019 - cad 07-10-2029.jpeg»). Primero se
+   * enseña a qué ficha va cada uno; luego se suben de uno en uno.
+   */
+  async function subirVarios(lst) {
+    const v = await Dialogo.formulario('Subir documentos', [
+      { id: 'ficheros', etiqueta: 'Los ficheros', tipo: 'ficheros', multiple: true, obligatorio: true, accept: 'image/*,application/pdf,.doc,.docx',
+        ayuda: 'El nombre de cada uno empieza por el DNI o NIE de su dueño y dice qué es: dni, dni reverso, carné, carné reverso, cuenta, vida laboral, delitos, ficha, foto u otro. Con «exp dd-mm-aaaa» y «cad dd-mm-aaaa» se ponen sus fechas.' },
+    ], { textoBoton: 'Revisar', nota: 'Primero se enseña a qué ficha va cada uno. No se sube nada hasta que lo confirmes.' });
+    if (!v || !v.ficheros || !v.ficheros.length) return;
+    const files = [...v.ficheros];
+    const grandes = files.filter(f => f.size > 20 * 1048576);
+    if (grandes.length) return Dialogo.aviso({ titulo: 'Hay ficheros demasiado grandes', tono: 'aviso', texto: `Como mucho 20 MB cada uno: ${grandes.map(f => f.name).join(', ')}.` });
+    const casado = await api(`${BASE}/api/documentos/casar`, 'POST', { ficheros: files.map(f => f.name) }, 'No se han podido revisar');
+    if (!casado) return;
+    const filas = casado.filas;
+    const buenos = filas.filter(f => !f.error);
+    const html = `<p class="text-sm mb-3"><b>${buenos.length}</b> de ${filas.length} van a su ficha${filas.length - buenos.length ? `; <span class="text-telecab-red">${filas.length - buenos.length} no se suben</span>` : ''}.</p>
+      <div class="max-h-[55vh] overflow-y-auto border border-telecab-border rounded-xl">
+      <table class="w-full text-xs"><thead class="text-telecab-muted sticky top-0 bg-telecab-card"><tr>
+        <th class="text-left px-2 py-1.5">Fichero</th><th class="text-left px-2 py-1.5">Ficha</th><th class="text-left px-2 py-1.5">Qué es</th></tr></thead>
+      <tbody>${filas.map(f => `<tr class="border-t border-telecab-border/60 align-top">
+        <td class="px-2 py-1.5 break-all">${esc(f.fichero)}</td>
+        <td class="px-2 py-1.5">${f.persona ? `<b>${esc(f.persona)}</b><span class="block text-telecab-muted">Ficha ${esc(f.conductorId)}</span>` : ''}
+          ${f.error ? `<span class="block text-telecab-red">${esc(f.error)}</span>` : ''}</td>
+        <td class="px-2 py-1.5">${esc(f.tipoEtiqueta || '')}${f.fechaEmision ? `<span class="block text-telecab-muted">Expedido el ${esc(dmy(f.fechaEmision))}</span>` : ''}${f.fechaCaduca ? `<span class="block text-telecab-muted">Caduca el ${esc(dmy(f.fechaCaduca))}</span>` : ''}
+          ${f.aviso ? `<span class="block text-telecab-warn">${esc(f.aviso)}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+    if (!buenos.length) return Dialogo.aviso({ titulo: 'No hay nada que subir', html, ancho: 'max-w-4xl', tono: 'aviso' });
+    const ok = await Dialogo.confirmar({ titulo: `Subir ${buenos.length} ${buenos.length === 1 ? 'documento' : 'documentos'}`, html, ancho: 'max-w-4xl',
+      si: `Subir ${buenos.length}`, no: 'Cancelar' });
+    if (!ok) return;
+
+    // De uno en uno: un fichero que falla no tumba a los demás.
+    const porNombre = new Map(files.map(f => [f.name, f]));
+    const fallos = [];
+    let hechos = 0;
+    // El velo de la casa mientras se suben (telecabCarga: abrir y cerrar, equilibrados).
+    if (window.telecabCarga) window.telecabCarga.abrir();
+    try {
+      for (const f of buenos) {
+        const file = porNombre.get(f.fichero);
+        try {
+          const base64 = await leerFichero(file);
+          await Api.pedir(`${BASE}/api/documento`, { metodo: 'POST', datos: { conductorId: f.conductorId, tipo: f.tipo, nombre: file.name,
+            mime: file.type, base64, fechaEmision: f.fechaEmision, fechaCaduca: f.fechaCaduca } });
+          hechos++;
+        } catch (e) { fallos.push(`${f.fichero}: ${e.message}`); }
+      }
+    } finally {
+      if (window.telecabCarga) window.telecabCarga.cerrar();
+    }
+    await lst.recargar();
+    if (fallos.length) {
+      await Dialogo.aviso({ titulo: `Subidos ${hechos}; ${fallos.length} fallaron`, tono: 'aviso', ancho: 'max-w-3xl',
+        html: `<ul class="text-sm list-disc pl-5 space-y-1">${fallos.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` });
+    } else Dialogo.hecho(`Subidos ${hechos} documentos`);
   }
 
   // ── El Excel de altas ────────────────────────────────────────────────────

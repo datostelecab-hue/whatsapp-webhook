@@ -474,6 +474,30 @@ El Excel de esta tanda (las fichas en Word y el Excel de RR. HH. del zip «Altas
 - 79 contratos por confirmar;
 - 31 de alta: 30 de plantilla propia y 1 de ETT.
 
+**Rehecho la tarde del 02/12.** Camilo pidió dejar a todos con la fecha de alta de su primera vez en BOLT, para corregirla después desde la ficha. Así que el Excel **no lleva fecha de alta**: se queda la de db/319, «por confirmar». La única excepción es una persona que no está en BOLT y no llegó a entrar, que lleva alta = baja. Los NIE, fechas de nacimiento, sexos, nacionalidades y direcciones que faltaban se sacaron de las fotos de los documentos. La previa contra producción (solo lectura) da 11 filas que cambian, todas casadas por la cuenta de BOLT, y 0 errores.
+
+### Los documentos de la ficha (02/12/2026)
+
+Camilo: «los documentos que encuentres en el fichero que nos compartieron súbelos». La ficha de Barcelona tiene su bloque **Documentos**: ver, subir uno («Subir documento») y retirar.
+- Van al **mismo archivo que los de Madrid**, el módulo genérico Documentos: el índice en `documento` y los bytes en Drive. Por eso, de cada tipo solo hay uno vigente; uno nuevo deja el anterior en el historial.
+- Desde aquí solo se tocan los de la gente de la plantilla de Barcelona (`GENTE`). El de otra ficha da 404.
+- Subir y retirar es de RR. HH. (no Tráfico), como lo contractual. **Retirar no borra el archivo**: lo deja como no vigente, porque son papeles laborales.
+
+**«Subir documentos»** (en la lista) sube muchos de una vez. Cada fichero dice en su nombre de quién es y qué es:
+
+```
+<DNI o NIE> - <tipo>[ - exp dd-mm-aaaa][ - cad dd-mm-aaaa][ - nota].<ext>
+X1234567L - carné - exp 07-10-2019 - cad 07-10-2029.jpeg
+X1234567L - dni - cad 26-04-2028 - permiso de residencia.jpeg
+```
+
+- **Tipos** que entiende: dni, dni reverso, carné, carné reverso, cuenta, vida laboral o seguridad social, delitos, ficha (de alta), foto, vtc, contrato y otro.
+- **El tipo es el del primer trozo** (entre « - ») que diga uno: lo de detrás es una nota. «Permiso de residencia» es un NIE, no un carné.
+- Primero sale una **previa** (`casarDocumentos`), sin subir nada: a qué ficha va cada fichero (por el DNI, comparado sin espacios, puntos ni guiones), qué tipo y qué fechas. También salen los que no se entienden. Si van dos del mismo tipo para la misma persona, avisa: queda vigente el último.
+- Después se suben **uno a uno**, y al final se dice cuáles fallaron.
+
+Casa por el DNI de la ficha, así que **antes hay que importar el Excel de altas**, que es el que pone los DNI. Los 34 de esta tanda, ya renombrados, están fuera del repositorio, en `Scripts de análisis/altas-barcelona/documentos-para-subir/` (los prepara `preparar-documentos.py`). Las fechas de los carnés y de las tarjetas de residencia se leyeron de las fotos. Se dejaron fuera dos montajes (carné y tarjeta pegados en una foto), porque ya van por separado.
+
 ### Un candidato no es de la plantilla
 
 Desde db/320 un candidato de Selección de Barcelona es una ficha con `sede = 'barcelona'`, con candidatura y sin contrato. **No sale en la Plantilla** hasta que se le da de alta: la lista y la ficha se quedan con las fichas que no tienen candidatura, más quien tiene contrato o cuenta de BOLT en la sede (`GENTE`, en `plantilla.repo.js`). Si «Persona nueva» choca con un candidato, el aviso dice que se le da de alta desde Selección o la ETT.
@@ -483,11 +507,13 @@ Desde db/320 un candidato de Selección de Barcelona es una ficha con `sede = 'b
 ```
 plantilla.controller.js   las rutas (/barcelona/plantilla y su /api); Selección y ETT, en modules/Seleccion
                           (crear({ sede: 'barcelona' }), montadas en barcelona.controller.js)
-plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones y el importador del Excel
-plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuentas), plazas, choques
+plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones, el importador del Excel
+                          y los documentos (subir, retirar, descargar y casar por el nombre del fichero)
+plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuentas), plazas, choques,
+                          de quién es un documento (duenoDocumento) y las fichas de un DNI (fichasPorDni)
 vistas/barcelona-plantilla.ejs · public/assets/js/vistas/Barcelona/plantilla.js
 services/repo/sedeFicha.js   deMadrid(): el filtro de Madrid
-test/barcelona-plantilla.test.js
+test/barcelona-plantilla.test.js · test/barcelona-documentos.test.js (con un Drive de mentira)
 ```
 
 ## Selección y ETT (`/barcelona/seleccion` y `/barcelona/ett`, db/320, 02/12/2026)

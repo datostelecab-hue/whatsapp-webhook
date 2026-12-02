@@ -393,6 +393,146 @@ async function contratarCandidato(id, datos, quien) {
   return { contratoId, cuenta: libre || suya ? cuenta : null, boltEnlazada: !!libre, avisos };
 }
 
+// ── LOS DOCUMENTOS DE LA FICHA (02/12/2026) ─────────────────────────────────
+// Camilo: «los documentos que encuentres en el fichero que nos compartieron
+// súbelos». Los papeles de una ficha de Barcelona van al mismo archivo que los
+// de Madrid (Documentos, genérico: el índice en la base y los bytes en el
+// almacén), por su puerta. Desde aquí solo se tocan los de la gente de la
+// plantilla de Barcelona; subir y retirar es de RR. HH., como lo contractual.
+// Retirar no borra el archivo: lo deja como no vigente (papeles laborales).
+//
+// Para subir muchos de una vez («Subir documentos»), cada fichero dice en su
+// nombre de quién es y qué es: «<DNI o NIE> - <tipo>[ - exp dd-mm-aaaa][ - cad
+// dd-mm-aaaa][ - lo que sea].<ext>», por ejemplo «X1234567L - carné - exp
+// 07-10-2019 - cad 07-10-2029.jpeg». `casarDocumentos` lo lee y dice a qué ficha
+// va cada uno, antes de subir nada.
+
+const documentosSvc = () => require('../Documentos/documentos.service');
+const DOC_MAX_MB = 20;
+
+async function tiposDocumento() { return { tipos: await documentosSvc().tipos('conductor') }; }
+
+async function documentos(id) {
+  await laPersona(id);
+  return { documentos: await documentosSvc().listar('conductor', Number(id)) };
+}
+
+/** Un documento de una ficha de la plantilla. → { documento } */
+async function subirDocumento(datos, quien) {
+  exigeRRHH(quien, 'Subir un documento');
+  const d = datos || {};
+  const id = Number(d.conductorId);
+  await laPersona(id);
+  const tipos = await documentosSvc().tipos('conductor');
+  if (!tipos.some(t => t.codigo === d.tipo)) throw fallo('Ese tipo de documento no existe');
+  const base64 = String(d.base64 || '').replace(/^data:[^,]*,/, '');
+  if (!base64) throw fallo('No ha llegado el fichero');
+  if (base64.length * 0.75 > DOC_MAX_MB * 1024 * 1024) throw fallo(`El fichero pasa de ${DOC_MAX_MB} MB`);
+  const fecha = v => (v && ISO.test(String(v)) ? String(v) : null);
+  const documento = await documentosSvc().subir('conductor', id, {
+    tipo: d.tipo, nombre: String(d.nombre || 'documento').slice(0, 200), mime: d.mime || null, base64,
+    fechaEmision: fecha(d.fechaEmision), fechaCaduca: fecha(d.fechaCaduca),
+  }, quien);
+  return { documento: { id: Number(documento.id), tipo: documento.tipo, nombre: documento.nombre_archivo } };
+}
+
+/** El documento de alguien de la plantilla, o 404. */
+async function delaPlantilla(docId) {
+  const d = await repo.duenoDocumento(docId);
+  if (!d || !d.de_la_sede) throw fallo('Ese documento no es de la plantilla de Barcelona', 404);
+  return d;
+}
+
+async function retirarDocumento(docId, quien) {
+  exigeRRHH(quien, 'Retirar un documento');
+  await delaPlantilla(docId);
+  return { retirado: await documentosSvc().retirar(Number(docId), { borrarArchivo: false, ...quien }) };
+}
+
+async function descargarDocumento(docId) {
+  await delaPlantilla(docId);
+  return documentosSvc().descargar(Number(docId));
+}
+
+// Qué tipo dice el nombre de un fichero. El orden importa: «dni reverso» antes
+// que «dni», «carné reverso» antes que «carné». «Permiso de residencia» es el
+// NIE, no el carné.
+const TIPOS_POR_NOMBRE = [
+  [/\b(dni|nie)\s*(-\s*)?(reverso|detras|atras|trasera)\b/, 'dni_reverso'],
+  [/\b(carne|carnet|permiso)\s*(de\s*conducir\s*)?(-\s*)?(reverso|detras|atras|trasera)\b/, 'permiso_reverso'],
+  [/\b(carne|carnet|permiso\s*de\s*conducir|permiso\b(?!\s*de\s*residencia))/, 'permiso'],
+  [/\b(dni|nie|residencia)\b/, 'dni'],
+  [/\b(cuenta|banco|iban|titularidad)\b/, 'cuenta'],
+  [/\b(vida\s*laboral|seguridad\s*social|nss|naf)\b/, 'vida_laboral'],
+  [/\b(delitos|penales)\b/, 'penales'],
+  [/\b(ficha)\b/, 'ficha_alta'],
+  [/\b(foto|selfie)\b/, 'foto'],
+  [/\b(vtc)\b/, 'vtc'],
+  [/\b(contrato)\b/, 'contrato'],
+  [/\b(otro|otros)\b/, 'otro_conductor'],
+];
+const DNI_EN_NOMBRE = /(?:^|[^A-Z0-9])([XYZ]\d{7}[A-Z]|\d{8}[A-Z])(?![A-Z0-9])/i;
+// `plano` cambia guiones, puntos y barras por espacios: la fecha llega como «exp 07 10 2019».
+const FECHA_EN_NOMBRE = etiqueta => new RegExp(`\\b${etiqueta}\\s+(\\d{1,2})\\s+(\\d{1,2})\\s+(\\d{4})\\b`);
+
+/** Lo que dice el nombre de un fichero (puro): { dni, tipo, fechaEmision, fechaCaduca }. */
+function leerNombreDocumento(nombre) {
+  const base = String(nombre || '').replace(/\.[a-z0-9]{1,5}$/i, '');
+  const m = DNI_EN_NOMBRE.exec(base);
+  const sinDni = base.replace(m ? m[1] : '', ' ');
+  const resto = plano(sinDni);
+  // El tipo es el del primer trozo que diga uno («X - dni - … - permiso de
+  // residencia» es un dni): lo de detrás es una nota.
+  const tipoDe = t => (TIPOS_POR_NOMBRE.find(([re]) => re.test(t)) || [null, null])[1];
+  const tipo = sinDni.split(/\s+-\s+/).map(plano).filter(Boolean).map(tipoDe).find(Boolean) || null;
+  const fecha = etq => {
+    const f = FECHA_EN_NOMBRE(etq).exec(resto);
+    if (!f) return null;
+    const iso = `${f[3]}-${f[2].padStart(2, '0')}-${f[1].padStart(2, '0')}`;
+    const d = new Date(`${iso}T12:00:00Z`);
+    return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
+  };
+  return { dni: m ? m[1].toUpperCase() : null, tipo, fechaEmision: fecha('exp'), fechaCaduca: fecha('cad') };
+}
+
+/**
+ * ANTES DE SUBIR MUCHOS: de quién es cada fichero y qué es, por su nombre. No
+ * sube nada. → { filas: [{ fichero, conductorId, persona, tipo, tipoEtiqueta,
+ * fechaEmision, fechaCaduca, error, aviso }] }
+ */
+async function casarDocumentos({ ficheros } = {}, quien) {
+  exigeRRHH(quien, 'Subir documentos');
+  const nombres = (Array.isArray(ficheros) ? ficheros : []).map(f => String((f && f.nombre) || f || '')).filter(Boolean);
+  if (!nombres.length) throw fallo('No has elegido ningún fichero');
+  if (nombres.length > 200) throw fallo('Como mucho 200 ficheros de una vez');
+  const tipos = new Map((await documentosSvc().tipos('conductor')).map(t => [t.codigo, t.etiqueta]));
+  const porDni = new Map();
+  const filas = [];
+  for (const fichero of nombres) {
+    const l = leerNombreDocumento(fichero);
+    const fila = { fichero, conductorId: null, persona: null, tipo: l.tipo, tipoEtiqueta: tipos.get(l.tipo) || null,
+      fechaEmision: l.fechaEmision, fechaCaduca: l.fechaCaduca, error: null, aviso: null };
+    if (!l.dni) fila.error = 'El nombre no lleva el DNI o NIE de su dueño';
+    else if (!l.tipo || !tipos.has(l.tipo)) fila.error = 'El nombre no dice qué documento es (dni, dni reverso, carné, carné reverso, cuenta, vida laboral, delitos, ficha, foto, otro…)';
+    else {
+      if (!porDni.has(l.dni)) porDni.set(l.dni, await repo.fichasPorDni(l.dni));
+      const fichas = porDni.get(l.dni);
+      if (!fichas.length) fila.error = `Nadie en la plantilla de Barcelona tiene el documento ${l.dni}`;
+      else if (fichas.length > 1) fila.error = `El documento ${l.dni} está en ${fichas.length} fichas: súbelo desde la suya`;
+      else { fila.conductorId = Number(fichas[0].id); fila.persona = fichas[0].nombre; }
+    }
+    filas.push(fila);
+  }
+  // Dos del mismo tipo para la misma persona: solo el último queda vigente.
+  const vistos = new Map();
+  for (const f of filas.filter(x => !x.error)) {
+    const k = `${f.conductorId}|${f.tipo}`;
+    if (vistos.has(k)) f.aviso = `Ya va otro «${f.tipoEtiqueta}» suyo (${vistos.get(k)}): quedará vigente este y el otro, en el historial`;
+    vistos.set(k, f.fichero);
+  }
+  return { filas };
+}
+
 async function enlazarCuenta(id, driverUuid, quien) {
   exigeRRHH(quien, 'Enlazar una cuenta de BOLT');
   await laPersona(id);
@@ -1054,6 +1194,9 @@ module.exports = {
   actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
   // Para la Selección y la ETT de Barcelona (db/320).
   situacionPorTelefono, contratarCandidato, contratoAbiertoDe,
+  // Los documentos de la ficha (02/12/2026).
+  tiposDocumento, documentos, subirDocumento, retirarDocumento, descargarDocumento, casarDocumentos,
+  _leerNombreDocumento: leerNombreDocumento,
   previaExcel, aplicarExcel, excelModelo,
   // Para las pruebas
   _limpiarFila: limpiarFila, _fechaDe: fechaDe, _ibanDe: ibanDe, _telefonoDe: telefonoDe, _casanNombres: casanNombres, _palabras: palabras,

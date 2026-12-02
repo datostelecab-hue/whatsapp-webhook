@@ -24,11 +24,11 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 ## Barcelona: Plantilla, Selección y ETT (02/12/2026)
 
 - **db/319 aplicada** el 02/12/2026: 83 fichas nuevas y 4 enlaces; 31 de alta y 54 de baja, todos con las fechas «por confirmar» ([[Barcelona]], «La Plantilla»).
-- **Falta importar el Excel de altas** en Barcelona → Plantilla → «Importar Excel de altas». Es el que está en `Scripts de análisis/altas-barcelona/`, fuera del repositorio. La previa avisa de lo que RR. HH. tiene que revisar:
-  - un IBAN que no pasa el dígito de control (le falta una cifra);
-  - dos documentos con forma rara;
+- **Falta importar el Excel de altas** en Barcelona → Plantilla → «Importar Excel de altas». Es el que está en `Scripts de análisis/altas-barcelona/`, fuera del repositorio. No trae fechas de alta: se queda la de BOLT, «por confirmar» (02/12, tarde). La previa contra producción da 11 filas que cambian y 0 errores. Avisa de lo que RR. HH. tiene que revisar:
+  - un IBAN que no pasa el dígito de control (le falta una cifra, también en el Excel de RR. HH.);
   - un teléfono distinto del de la ficha.
-- **Las fechas por confirmar** (79 después del Excel) son de BOLT: las confirma o corrige RR. HH. desde la ficha.
+- **Después, «Subir documentos»** con los 34 ficheros de `Scripts de análisis/altas-barcelona/documentos-para-subir/`. Casan por el DNI, así que va **después** del Excel ([[Barcelona]], «Los documentos de la ficha»).
+- **Las fechas por confirmar** (79 después del Excel) son de BOLT: las confirma o corrige RR. HH. desde la ficha. Lo mismo con los datos que faltan: de las 72 fichas que solo salieron de BOLT se tiene el nombre, el teléfono y el correo.
 - **Fase 2 hecha: Selección y ETT de Barcelona** (db/320, aplicada el 02/12/2026 a las 13:07). En /barcelona/seleccion y /barcelona/ett, con las llaves de Madrid ([[Barcelona]], «Selección y ETT»).
 - **Quien tuvo ficha en Madrid no entra por la Selección de Barcelona**: se le dice que es de Madrid. Darle un contrato de Barcelona a una ficha de Madrid todavía no tiene pantalla.
 - Fuera, por ahora: nóminas, gestoría y portal de Barcelona.

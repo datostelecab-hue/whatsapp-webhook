@@ -19,6 +19,8 @@ const actor = require('../../services/repo/actor');
 
 // El Excel de altas viaja en base64 dentro del JSON: con su propio límite.
 router.use('/api/excel', express.json({ limit: '15mb' }));
+// Un documento va de uno en uno, en base64 (hasta 20 MB de fichero).
+router.use('/api/documento', express.json({ limit: '30mb' }));
 
 const quien = async req => ({ usuarioId: await actor.idDe(req), rol: (req.usuario || {}).rol || '' });
 
@@ -66,6 +68,25 @@ router.get('/api/excel/modelo', async (req, res) => {
   } catch (e) {
     console.error(`❌ [Barcelona · Plantilla] ${req.path}: ${e.stack || e.message}`);
     res.status(400).json({ status: 'error', msg: e.message });
+  }
+});
+
+// ── Los documentos de la ficha (02/12/2026) ────────────────────────────────
+router.get('/api/tipos-documento', responde(() => plantilla.tiposDocumento()));
+router.get('/api/conductor/:id/documentos', responde(req => plantilla.documentos(req.params.id)));
+router.post('/api/documento', responde(async req => plantilla.subirDocumento(req.body || {}, await quien(req))));
+router.delete('/api/documento/:id', responde(async req => plantilla.retirarDocumento(req.params.id, await quien(req))));
+// Muchos de una vez: primero de quién es cada uno (por su nombre); luego se suben de uno en uno.
+router.post('/api/documentos/casar', responde(async req => plantilla.casarDocumentos(req.body || {}, await quien(req))));
+// Se sirve por el ERP, con sus permisos: quien no entra en la Plantilla no lo ve.
+router.get('/api/documento/:id/descargar', async (req, res) => {
+  try {
+    const d = await plantilla.descargarDocumento(req.params.id);
+    res.set(require('../../services/adjuntos').cabecerasSeguras({ mime: d.mime, nombre: d.nombre }));
+    res.send(d.bytes);
+  } catch (e) {
+    console.error(`❌ [PLANTILLA BCN] descargar ${req.params.id}: ${e.message}`);
+    res.status(e.estado === 404 ? 404 : 400).send(e.estado === 404 ? 'No se encontró el documento' : e.message);
   }
 });
 
