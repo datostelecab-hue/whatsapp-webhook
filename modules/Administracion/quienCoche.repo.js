@@ -92,6 +92,9 @@ async function ultimoBolt(mat, ts) {
   // 02/12/2026), y uno que lleve meses parado los leería todos. Los cinco
   // últimos de cada uno, y fuera se desempata como en velocidad.repo
   // (los tramos de 0 segundos del mismo instante: gana el que llega más lejos).
+  // El desempate va ENTERO también dentro: hay coches con hasta 8 tramos en el
+  // mismo segundo (19/09/2026), y un LIMIT 5 solo por «desde» podía dejar fuera
+  // el que llega más lejos (Trampas conocidas).
   const r = await db.consulta(
     `${VEH_BOLT}
      SELECT ${COLS_BOLT}
@@ -99,7 +102,8 @@ async function ultimoBolt(mat, ts) {
        CROSS JOIN LATERAL (
          SELECT * FROM fv_tramo x
           WHERE x.vehiculo_uuid = veh.uuid AND x.conductor_uuid IS NOT NULL AND x.desde <= to_timestamp($2)
-          ORDER BY x.desde DESC LIMIT 5) t
+          ORDER BY x.desde DESC, COALESCE(x.hasta, x.senal_at, x.desde) DESC, x.id DESC
+          LIMIT 5) t
        LEFT JOIN fv_cat_situacion cs ON cs.codigo = t.situacion
        ${PERSONA_BOLT}
       ORDER BY t.desde DESC, COALESCE(t.hasta, t.senal_at, t.desde) DESC, t.id DESC

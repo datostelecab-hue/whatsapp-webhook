@@ -68,7 +68,7 @@ La hora consultada va en amarillo, lo posterior en gris, y cada página lleva su
 
 Comprobado con `EXPLAIN` en producción (solo lectura, 02/12/2026):
 - Las consultas van por los índices de cada tabla: tramos por coche, trayectos de Mapon por fecha, puertas, repostajes.
-- «El último tramo de BOLT antes de esa hora» se busca **coche a coche** (`LATERAL`). Con el `ORDER BY` de toda la tabla, PostgreSQL recorría hacia atrás todos los tramos de la flota (563.000).
+- «El último tramo de BOLT antes de esa hora» se busca **coche a coche** (`LATERAL`). Con el `ORDER BY` de toda la tabla, PostgreSQL recorría hacia atrás todos los tramos de la flota (563.000). Dentro del `LATERAL` va el desempate entero, no solo `desde`: con 8 tramos en el mismo segundo (pasa en producción), un `LIMIT 5` solo por `desde` dejaba fuera el que llega más lejos y salía uno de 0 s (arreglado el 02/12/2026; ver [[Trampas conocidas]]).
 - `velocidad.repo.quienConducia`, que usa la propuesta de Multas, tenía el mismo problema: arreglado igual el 02/12/2026, con el desempate entero también dentro del `LATERAL`. Ver [[Sanciones de velocidad#Coche a coche (02/12/2026)]].
 
 Relacionado: [[Multas]] · [[Administracion]] · [[Mapon]] · [[BOLT]] · [[Fichaje]] · [[Sanciones de velocidad]] · [[Combustible]] · [[Usuarios y permisos]]

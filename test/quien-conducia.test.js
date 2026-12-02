@@ -28,15 +28,17 @@ const tramo = (consulta, veh, cond, situacion, desde, hasta) => consulta(
   `INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, km_m)
    VALUES ($1, $2, $3, $4, $5, 0) RETURNING id`, [veh, cond, situacion, desde, hasta]).then(r => r.rows[0].id);
 
-test('ocho tramos en el mismo segundo: gana el que llega más lejos, aunque sea el primero que entró', () => conBase(async ({ consulta }) => {
+test('ocho tramos en el mismo segundo: gana el que llega más lejos, aunque sea el último que entró', () => conBase(async ({ consulta }) => {
   await coche(consulta, 'veh-qc-8', '1234 QCA');
   await coche(consulta, 'veh-qc-otro', '9999QCZ');
   await conductores(consulta, 'cond-qc-a', 'cond-qc-z');
   const T0 = '2026-09-19T00:41:29Z';
-  // Como el 19/09/2026 en producción: el largo (2 h 07 min) entra PRIMERO y
-  // detrás siete de 0 segundos en el mismo instante, de la misma persona.
-  await tramo(consulta, 'veh-qc-8', 'cond-qc-a', 'descanso', T0, en(T0, 127));
+  // Como el 19/09/2026 en producción: siete de 0 segundos y el largo (2 h 07 min)
+  // el ÚLTIMO, todos en el mismo instante y de la misma persona. Con un LIMIT 5
+  // solo por «desde» dentro del LATERAL, el índice daba los cinco primeros que
+  // entraron y el largo se quedaba fuera.
   for (let i = 0; i < 7; i++) await tramo(consulta, 'veh-qc-8', 'cond-qc-a', i % 2 ? 'descanso' : 'espera', T0, T0);
+  await tramo(consulta, 'veh-qc-8', 'cond-qc-a', 'descanso', T0, en(T0, 127));
   // Otro coche con alguien dentro a esa hora: no se mezcla.
   await tramo(consulta, 'veh-qc-otro', 'cond-qc-z', 'viaje', en(T0, 30), en(T0, 90));
 

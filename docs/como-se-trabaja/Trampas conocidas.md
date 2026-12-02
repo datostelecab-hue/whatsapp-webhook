@@ -1998,13 +1998,17 @@ comprueba con datos que empatan metidos en los dos órdenes: un desempate que se
 solo por `id` (en un sentido o en el otro) falla en uno de ellos.
 
 **Un `LIMIT` dentro de un `LATERAL` lleva el desempate entero (02/12/2026).** Para
-que fuera por el índice `(vehiculo_uuid, desde)`, `quienConducia` pasó a traer los
-cinco últimos tramos del coche en un `LATERAL` y desempatar fuera. Pero en
-producción hay coches con **hasta 8 tramos en el mismo segundo** (19/09/2026: siete
-de 0 s y uno de 2 h), y un `ORDER BY x.desde DESC LIMIT 5` dentro puede quedarse con
-cinco de 0 s y dejar fuera el bueno. **Remedio:** el mismo `ORDER BY` completo
-dentro y fuera; PostgreSQL sigue usando el índice y solo ordena el resto dentro de
-cada segundo (`Incremental Sort`). Ver [[Sanciones de velocidad#Coche a coche (02/12/2026)]].
+que fuera por el índice `(vehiculo_uuid, desde)`, `velocidad.repo.quienConducia` y
+`quienCoche.repo.ultimoBolt` traen los cinco últimos tramos del coche en un
+`LATERAL` y desempatan fuera. Pero en producción hay coches con **hasta 8 tramos en
+el mismo segundo** (19/09/2026: siete de 0 s y uno de 2 h), y un `ORDER BY x.desde
+DESC LIMIT 5` dentro se queda con los cinco que entraron primero: si el largo entró
+el último, fuera. Pasaba en `ultimoBolt` («¿Quién tenía el coche?»), que salió así y
+se arregló el mismo día. **Remedio:** el mismo `ORDER BY` completo dentro y fuera;
+PostgreSQL sigue usando el índice y solo ordena el resto dentro de cada segundo
+(`Incremental Sort`). Las dos pruebas (`quien-conducia.test.js` y
+`quien-coche.test.js`) meten el largo el último: con el `LIMIT 5` a secas fallan.
+Ver [[Sanciones de velocidad#Coche a coche (02/12/2026)]].
 
 **Los que se miraron y no tienen el fallo:** `zonasMapon.salidasEntre` (las salidas
 de zona) pide el tramo VIVO, con `hasta > instante`, y eso ya deja fuera el de 0 s; y

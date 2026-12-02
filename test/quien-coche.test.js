@@ -12,6 +12,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const svc = require('../modules/Administracion/quienCoche.service');
+const repo = require('../modules/Administracion/quienCoche.repo');
 const mapon = require('../services/mapon');
 const permisos = require('../services/permisos');
 const calendario = require('../services/calendario');
@@ -179,6 +180,28 @@ test('el justificante en PDF, con quién lo consultó', t => conBase(async ({ co
   const pdf = await svc.justificante({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, { usuarioId: u.id });
   assert.equal(pdf.bytes.subarray(0, 4).toString(), '%PDF');
   assert.match(pdf.nombre, /9001QCX - 2026-11-12 10h00\.pdf$/);
+}));
+
+test('ocho tramos de BOLT en el mismo segundo: el último antes de la hora es el que llega más lejos', () => conBase(async ({ consulta }) => {
+  // Como el 19/09/2026 en producción: siete de 0 segundos y el largo (2 h 07 min)
+  // el ÚLTIMO, todos en el mismo instante y de la misma persona. Con un LIMIT 5
+  // solo por «desde» dentro del LATERAL, el índice daba los cinco primeros que
+  // entraron y el largo se quedaba fuera (comprobado: esta prueba fallaba).
+  await consulta(`INSERT INTO fv_vehiculo (uuid, matricula) VALUES ('veh-qc8', '9003 QCY')`);
+  await consulta(`INSERT INTO fv_conductor (uuid) VALUES ('drv-qc8')`);
+  const T0 = a('2026-09-19', '02:41');
+  const fin = new Date(Date.parse(T0) + 127 * 60000).toISOString();
+  const tramo = (sit, hasta) => consulta(
+    `INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, senal_at) VALUES ('veh-qc8', 'drv-qc8', $1, $2, $3, $3)`,
+    [sit, T0, hasta]);
+  for (let i = 0; i < 7; i++) await tramo(i % 2 ? 'espera' : 'descanso', T0);
+  await tramo('descanso', fin);
+
+  const ts = Date.parse(T0) / 1000 + 3600;   // una hora después: dentro del largo
+  const u = await repo.ultimoBolt('9003QCY', ts);
+  assert.equal(u.conductor_uuid, 'drv-qc8');
+  assert.equal(u.situacion, 'descanso');
+  assert.equal(Number(u.hasta_ts) - Number(u.desde_ts), 127 * 60, 'el de 2 h 07 min, no uno de 0 s');
 }));
 
 test('la llave es propia y no la reparte ningún rol', () => {
