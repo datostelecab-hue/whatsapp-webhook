@@ -41,7 +41,8 @@ const MAPON = { antes: 120, despues: 60 };         // minutos que se le piden a 
 const error = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const normMat = m => String(m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const dmy = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
-const hm = min => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(Math.round(min % 60)).padStart(2, '0')}`;
+// Sin los segundos: con Math.round, 09:59:45 salía «09:60» (revisión, 02/12/2026).
+const hm = min => { const m = Math.floor(Number(min) || 0); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 const partes = ts => calendario.partesMadrid(new Date(Number(ts) * 1000));
 const n1 = v => (Math.round(Number(v) * 10) / 10).toLocaleString('es-ES');
 const euros = v => `${(Number(v) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
@@ -76,6 +77,9 @@ function leer({ matricula, fecha, hora } = {}) {
   const mat = normMat(matricula);
   if (!mat || mat.length < 4) throw error('Escribe la matrícula');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha || ''))) throw error('Elige el día');
+  // Que exista (un 31/11 se iba al 1/12 y el justificante decía el 31) y no sea absurda.
+  const d = new Date(`${fecha}T12:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== fecha || fecha < '2020-01-01') throw error('Ese día no existe: elige otro');
   const m = /^(\d{1,2}):(\d{2})$/.exec(String(hora || '').trim());
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) throw error('Escribe la hora (hh:mm)');
   const instante = calendario.instante(fecha, Number(m[1]) * 60 + Number(m[2]));
@@ -101,11 +105,14 @@ function seccionBolt({ tramos, ultimo, frescura }, ts, r) {
   for (const t of tramos) {
     const prev = juntos[juntos.length - 1];
     const d = Number(t.desde_ts), h = t.abierto ? null : Number(t.hasta_ts);
-    if (prev && prev.uuid === t.conductor_uuid && prev.conectado === !!t.conectado && prev.hasta != null && d - prev.hasta <= 60) {
-      prev.hasta = h; prev.situaciones.add(t.situacion_txt); prev.prestada = prev.prestada || !!t.prestada;
+    // La misma cuenta y la MISMA persona: una cuenta prestada cambia de dueño a
+    // medianoche, y juntarlas daba la noche entera al primero (revisión, 02/12/2026).
+    if (prev && prev.uuid === t.conductor_uuid && String(prev.conductorId) === String(t.conductor_id) && prev.prestada === !!t.prestada
+        && prev.conectado === !!t.conectado && prev.hasta != null && d - prev.hasta <= 60) {
+      prev.hasta = h; prev.situaciones.add(t.situacion_txt);
       if (h == null) prev.hastaVisto = Number(t.hasta_ts);
     } else {
-      juntos.push({ uuid: t.conductor_uuid, nombre: t.nombre, conectado: !!t.conectado, desde: d, hasta: h,
+      juntos.push({ uuid: t.conductor_uuid, conductorId: t.conductor_id, nombre: t.nombre, conectado: !!t.conectado, desde: d, hasta: h,
         hastaVisto: h == null ? Number(t.hasta_ts) : null, situaciones: new Set([t.situacion_txt]), prestada: !!t.prestada });
     }
   }
@@ -113,7 +120,12 @@ function seccionBolt({ tramos, ultimo, frescura }, ts, r) {
     const que = (j.conectado ? `Conectado (${[...j.situaciones].join(', ').toLowerCase()})` : 'Desconectado de BOLT: fue el último con el coche')
       + (j.prestada ? '. Con una cuenta prestada' : '')
       + (j.hasta == null ? `. Sigue abierto (última señal: ${r.corto(j.hastaVisto)})` : '');
-    return { ...fila(r, ts, { desde: j.desde, hasta: j.hasta }, j.nombre, que),
+    const f = fila(r, ts, { desde: j.desde, hasta: j.hasta }, j.nombre, que);
+    // Un tramo ABIERTO no llega hasta hoy: llega hasta su última señal, con la
+    // media hora de Multas. Si no, con la ingesta parada o un tramo huérfano, se
+    // daba por «conectado a esa hora» a quien BOLT no veía desde hacía horas.
+    if (j.hasta == null) f.ahora = j.desde <= ts && ts <= j.hastaVisto + sugerencia.VENTANA_BOLT_SEG;
+    return { ...f,
       estado: j.conectado ? `estaba conectado con el coche (${[...j.situaciones].join(', ').toLowerCase()})` : 'tenía el coche, desconectado de BOLT' };
   });
   const notas = [];
@@ -144,7 +156,7 @@ function seccionCuadrante({ plan, botDe, turno, previo, coche }, ts, r, mat) {
       else if (conOtro.length) bot = `en el bot con OTRO coche: ${[...new Set(conOtro.map(b => b.matricula))].join(', ')}`;
       else bot = 'no abrió turno en el bot';
       const que = `${p.rol === 'CT' ? 'Correturnos' : 'Fijo'} del ${nombreTurno(t)}`
-        + (p.ausente ? '. No trabajaba ese día (vacaciones, baja o libranza)' : '') + `. ${bot.charAt(0).toUpperCase()}${bot.slice(1)}.`;
+        + (p.ausente ? `. No trabajaba ese día: ${String(p.motivo || 'libraba').toLowerCase()}` : '') + `. ${bot.charAt(0).toUpperCase()}${bot.slice(1)}.`;
       filas.push({ cuando: `${t.turno === 'dia' ? 'Día' : 'Noche'} del ${dmy(t.dia)}`, quien: p.nombre, que,
         ahora: t.dia === turno.dia && t.turno === turno.turno && !p.ausente, despues: false, desdeTs: t.desde });
     }
@@ -191,9 +203,16 @@ function seccionPuertas({ puertas, ultima, motor }, ts, r) {
 /** Mapon: dónde estaba el coche y a quién le atribuyó cada trayecto. */
 function seccionMapon({ vivo, vivoError, guardadas, nombres, posicion, zonas, unidad }, ts, r) {
   const quienEs = id => (id ? (nombres.get(String(id)) || `Conductor de Mapon n.º ${id}`) : 'Sin conductor en Mapon');
-  const desdeVivo = vivo ? (ts - MAPON.antes * 60) : null, hastaVivo = vivo ? (ts + MAPON.despues * 60) : null;
+  // Un trayecto guardado se cambia por el de Mapon en vivo solo si una RUTA en
+  // vivo lo pisa: con una respuesta vacía, lo guardado se queda (revisión, 02/12/2026).
+  const rutasVivo = (vivo || []).filter(s => s.tipo === 'ruta')
+    .map(s => ({ d: Math.floor(s.desde / 1000), h: s.hasta == null ? Infinity : Math.floor(s.hasta / 1000) }));
+  const pisada = g => {
+    const d = Number(g.desde_ts), h = g.hasta_ts == null ? d : Number(g.hasta_ts);
+    return rutasVivo.some(x => x.d < h && d < x.h);
+  };
   const deGuardadas = guardadas
-    .filter(g => !vivo || Number(g.hasta_ts || g.desde_ts) < desdeVivo || Number(g.desde_ts) > hastaVivo)
+    .filter(g => !pisada(g))
     .map(g => fila(r, ts, { desde: Number(g.desde_ts), hasta: g.hasta_ts == null ? null : Number(g.hasta_ts) },
       quienEs(g.driver_id), `En marcha, ${n1((Number(g.metros) || 0) / 1000)} km`));
   const deVivo = (vivo || []).map(s => {
@@ -209,10 +228,11 @@ function seccionMapon({ vivo, vivoError, guardadas, nombres, posicion, zonas, un
   const notas = [];
   if (!unidad) notas.push('Este coche no tiene equipo de Mapon conocido.');
   else if (vivoError) notas.push(`Mapon no ha contestado (${vivoError}): van los trayectos guardados, sin direcciones ni paradas.`);
+  else if (vivo && !vivo.length) notas.push('Mapon no ha devuelto nada de ese equipo en esas horas: van los trayectos guardados.');
   const aHora = deVivo.find(f => f.ahora) || deGuardadas.find(f => f.ahora);
   let resumen;
   if (aHora) resumen = `A esa hora: ${aHora.que.charAt(0).toLowerCase()}${aHora.que.slice(1)}${aHora.quien !== '—' ? ` (conductor en Mapon: ${aHora.quien})` : ''}.`;
-  else if (vivo) resumen = 'A esa hora estaba parado (no hay trayecto de Mapon que la cubra).';
+  else if (vivo && vivo.length) resumen = 'A esa hora estaba parado (no hay trayecto de Mapon que la cubra).';
   else if (unidad) resumen = 'Ningún trayecto guardado de Mapon cubre esa hora: probablemente estaba parado.';
   else resumen = 'Sin datos de Mapon.';
   if (posicion) notas.push(`Posición del GPS más cercana a esa hora (${r.largo(Math.floor(posicion.t / 1000))}): ${posicion.lat.toFixed(5)}, ${posicion.lng.toFixed(5)}.`);
@@ -241,7 +261,9 @@ function ultimos({ bolt, bot, puerta, maponUlt }, ts, r) {
   const out = [];
   if (bolt) {
     const fin = Math.min(Number(bolt.hasta_ts), ts);
-    out.push({ fuente: 'BOLT', quien: bolt.nombre, ts: fin, texto: fin >= ts ? 'Conectado con el coche a esa hora' : `Con el coche en BOLT hasta las ${r.largo(fin)}` });
+    out.push({ fuente: 'BOLT', quien: bolt.nombre, ts: fin,
+      texto: fin >= ts ? (bolt.conectado ? 'Conectado con el coche a esa hora' : 'Tenía el coche a esa hora, desconectado de BOLT')
+        : `Con el coche en BOLT hasta las ${r.largo(fin)}` });
   }
   if (bot) {
     const fin = bot.hasta_ts == null ? ts : Math.min(Number(bot.hasta_ts), ts);
@@ -278,7 +300,8 @@ async function consultar(datos = {}, quien = {}) {
       errores[k] = e.message; return porDefecto;
     }
   };
-  const unidad = coche.unidadMapon;
+  // El equipo de Mapon de ESE día (el de hoy puede ser otro); si no se sabe, el de hoy.
+  const unidad = (await repo.unidadEn(q.mat, q.ts).catch(() => null)) || coche.unidadMapon;
   const [propuesta, estado, tramos, ultBolt, frescura, plan, turnosBot, ultBot, puertas, ultPuerta, motor,
     guardadas, zonas, repostajes, excesos, vivo, posicion, consultor] = await Promise.all([
     intenta('propuesta', () => sugerencia.sugerir(q.mat, q.instante), null),

@@ -326,6 +326,21 @@ la bitácora para quien trabaja de noche. Es deliberado.
 Había **seis copias** del array de días repartidas por el código. Y miércoles es
 **X**, no M.
 
+### Los minutos con segundos no se redondean: salía «09:60»
+
+`calendario.partesMadrid` da los minutos del día **con los segundos como fracción**. Si
+la hora sale con `Math.floor(min / 60)` y los minutos con `Math.round(min % 60)`, a
+partir de hh:59:30 los minutos llegan a 60 sin que suba la hora. Además, cualquier hora
+con 30 segundos o más sale con un minuto de más.
+
+Pasó en [[Quien tenia el coche]] (revisión del 02/12/2026): un tramo de BOLT de 08:00:00
+a 09:59:45 se escribía «08:00 – 09:59» en un sitio y «09:60» en otro, también en el
+justificante PDF.
+
+**Remedio:** quitar los segundos ANTES de partir (`Math.floor(min)`) y sacar la hora y
+los minutos de ese entero.
+
+
 ---
 
 ## [[Mapon]]: lo que devuelve no es lo que parece
@@ -1720,6 +1735,24 @@ empieza el 01/07/2026: las cifras de arriba decían «0,00 €» por hora, «0 v
 «0 viajes terminados», como si se hubiera trabajado gratis. **Remedio:** con horas
 y sin un pedido, «—» y «sin pedidos de BOLT ese mes». Un hueco no es un cero
 (es la misma regla del contrato de los días).
+
+### `f_cobertura(…, TRUE)` no trae a los ausentes: solo dentro de un evento
+
+El tercer parámetro de `f_cobertura`, `p_incluir_ausentes`, parece decir «dame también
+a los que faltan». Pero en la definición vigente (db/203) solo vuelve a meter a los
+ausentes en los días que caen dentro de un **evento operativo** vivo. Fuera de un
+evento, las llamadas con `TRUE` y con `FALSE` devuelven lo mismo. Y las libranzas
+(`vehiculo_descanso`, `libranza_excepcional`) se quitan en las dos.
+
+Pasó en [[Quien tenia el coche]] (revisión del 02/12/2026): se quería enseñar «estaba
+planificado, pero no trabajaba ese día» con la diferencia entre las dos llamadas. La
+fija de día que estaba de vacaciones no salía nunca, y el cuadrante decía «nadie tenía
+este coche planificado».
+
+**Remedio:** los titulares salen de las plazas del coche (`asignacion` + `plaza` +
+`cat_slot`, con los CT según `asignacion_dia`). Ausente es quien no sale en
+`f_cobertura(…, FALSE)`, con su motivo de `conductor_estado_hist`.
+
 
 ## MapLibre: tres formas de que el mapa no salga
 

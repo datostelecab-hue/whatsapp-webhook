@@ -30,13 +30,36 @@ async function coche(mat) {
               ORDER BY t.inicio DESC LIMIT 1) AS unit_bot,
             EXISTS (SELECT 1 FROM fv_vehiculo f WHERE ${MAT('f.matricula')} = $1) AS en_bolt
        FROM (SELECT 1) z
-       LEFT JOIN vehiculo v ON v.matricula_norm = $1`, [mat]);
+       -- Una matrícula puede tener una ficha viva y otras dadas de baja (el índice
+       -- único es solo de las vivas): manda la viva y, si no, la última (revisión,
+       -- 02/12/2026; como combustible.repo.cocheDe).
+       LEFT JOIN LATERAL (SELECT * FROM vehiculo x WHERE x.matricula_norm = $1
+                           ORDER BY (x.baja_at IS NULL) DESC, x.id DESC LIMIT 1) v ON TRUE`, [mat]);
   const x = r.rows[0] || {};
   return {
     id: x.id ? Number(x.id) : null, matricula: x.matricula || mat, sede: x.sede || null,
     marca: x.marca_modelo || null, baja: x.baja || null, enBolt: !!x.en_bolt,
     unidadMapon: x.unit_bolt || x.unit_bot || null,
   };
+}
+
+/**
+ * El equipo de Mapon que llevaba el coche ESE día: el de sus trayectos o sus
+ * turnos del bot más cercanos a esa hora (dos días a cada lado). El de hoy
+ * (`coche().unidadMapon`) puede ser otro si se le cambió el equipo (revisión,
+ * 02/12/2026). Nada si no se sabe.
+ */
+async function unidadEn(mat, ts) {
+  const r = await db.consulta(
+    `SELECT unit FROM (
+       SELECT r.unit_id::text AS unit, abs(${TS('r.inicio')} - $2) AS d FROM fv_ruta r
+        WHERE r.matricula = $1 AND r.inicio BETWEEN to_timestamp($2) - interval '2 days' AND to_timestamp($2) + interval '2 days'
+       UNION ALL
+       SELECT NULLIF(t.unit_id, ''), abs(${TS('t.inicio')} - $2) FROM fichaje_turno t
+        WHERE ${MAT('t.matricula')} = $1 AND NULLIF(t.unit_id, '') IS NOT NULL
+          AND t.inicio BETWEEN to_timestamp($2) - interval '2 days' AND to_timestamp($2) + interval '2 days') x
+      ORDER BY d LIMIT 1`, [mat, ts]);
+  return r.rows[0] ? r.rows[0].unit : null;
 }
 
 /** El estado del coche ese día en Vehículos (operativo, taller…). */
@@ -118,26 +141,48 @@ async function frescuraBolt() {
 }
 
 /**
- * El cuadrante de ese coche esos días: quién estaba planificado en cada turno.
- * Con `ausente`: los que tenían el coche pero no trabajaban ese día (vacaciones,
- * baja o libranza), que `f_cobertura` quita si no se le piden.
+ * El cuadrante de ese coche esos días: quién era el titular de cada plaza (el
+ * fijo, todos los días; el correturnos, los de su patrón) y si ese día trabajaba
+ * (`f_cobertura`). Quien no trabajaba sale con `ausente` y su motivo: la
+ * ausencia del día (vacaciones, baja…) o, si no, que libraba o lo relevaron.
+ *
+ * No vale pedir `f_cobertura(…, TRUE)`: ese interruptor solo devuelve a los
+ * ausentes en las fechas de un evento operativo (db/203), así que fuera de un
+ * evento el que estaba de vacaciones no salía nunca (revisión, 02/12/2026).
  */
 async function cuadrante(vehiculoId, desde, hasta) {
   if (!vehiculoId) return [];
-  const sql = conAusentes => db.consulta(
-    `SELECT to_char(f.dia, 'YYYY-MM-DD') AS dia, t.codigo AS turno, f.rol, f.slot, f.conductor_id,
-            COALESCE(${NOMBRE('c')}, 'Ficha ' || f.conductor_id) AS nombre
-       FROM f_cobertura($1::date, $2::date, $3) f
-       JOIN turno t ON t.id = f.turno_id
-       JOIN conductor c ON c.id = f.conductor_id
-      WHERE f.vehiculo_id = $4 AND f.conductor_id IS NOT NULL
-      ORDER BY f.dia, t.codigo, f.rol DESC, f.slot`, [desde, hasta, conAusentes, vehiculoId]);
-  const [todos, presentes] = await Promise.all([sql(true), sql(false)]);
+  const [titulares, presentes] = await Promise.all([
+    db.consulta(
+      `SELECT to_char(g.dia, 'YYYY-MM-DD') AS dia, t.codigo AS turno, s.rol, p.slot, a.conductor_id,
+              COALESCE(${NOMBRE('c')}, 'Ficha ' || a.conductor_id) AS nombre,
+              (SELECT ce.etiqueta FROM conductor_estado_hist h JOIN cat_estado_conductor ce ON ce.codigo = h.estado
+                WHERE h.conductor_id = a.conductor_id AND ce.es_ausencia
+                  AND h.desde <= g.dia::date AND (h.hasta IS NULL OR h.hasta >= g.dia::date)
+                ORDER BY h.desde DESC LIMIT 1) AS ausencia
+         FROM generate_series($1::date, $2::date, interval '1 day') g(dia)
+         JOIN asignacion a ON a.desde <= g.dia::date AND (a.hasta IS NULL OR a.hasta >= g.dia::date)
+         JOIN plaza p ON p.id = a.plaza_id AND p.baja_at IS NULL AND p.vehiculo_id = $3
+         JOIN cat_slot s ON s.slot = p.slot
+         JOIN turno t ON t.id = s.turno_id
+         JOIN conductor c ON c.id = a.conductor_id
+        WHERE s.rol <> 'CT' OR EXISTS (SELECT 1 FROM asignacion_dia ad
+                                        WHERE ad.asignacion_id = a.id AND ad.dia_semana = EXTRACT(ISODOW FROM g.dia)::smallint)
+        ORDER BY g.dia, t.codigo, s.rol DESC, p.slot`, [desde, hasta, vehiculoId]),
+    db.consulta(
+      `SELECT to_char(f.dia, 'YYYY-MM-DD') AS dia, t.codigo AS turno, f.conductor_id
+         FROM f_cobertura($1::date, $2::date) f JOIN turno t ON t.id = f.turno_id
+        WHERE f.vehiculo_id = $3 AND f.conductor_id IS NOT NULL`, [desde, hasta, vehiculoId]),
+  ]);
   const clave = x => `${x.dia}|${x.turno}|${x.conductor_id}`;
-  const estan = new Set(presentes.rows.map(clave));
+  const trabajan = new Set(presentes.rows.map(clave));
   const vistos = new Set();
-  return todos.rows.filter(x => !vistos.has(clave(x)) && vistos.add(clave(x)))
-    .map(x => ({ ...x, conductor_id: Number(x.conductor_id), ausente: !estan.has(clave(x)) }));
+  return titulares.rows.filter(x => !vistos.has(clave(x)) && vistos.add(clave(x)))
+    .map(x => {
+      const ausente = !trabajan.has(clave(x));
+      return { dia: x.dia, turno: x.turno, rol: x.rol, slot: x.slot, conductor_id: Number(x.conductor_id), nombre: x.nombre,
+        ausente, motivo: ausente ? (x.ausencia || 'libraba o lo relevaron') : null };
+    });
 }
 
 const COLS_BOT = `ft.id, ft.conductor_id, COALESCE(${NOMBRE('c')}, ft.nombre, 'Sin nombre') AS nombre, ft.matricula, ft.tipo, ft.estado,
@@ -216,7 +261,9 @@ async function rutasGuardadas(mat, unidad, desdeTs, hastaTs) {
        FROM fv_ruta r
       -- La matrícula se guarda normalizada (rutas.js): así van los índices
       -- (matricula, inicio) y (unit_id, …). Un trayecto no dura un día: el suelo.
-      WHERE (r.matricula = $1 OR r.unit_id = $2::bigint)
+      -- Por la matrícula; por el equipo, solo los trayectos sin matrícula: si no,
+      -- entraría lo que ese equipo hizo montado en otro coche (revisión, 02/12/2026).
+      WHERE (r.matricula = $1 OR (r.matricula IS NULL AND r.unit_id = $2::bigint))
         AND r.inicio > to_timestamp($3) - interval '1 day'
         AND r.inicio < to_timestamp($4) AND COALESCE(r.fin, r.inicio) > to_timestamp($3)
       ORDER BY r.inicio`, [mat, /^\d+$/.test(String(unidad || '')) ? String(unidad) : null, desdeTs, hastaTs]);
@@ -285,12 +332,14 @@ async function coches() {
   const r = await db.consulta(
     `SELECT v.matricula, v.marca_modelo, (v.baja_at IS NOT NULL) AS de_baja
        FROM vehiculo v WHERE COALESCE(v.sede, 'madrid') = 'madrid'
+        -- La ficha muerta de una matrícula que tiene otra viva no se ofrece.
+        AND (v.baja_at IS NULL OR NOT EXISTS (SELECT 1 FROM vehiculo o WHERE o.matricula_norm = v.matricula_norm AND o.baja_at IS NULL))
       ORDER BY (v.baja_at IS NOT NULL), v.matricula`);
   return r.rows;
 }
 
 module.exports = {
-  coche, estadoDelDia, tramosBolt, ultimoBolt, frescuraBolt, cuadrante,
+  coche, unidadEn, estadoDelDia, tramosBolt, ultimoBolt, frescuraBolt, cuadrante,
   turnosBot, ultimoBot, turnosBotDe, puertas, ultimaPuerta, motor,
   rutasGuardadas, nombresMapon, zonas, repostajes, excesos, nombreUsuario, coches,
 };

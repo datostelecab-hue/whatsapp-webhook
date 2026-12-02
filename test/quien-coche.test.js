@@ -211,3 +211,105 @@ test('la llave es propia y no la reparte ningún rol', () => {
     assert.ok(!permisos.semillaDeRol(rol).includes('/quien-tenia-el-coche'), rol);
   }
 });
+
+// ── Lo que encontró la revisión (02/12/2026) ───────────────────────────────
+
+test('el cuadrante enseña al planificado que estaba de vacaciones, con su motivo', t => conBase(async ({ consulta, fabrica }) => {
+  sinMaponVivo(t);
+  const { ana } = await escenario(consulta, fabrica);
+  await consulta(`INSERT INTO conductor_estado_hist (conductor_id, estado, desde, hasta) VALUES ($1, 'vacaciones', '2026-11-10', '2026-11-20')`, [ana.id]);
+  const r = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, {});
+  const cu = r.secciones.find(s => s.id === 'cuadrante');
+  const filaAna = cu.filas.find(f => /ANA/.test(f.quien) && /día del 12\/11/.test(f.que));
+  assert.ok(filaAna, 'sale aunque no trabajara');
+  assert.match(filaAna.que, /No trabajaba ese día: vacaciones/);
+  assert.equal(filaAna.ahora, false);
+  assert.match(cu.resumen, /Nadie tenía este coche planificado/);
+}));
+
+test('«lo último» dice desconectado cuando BOLT lo dice', t => conBase(async ({ consulta, fabrica }) => {
+  sinMaponVivo(t);
+  await escenario(consulta, fabrica);
+  const r = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '11:00' }, {});
+  const bolt = r.ultimos.find(u => u.fuente === 'BOLT');
+  assert.match(bolt.quien, /BETO/);
+  assert.equal(bolt.texto, 'Tenía el coche a esa hora, desconectado de BOLT');
+}));
+
+test('con una ficha vieja de la misma matrícula (de baja, de Barcelona) manda la viva', t => conBase(async ({ consulta, fabrica }) => {
+  sinMaponVivo(t);
+  const vieja = await fabrica.vehiculo({ matricula: '9001QCX', sede: 'barcelona' });
+  await consulta(`UPDATE vehiculo SET baja_at = '2026-05-01' WHERE id = $1`, [vieja.id]);
+  const { ana } = await escenario(consulta, fabrica);
+  const r = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, {});
+  assert.equal(r.coche.baja, null);
+  assert.equal(r.propuesta.propuesto.conductorId, String(ana.id));
+  const lista = (await svc.coches()).filter(c => c.matricula === '9001QCX');
+  assert.equal(lista.length, 1, 'la ficha muerta no se ofrece');
+}));
+
+test('Mapon: se pregunta por el equipo de ESE día, y una respuesta vacía no tapa lo guardado', t => conBase(async ({ consulta, fabrica }) => {
+  await escenario(consulta, fabrica);
+  await consulta(`UPDATE fv_vehiculo SET mapon_unit = 888 WHERE uuid = 'veh-qcx'`);   // hoy lleva otro equipo
+  // Un trayecto guardado a esa hora, y otro del mismo equipo montado en otro coche.
+  await consulta(`INSERT INTO fv_ruta (unit_id, route_id, matricula, inicio, fin, metros, driver_id) VALUES (777, 'r2', '9001QCX', $1, $2, 30000, 55)`,
+    [a(DIA, '09:40'), a(DIA, '10:20')]);
+  await consulta(`INSERT INTO fv_ruta (unit_id, route_id, matricula, inicio, fin, metros, driver_id) VALUES (777, 'r3', '9002QCX', $1, $2, 5000, 99)`,
+    [a(DIA, '06:00'), a(DIA, '06:30')]);
+  const orig = { configurado: mapon.configurado, recorridoUnidad: mapon.recorridoUnidad, posicionEn: mapon.posicionEn };
+  t.after(() => Object.assign(mapon, orig));
+  const pedido = [];
+  mapon.configurado = () => true;
+  mapon.recorridoUnidad = async unidad => { pedido.push(unidad); return []; };
+  mapon.posicionEn = async () => null;
+  const r = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, {});
+  assert.equal(pedido[0], '777', 'el equipo que llevaba ese día, no el de hoy');
+  const m = r.secciones.find(s => s.id === 'mapon');
+  assert.ok(m.filas.some(f => f.ahora && /30 km/.test(f.que)), 'el trayecto guardado de esa hora sigue');
+  assert.ok(!m.filas.some(f => /5 km/.test(f.que)), 'lo del equipo en otro coche no entra');
+  assert.match(m.resumen, /en marcha, 30 km/);
+  assert.ok(m.notas.some(n => /no ha devuelto nada/.test(n)));
+}));
+
+test('BOLT: las horas sin segundos, un tramo abierto vale hasta su última señal, y la cuenta prestada no junta personas', t => conBase(async ({ consulta, fabrica }) => {
+  sinMaponVivo(t);
+  const { beto } = await escenario(consulta, fabrica);
+  await fabrica.vehiculo({ matricula: '9003QCX' });
+  await consulta(`INSERT INTO fv_vehiculo (uuid, matricula) VALUES ('veh-3', '9003QCX')`);
+  // 08:00:00 – 09:59:45: sale «09:59», no «09:60».
+  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, senal_at)
+                  VALUES ('veh-3', 'drv-ana', 'viaje', $1, $2::timestamptz + interval '59 min 45 s', $2::timestamptz + interval '59 min 45 s')`,
+  [a(DIA, '08:00'), a(DIA, '09:00')]);
+  let r = await svc.consultar({ matricula: '9003QCX', fecha: DIA, hora: '10:30' }, {});
+  assert.equal(r.secciones.find(s => s.id === 'bolt').filas[0].cuando, '08:00 – 09:59');
+
+  // Un tramo abierto desde las 11:00 cuya última señal es de las 11:30: a las 17:50 no es «a esa hora».
+  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, senal_at) VALUES ('veh-3', 'drv-ana', 'viaje', $1, $2)`,
+    [a(DIA, '11:00'), a(DIA, '11:30')]);
+  r = await svc.consultar({ matricula: '9003QCX', fecha: DIA, hora: '17:50' }, {});
+  const bolt = r.secciones.find(s => s.id === 'bolt');
+  assert.ok(!bolt.filas.some(f => f.ahora), 'BOLT no la ve desde las 11:30');
+  assert.match(bolt.resumen, /nadie estaba conectado con este coche\. El último fue PRUEBA, ANA, hasta las 12\/11\/2026 11:30/);
+  await consulta(`UPDATE fv_tramo SET hasta = senal_at WHERE vehiculo_uuid = 'veh-3' AND hasta IS NULL`);
+
+  // La cuenta de ANA, prestada a BETO desde el 13: a medianoche cambia la persona.
+  const cuenta = (await consulta(`SELECT id FROM conductor_externo WHERE externo_id = 'drv-ana'`)).rows[0].id;
+  await consulta(`INSERT INTO cuenta_fantasma (conductor_id, cuenta_id, desde, motivo) VALUES ($1, $2, '2026-11-13', 'prueba')`, [beto.id, cuenta]);
+  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, senal_at) VALUES ('veh-3', 'drv-ana', 'espera', $1, $2, $2)`,
+    [a(DIA, '22:00'), a('2026-11-13', '00:00')]);
+  await consulta(`INSERT INTO fv_tramo (vehiculo_uuid, conductor_uuid, situacion, desde, hasta, senal_at) VALUES ('veh-3', 'drv-ana', 'espera', $1, $2, $2)`,
+    [a('2026-11-13', '00:00'), a('2026-11-13', '02:00')]);
+  r = await svc.consultar({ matricula: '9003QCX', fecha: '2026-11-13', hora: '01:00' }, {});
+  const noche = r.secciones.find(s => s.id === 'bolt').filas.filter(f => /22:00|00:00/.test(f.cuando));
+  assert.equal(noche.length, 2, 'una fila por persona');
+  assert.match(noche.find(f => f.ahora).quien, /BETO/);
+}));
+
+test('un día que no existe no se consulta, y el PDF translitera los nombres que no caben', () => {
+  assert.throws(() => svc._leer({ matricula: '9001QCX', fecha: '2026-11-31', hora: '10:00' }), /no existe/);
+  assert.throws(() => svc._leer({ matricula: '9001QCX', fecha: '1999-01-01', hora: '10:00' }), /no existe/);
+  const L = require('../modules/Administracion/quienCoche.pdf')._texto;
+  assert.equal(L('ȘTEFAN MĂDĂLIN'), 'STEFAN MADALIN');
+  assert.equal(L('Šimić'), 'Šimic');
+  assert.equal(L('A\u0081B'), 'A B');
+});

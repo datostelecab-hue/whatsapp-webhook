@@ -20,7 +20,24 @@ const C = {
 };
 // Las fuentes estándar del PDF (WinAnsi) no escriben flechas, guiones largos ni emojis.
 const SUST = { '→': '->', '–': '-', '—': '-', '·': '-', '…': '...', '“': '"', '”': '"', '‘': "'", '’': "'", '€': 'EUR', '−': '-', '×': 'x', '«': '"', '»': '"' };
-const L = s => String(s == null ? '' : s).replace(/[→–—·…“”‘’€−×«»]/g, c => SUST[c]).replace(/[^\x00-\xFF]/g, '').trim();
+// Lo que la Helvetica del PDF (WinAnsi) sí escribe aparte de Latin-1.
+const WINANSI = new Set('ŠšŽžŒœŸƒˆ˜‚„†‡‰‹›•™');
+const SIN_TILDE = { 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i', 'ø': 'ø' };
+/**
+ * Un texto que el PDF puede escribir. Las letras de fuera (Ș, ă, ł…) se
+ * transliteran en vez de borrarse: «ȘTEFAN MĂDĂLIN» salía «TEFAN MDLIN»
+ * (revisión, 02/12/2026). Los caracteres de control, que tumban la generación,
+ * pasan a espacio. El salto de línea se queda: separa párrafos.
+ */
+const L = s => [...String(s == null ? '' : s).replace(/[→–—·…“”‘’€−×«»]/g, c => SUST[c])].map(ch => {
+  const cp = ch.codePointAt(0);
+  if (ch === '\n') return ch;
+  if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) return ' ';
+  if (cp <= 0xFF || WINANSI.has(ch)) return ch;
+  if (SIN_TILDE[ch]) return SIN_TILDE[ch];
+  const base = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return [...base].every(c => c.codePointAt(0) <= 0xFF) ? base : '';
+}).join('').trim();
 
 const nombreFichero = r => `Quien tenia el coche - ${L(r.consulta.matricula)} - ${r.consulta.fecha} ${r.consulta.hora.replace(':', 'h')}.pdf`;
 
@@ -168,4 +185,4 @@ async function generar(r) {
   return doc.save();
 }
 
-module.exports = { generar, nombreFichero };
+module.exports = { generar, nombreFichero, _texto: L };

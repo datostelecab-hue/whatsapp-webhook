@@ -19,8 +19,11 @@
   const pastilla = (texto, tono) => `<span class="tc-pastilla tc-pastilla--${tono}">${esc(texto)}</span>`;
   let ultima = null;   // la última consulta que salió bien, para el justificante
 
-  // La hora se escribe con o sin los dos puntos: «1435» → «14:35».
+  // La hora se escribe con o sin los dos puntos: «1435» → «14:35». Si quien
+  // escribe pone los dos puntos, se respetan: «9:05» se queda (antes daba «90:5»).
   inHora.addEventListener('input', () => {
+    const m = /^(\d{1,2}):(\d{0,2})/.exec(inHora.value.replace(/[^\d:]/g, ''));
+    if (m) { inHora.value = `${m[1]}:${m[2]}`; return; }
     const d = inHora.value.replace(/\D/g, '').slice(0, 4);
     inHora.value = d.length > 2 ? `${d.slice(0, 2)}:${d.slice(2)}` : d;
   });
@@ -47,6 +50,8 @@
     if (!d.fecha) return Dialogo.aviso({ titulo: 'Falta el día', texto: 'Elige el día.', tono: 'aviso' });
     if (!/^\d{1,2}:\d{2}$/.test(d.hora)) return Dialogo.aviso({ titulo: 'Falta la hora', texto: 'Escribe la hora como hh:mm (por ejemplo 14:35).', tono: 'aviso' });
     caja.innerHTML = '<p class="text-sm text-telecab-muted p-4"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Mirando cada fuente…</p>';
+    // El justificante es el de lo que hay en pantalla: mientras no la haya, ninguno.
+    ultima = null;
     btnPdf.disabled = true;
     const r = await Api.get(`/quien-tenia-el-coche/api/consulta?${query(d)}`, { boton: btnConsultar, aviso: 'No se pudo consultar' });
     if (!r) { caja.innerHTML = ''; return; }
@@ -62,7 +67,14 @@
     if (!ultima) return;
     btnPdf.disabled = true;
     try {
-      const res = await fetch(`/quien-tenia-el-coche/api/justificante?${query(ultima)}`, { credentials: 'same-origin' });
+      let res;
+      try {
+        res = await fetch(`/quien-tenia-el-coche/api/justificante?${query(ultima)}`, { credentials: 'same-origin' });
+      } catch (_) {
+        throw new Error('No hay conexión con el servidor. Comprueba la red y vuelve a intentarlo.');
+      }
+      // Con la sesión caducada, al login, como cualquier petición de Api.
+      if (res.status === 401) { Api.irAlLogin(); return; }
       if (!res.ok || !/pdf/.test(res.headers.get('Content-Type') || '')) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.msg || `El servidor contestó ${res.status}`);
@@ -74,7 +86,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (e) {
       Dialogo.aviso({ titulo: 'No se pudo descargar el justificante', texto: e.message, tono: 'error' });
-    } finally { btnPdf.disabled = false; }
+    } finally { btnPdf.disabled = !ultima; }
   });
 
   const FUENTE = { bolt: 'BOLT', cuadrante: 'Cuadrante', fichaje: 'Fichaje del turno' };
