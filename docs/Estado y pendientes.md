@@ -27,7 +27,7 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
   - dos documentos con forma rara;
   - un teléfono distinto del de la ficha.
 - **Las fechas por confirmar** (79 después del Excel) son de BOLT: las confirma o corrige RR. HH. desde la ficha.
-- **Fase 2 hecha: Selección y ETT de Barcelona** (db/320). **Falta aplicar db/320** en /migraciones; sin ella, las dos pantallas de Barcelona dicen que falta y Madrid sigue igual ([[Barcelona]], «Selección y ETT»).
+- **Fase 2 hecha: Selección y ETT de Barcelona** (db/320, aplicada el 02/12/2026 a las 13:07). En /barcelona/seleccion y /barcelona/ett, con las llaves de Madrid ([[Barcelona]], «Selección y ETT»).
 - **Quien tuvo ficha en Madrid no entra por la Selección de Barcelona**: se le dice que es de Madrid. Darle un contrato de Barcelona a una ficha de Madrid todavía no tiene pantalla.
 - Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
 
