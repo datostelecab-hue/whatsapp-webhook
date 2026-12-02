@@ -19,7 +19,9 @@
   const b = h.bolt;
   const t = h.turno;
   const tj = h.tarjetas;
-  const pctViaje = h.trabajando ? Math.round((h.viaje / h.trabajando) * 100) : 0;
+  // La barra es la de BOLT (viaje sobre viaje + espera), no la de «trabajando»,
+  // que va con el 75 % de la nómina (02/12/2026).
+  const pctViaje = h.utilizacion || 0;
   const sp = tj && tj.esperaSinPosicion;
   const haySinPosicion = !!(sp && (sp.seg > 0 || sp.rechazados || sp.sinContestar));
 %>
@@ -56,7 +58,7 @@
       <div class="hor-barra" role="img" data-barra aria-label="Viaje <%= dur(h.viaje) %> y espera <%= dur(h.espera) %>">
         <i class="hor-barra-viaje" data-barra-viaje style="width:<%= pctViaje %>%"></i>
       </div>
-      <p class="suave peq">Trabajando es el tiempo en viaje y en espera en BOLT; el descanso no cuenta. Utilización: <b data-v="utilizacion" data-f="pct"><%= h.utilizacion == null ? '—' : h.utilizacion + ' %' %></b> (de ese tiempo, el que estuviste en viaje).</p>
+      <p class="suave peq">Trabajando es tu tiempo en viaje y en espera en BOLT, con al menos un <%= h.exigida %> % en viaje: si esperas más de eso, la espera que sobra no cuenta. El descanso tampoco. Utilización: <b data-v="utilizacion" data-f="pct"><%= h.utilizacion == null ? '—' : h.utilizacion + ' %' %></b> (de tu viaje y tu espera en BOLT, lo que fue viaje). Las tarjetas de abajo llevan las horas tal cual salen en BOLT.</p>
       <% if (h.sinCuentaBolt) { %>
       <p class="aviso peq" style="margin-top:.5rem">Tu ficha no tiene cuenta de BOLT enlazada: no se pueden contar tus horas de BOLT. Avisa a RRHH.</p>
       <% } %>

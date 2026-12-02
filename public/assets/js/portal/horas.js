@@ -79,7 +79,8 @@
     const nota = $('[data-sin-posicion]');
     if (nota) nota.hidden = !(sp && (sp.seg > 0 || sp.rechazados || sp.sinContestar));
     const barra = $('[data-barra-viaje]');
-    if (barra) barra.style.width = `${j.trabajando ? Math.round((j.viaje / j.trabajando) * 100) : 0}%`;
+    // La de BOLT: viaje sobre viaje + espera (trabajando va con el 75 %).
+    if (barra) barra.style.width = `${j.utilizacion || 0}%`;
     const b = $('[data-barra]');
     if (b) b.setAttribute('aria-label', `Viaje ${dur(j.viaje)} y espera ${dur(j.espera)}`);
     if (raiz) inicio = Number(j.inicioMs);

@@ -135,6 +135,8 @@ Camilo: *«En vez de exigir 77%, que solo sea 75%, que se pueda configurar tambi
 
 Nadie cobra menos que con el 77 %: a todos los que no llegaban se les quitan menos horas de espera, y quien está entre el 75 y el 77 % ya no pierde ninguna. A la ETT se le facturan algunas horas más.
 
+**El portal de conductores usa el mismo recorte** (02/12/2026): «Horas trabajando en tu turno» es viaje + espera de BOLT menos `esperaQuitada`, con estos mismos dos parámetros. Si se cambian aquí, el portal los sigue solo. Ver [[Portal de conductores]].
+
 ### Del 10/11 al 13/11/2026: un solo listón, el 77 % (db/239)
 
 Camilo: *«Necesito un ajuste importante en la nómina, tanto de ETT como propia. No vamos a ser tan agresivos, deja que todo mundo tenga al menos 77% de utilización, si tiene más de eso no le quitamos, si tiene menos de eso entonces le quitamos hasta llegar al 77%»*.

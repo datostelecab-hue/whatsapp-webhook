@@ -132,7 +132,10 @@ Camilo (01/12, al auditarlo): *«En los de espera y viaje, tiene que mostrarle s
 
 - **Pestaña «Horas»** (`/horas`, la sexta de la barra, entre Coche y Turnos) y una tarjeta «Mis horas» en el inicio. El código está en `modules/Portal/portal.horas.js`, y el reloj en `public/assets/js/portal/horas.js`.
 - **Ahora en BOLT**: su situación y desde cuándo, de la foto del ahora (la misma del mapa y de Control), de su cuenta más reciente.
-- **Horas trabajando en tu turno**, siempre, con o sin coche vinculado (y también sin el uso de coches): viaje + espera de BOLT (el descanso no cuenta, como en todo el ERP), con su barra, el desglose, la **utilización** (viaje / (viaje + espera)) y el descanso aparte.
+- **Horas trabajando en tu turno**, siempre, con o sin coche vinculado (y también sin el uso de coches): viaje + espera de BOLT **con el 75 % de utilización de la nómina** (ver abajo; el descanso no cuenta, como en todo el ERP), con su barra, el desglose, la **utilización** (viaje / (viaje + espera), la de BOLT) y el descanso aparte.
+  - **Con el 75 % desde el 02/12/2026.** Camilo: *«las otras tarjetas que tenemos (viaje, espera, espera fuera M-30, descanso/desconectado) queden con las horas tal cual salen en BOLT, pero la principal debe de estar ya calculada exigiendo al menos 75% de utilización y que ese sea su tiempo trabajando, aplicado desde ya»*. El caso que lo destapó: un conductor con 2 h de viaje y 4 de espera veía 6 h trabajando.
+  - **Es la pieza de la nómina, no otra copia**: trabajando = viaje + espera − `nominas.esperaQuitada` (la regla 4 de [[Nominas]]), con `utilUmbral` y `utilExigida` de `nomina_config`. Quien llega al 75 % ve lo mismo que en BOLT; quien no, ve viaje ÷ 0,75 (2 h de viaje y 4 de espera → **2 h 40 min**, no 6 h). Solo espera, sin un viaje: 0. Si se cambia el 75 en el panel de `/nominas`, el portal lo sigue solo (y la pantalla dice el número); si no se puede leer la config, el 75 % de por defecto.
+  - **Solo cambia esa cifra** (la grande de Mis horas y la de la tarjeta del inicio). El viaje, la espera, la **utilización**, la barra (sigue siendo viaje sobre viaje + espera) y las tarjetas de abajo salen **tal cual BOLT**. Se calcula al vuelo cada vez que se pide: no hay nada guardado que recalcular. La Ayuda lo explica.
   - **La ventana es la de su turno en curso**: el de día, de 00:00 a 24:00; el de noche, de 12:00 a 12:00 del día siguiente. Al acabar **vuelve a cero** y no hay histórico. La pantalla dice qué turno es, su ventana y cuándo vuelve a cero, y se recarga sola cuando cambia de turno.
   - **Es la regla de todo el ERP, no otra copia**: `services/flotaViva/repartoTurnos.js`, con `enCursoDe` (lo de UNA persona) y `turnoDeAhora`. Su turno sale del cuadrante (`f_cobertura`); si caben dos suyos (dobla día y noche), es el que más recientemente ha empezado a su hora (05:00 o 17:00). Sin plan (NN), va por la hora a la que empezó a trabajar: antes de las 12:00, día; desde las 12:00, noche. Mientras siga en esa sesión, no cambia.
   - **Cuentan sus cuentas de BOLT y las que tenga prestadas** (`cuenta_fantasma`); las suyas prestadas a otro, no. Cada segundo cuenta una vez: dos cuentas que se pisan no suman el doble, y el tramo que empezó antes se queda el rato.
@@ -177,7 +180,8 @@ Debajo de «Horas trabajando en tu turno», una tarjeta por estado que se despli
   - las ventanas de día y de noche, quien dobla, el NN y el día del cambio de hora;
   - las cuentas prestadas y los solapes, contra la base;
   - el cronómetro con y sin coche;
-  - qué pasa si no se pueden leer las horas.
+  - qué pasa si no se pueden leer las horas;
+  - el 75 % (02/12/2026): 2 h de viaje y 4 de espera → 2 h 40 min; quien pasa del 75 % o se queda justo en él, como en BOLT; solo espera → 0; el parámetro del panel manda; sin la config, el 75 % por defecto; viaje, espera, utilización y tarjetas sin tocar.
 
 ## El conductor de pruebas (24/11/2026, db/280)
 

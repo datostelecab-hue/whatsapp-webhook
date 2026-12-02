@@ -325,7 +325,9 @@ const objetivoDe = (jornada, cfg) => cfg.horasMetaMes40 * (jornada / 40);
  * hasta dejarlo en la exigida (75 %). El viaje no se toca nunca, y la propia
  * fórmula lo garantiza: X no puede pasar de la espera que tuvo. La usan las
  * variables (el mes de trabajo) y la base (del 26 al 25), cada una con su
- * periodo.
+ * periodo, y desde el 02/12/2026 el portal de conductores: «Horas trabajando
+ * en tu turno» (portal.horas) es lo de BOLT menos esto. Va en cualquier unidad
+ * (horas o segundos): la cuenta es proporcional.
  */
 function esperaQuitada(viajeH, esperaH, horasH, cfg) {
   const viaje = viajeH || 0, espera = esperaH || 0;
@@ -1324,6 +1326,7 @@ module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
   leerConfig, guardarConfig,
+  esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)
   calcular, cargar, congelar, descongelar, mesesCongelados, paraETT, finiquito, extras, mesesDeExtras,
   nominaBase,
   horasDelDia,

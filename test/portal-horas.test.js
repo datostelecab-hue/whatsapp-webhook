@@ -18,6 +18,7 @@ const repo = require('../modules/Portal/portal.repo');
 const coche = require('../modules/Portal/portal.coche');
 const ahora = require('../services/flotaViva/ahora');
 const R = require('../services/flotaViva/repartoTurnos');
+const nominas = require('../modules/Nominas/nominas.service');
 
 const H = 3600 * 1000;
 const T0 = Date.parse('2026-11-24T06:00:00Z');   // vinculó a las 07:00 de Madrid
@@ -147,8 +148,9 @@ test('lo que lleva en su turno, de la base: sus cuentas y las prestadas, cada se
 
 test('el cronómetro: las horas de su turno y sus tarjetas siempre; con coche, además las horas con el coche', async () => {
   const tarjetas = require('../modules/Portal/portal.tarjetas');
-  const reales = { estado: coche.estado, tj: tarjetas.tarjetasDe, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt };
+  const reales = { estado: coche.estado, tj: tarjetas.tarjetasDe, foto: ahora.foto, enCurso: R.enCursoDe, cuentas: repo.cuentasBolt, cfg: nominas.leerConfig };
   try {
+    nominas.leerConfig = async () => nominas.DEFAULTS;
     repo.cuentasBolt = async () => ['cuenta-suya'];
     tarjetas.tarjetasDe = async (persona, enCurso) => (enCurso ? { viaje: { seg: 3 * 3600, viajes: 9, kmCliente: 61.2 } } : null);
     ahora.foto = async () => ({ porConductor: new Map([['cuenta-suya', { situacion: 'espera', etiqueta: 'En espera', conectado: true, desde: new Date(T0 + 3.9 * H) }]]) });
@@ -181,5 +183,54 @@ test('el cronómetro: las horas de su turno y sus tarjetas siempre; con coche, a
     assert.equal(caida.vinculado, true);
   } finally {
     coche.estado = reales.estado; tarjetas.tarjetasDe = reales.tj; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso; repo.cuentasBolt = reales.cuentas;
+    nominas.leerConfig = reales.cfg;
+  }
+});
+
+// 02/12/2026, Camilo: «las otras tarjetas (viaje, espera, espera fuera M-30,
+// descanso/desconectado) queden con las horas tal cual salen en BOLT, pero la
+// principal debe de estar ya calculada exigiendo al menos 75% de utilización y
+// que ese sea su tiempo trabajando».
+test('horas trabajando con el 75 % de la nómina; viaje, espera, utilización y tarjetas, las de BOLT', async () => {
+  const cfg = { ...nominas.DEFAULTS, utilUmbral: 0.75, utilExigida: 0.75 };
+  const turno = (viajeH, esperaH) => ({ fecha: '2026-12-02', turno: 'dia', nn: false, clave: '2026-12-02|dia', iniMs: 0, finMs: 1,
+    viajeSeg: viajeH * 3600, esperaSeg: esperaH * 3600, seg: (viajeH + esperaH) * 3600, descansoSeg: 1800, cuentas: ['cuenta-suya'] });
+
+  // El caso que lo pidió: 2 h de viaje y 4 de espera son 6 h en BOLT, pero trabajando, 2 h 40 min (2 / 0,75).
+  const bajo = horas.delTurno(turno(2, 4), cfg);
+  assert.deepEqual([bajo.trabajando, bajo.viaje, bajo.espera, bajo.descanso, bajo.utilizacion, bajo.exigida],
+    [2 * 3600 + 40 * 60, 2 * 3600, 4 * 3600, 1800, 33, 75], 'solo cambia trabajando; lo demás, como en BOLT');
+  // Es la misma pieza que la nómina: lo que no cuenta es la espera que ella le quitaría.
+  assert.equal(6 * 3600 - bajo.trabajando, Math.round(nominas.esperaQuitada(2, 4, 6, cfg) * 3600));
+  // Quien ya pasa del 75 %, o se queda justo en él, no cambia.
+  assert.equal(horas.delTurno(turno(3, 0.5), cfg).trabajando, 3.5 * 3600, 'un 86 %: lo de BOLT');
+  assert.equal(horas.delTurno(turno(3, 1), cfg).trabajando, 4 * 3600, 'justo el 75 %: lo de BOLT');
+  // Solo espera, sin un viaje: nada trabajado (la misma cuenta que la nómina).
+  assert.equal(horas.delTurno(turno(0, 1), cfg).trabajando, 0);
+  // Manda el parámetro del panel de Nóminas: con un 80 %, 3 h de viaje y 1 de espera son 3 h 45 min.
+  const al80 = horas.delTurno(turno(3, 1), { ...cfg, utilUmbral: 0.8, utilExigida: 0.8 });
+  assert.deepEqual([al80.trabajando, al80.exigida, al80.utilizacion], [3.75 * 3600, 80, 75]);
+
+  // Por el cronómetro: la config se lee de la nómina y las tarjetas salen tal cual.
+  const tarjetas = require('../modules/Portal/portal.tarjetas');
+  const reales = { estado: coche.estado, tj: tarjetas.tarjetasDe, foto: ahora.foto, enCurso: R.enCursoDe, cfg: nominas.leerConfig };
+  try {
+    const tj = { viaje: { seg: 2 * 3600, viajes: 5, kmCliente: 40 }, esperaDentro: { seg: 3 * 3600 }, esperaFuera: { seg: 3600 }, descanso: { seg: 1800 } };
+    tarjetas.tarjetasDe = async () => tj;
+    ahora.foto = async () => ({ porConductor: new Map() });
+    coche.estado = async () => ({ puede: true, vinculado: false });
+    R.enCursoDe = async () => turno(2, 4);
+    nominas.leerConfig = async () => cfg;
+    const r = await horas.cronometro({ id: '1' }, { ahoraMs: T0 });
+    assert.deepEqual([r.trabajando, r.viaje, r.espera, r.utilizacion], [2 * 3600 + 40 * 60, 2 * 3600, 4 * 3600, 33]);
+    assert.deepEqual(r.tarjetas, tj, 'las tarjetas, tal cual salen en BOLT');
+    nominas.leerConfig = async () => ({ ...cfg, utilUmbral: 0.8, utilExigida: 0.8 });
+    assert.equal((await horas.cronometro({ id: '1' }, { ahoraMs: T0 })).trabajando, 2.5 * 3600, 'lo guardado en el panel manda');
+    nominas.leerConfig = async () => { throw new Error('caída de nomina_config'); };
+    assert.equal((await horas.cronometro({ id: '1' }, { ahoraMs: T0 })).trabajando, 2 * 3600 + 40 * 60,
+      'sin la config, el 75 % de por defecto');
+  } finally {
+    coche.estado = reales.estado; tarjetas.tarjetasDe = reales.tj; ahora.foto = reales.foto; R.enCursoDe = reales.enCurso;
+    nominas.leerConfig = reales.cfg;
   }
 });
