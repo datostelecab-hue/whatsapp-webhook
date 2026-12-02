@@ -12,6 +12,13 @@
 // desde el primer día lo que la hoja nunca tuvo — que su DNI no se repita y que
 // su teléfono no sea el de otro.
 //
+// LA SEDE (db/320, 02/12/2026). Barcelona tiene su Selección y su ETT sobre las
+// MISMAS tablas: la sede de una candidatura es la de su ficha (`conductor.sede`,
+// db/319). Todo lo que lista se pide con su sede —Madrid por omisión— y Madrid
+// solo ve lo suyo. La zona de Barcelona va en `sede_zona_id` (la de Madrid,
+// `base_zona_id`, apunta a base_zona), y las tandas de la agencia llevan sede.
+// Sin db/320, Madrid sigue como estaba y Barcelona dice que falta.
+//
 // AQUÍ SOLO HAY DATOS (01/10/2026). Lo que coordina con Conductores —abrir,
 // guardar, pasar a RRHH, importar la matriz, tramitar— vive en
 // `candidaturas.service.js` y entra por la puerta de Conductores; hasta ese día
@@ -24,6 +31,16 @@ const alta = require('../../services/repo/alta');
 const audit = require('../../services/repo/auditoria');
 const largos = require('../../services/repo/largos');
 const sedeFicha = require('../../services/repo/sedeFicha');
+const columnas = require('../../services/repo/columnas');
+
+const MADRID = 'madrid';
+const HOY = `(now() AT TIME ZONE 'Europe/Madrid')::date`;
+/** Barcelona necesita db/320; sin ella, se dice en vez de reventar. */
+async function exigeDb320(sede) {
+  if (sede !== MADRID && !(await columnas.hay('solicitud_ett', 'sede'))) {
+    throw new Error('Falta aplicar db/320 (Selección y ETT de Barcelona) en /migraciones');
+  }
+}
 
 // Las columnas del embudo que se pueden escribir desde la pantalla. Lo que no
 // esté aquí, o es de la persona o no se toca.
@@ -40,6 +57,9 @@ const sedeFicha = require('../../services/repo/sedeFicha');
 // Columnas que se escriben por el camino del proceso sin ser casillas del formulario.
 const CAMPOS_INTERNOS = {
   jornada_dias: { etiqueta: 'Modalidad de 40 horas', tipo: 'numero' },
+  // La zona de una candidatura de Barcelona (db/320). La pantalla la manda como
+  // `base_zona_id`, igual que en Madrid, y el servicio la traduce.
+  sede_zona_id: { etiqueta: 'Zona', tipo: 'numero' },
 };
 
 const CAMPOS = {
@@ -65,7 +85,7 @@ const CAMPOS = {
  * `candidaturas.service.catalogos`: para eso hay que saber qué campos son de la
  * persona, y eso lo dice Conductores.
  */
-async function catalogosBase() {
+async function catalogosBase(sede = MADRID) {
   const [estados, etapas, canales, turnos, zonas, jornadas, motivos] = await Promise.all([
     db.consulta(`SELECT codigo, etiqueta, etapa, orden, en_funnel, es_salida, etiqueta_ett
                    FROM cat_estado_candidatura WHERE NOT obsoleto ORDER BY orden`),
@@ -75,7 +95,9 @@ async function catalogosBase() {
     // solo existen para leer datos viejos. La pantalla no tiene que saberse
     // cuales son.
     db.consulta(`SELECT id, codigo, etiqueta, asignable FROM turno WHERE activo ORDER BY id`),
-    db.consulta(`SELECT id, nombre FROM base_zona ORDER BY nombre`),
+    // Las zonas de la sede: base_zona en Madrid; sede_zona (db/234) en las demás.
+    sede === MADRID ? db.consulta(`SELECT id, nombre FROM base_zona ORDER BY nombre`)
+      : db.consulta(`SELECT id, nombre FROM sede_zona WHERE sede = $1 AND activa ORDER BY nombre`, [sede]),
     db.consulta(`SELECT horas, etiqueta FROM cat_jornada WHERE activa ORDER BY orden`),
     // Cada motivo lleva a SU estado: no presentarse no es no pasar la
     // entrevista, y la agencia los lee distinto.
@@ -94,8 +116,18 @@ async function catalogosBase() {
  * Por omisión salen las candidaturas VIVAS. Las cerradas (descartes, bajas) se
  * piden aparte: son historia y en la pantalla del día a día solo estorban.
  */
-async function listar({ incluirCerradas = false, etapa, estado, canal } = {}) {
+async function listar({ incluirCerradas = false, etapa, estado, canal, sede = MADRID } = {}) {
+  await exigeDb320(sede);
   const donde = [], params = [];
+  // La sede, la de la ficha (db/319): Madrid no ve a los candidatos de
+  // Barcelona ni Barcelona a los de Madrid.
+  if (sede === MADRID) {
+    const soloMadrid = await sedeFicha.idDeMadrid('conductor_id');
+    if (soloMadrid) donde.push(soloMadrid.replace(/^\s*AND\s+/, ''));
+  } else {
+    params.push(sede);
+    donde.push(`conductor_id IN (SELECT id FROM conductor WHERE sede = $${params.length})`);
+  }
   if (!incluirCerradas) donde.push('cerrado_at IS NULL');
   if (etapa)  { params.push(etapa);  donde.push(`etapa = $${params.length}`); }
   if (estado) { params.push(estado); donde.push(`estado = $${params.length}`); }
@@ -107,7 +139,17 @@ async function listar({ incluirCerradas = false, etapa, estado, canal } = {}) {
     `SELECT * FROM v_candidatura
       ${donde.length ? 'WHERE ' + donde.join(' AND ') : ''}
       ORDER BY estado_orden, creado_at DESC`, params);
-  return conCarnet(r.rows);
+  return conCarnet(r.rows.map(zonaDeSuSede));
+}
+
+/**
+ * La zona, la de su sede: en una candidatura de Barcelona, la de sede_zona, con
+ * los mismos nombres que en Madrid (`zona` y `base_zona_id`). Así la pantalla y
+ * el Excel de la agencia no tienen que saber de sedes.
+ */
+function zonaDeSuSede(f) {
+  if (!f || !f.sede || f.sede === MADRID) return f;
+  return { ...f, base_zona_id: f.sede_zona_id || null, zona: f.sede_zona || null };
 }
 
 /**
@@ -144,7 +186,32 @@ async function conCarnet(filas) {
 async function filaFicha(id) {
   const r = await db.consulta('SELECT * FROM v_candidatura WHERE id = $1', [Number(id)]);
   if (!r.rows[0]) return null;
-  return (await conCarnet([r.rows[0]]))[0];
+  return (await conCarnet([zonaDeSuSede(r.rows[0])]))[0];
+}
+
+/** La candidatura VIVA de una ficha, si la tiene (lo que `porTelefono` busca). */
+async function vivaDeFicha(conductorId) {
+  const r = await db.consulta(
+    `SELECT * FROM v_candidatura WHERE conductor_id = $1 AND cerrado_at IS NULL`, [Number(conductorId)]);
+  return r.rows[0] ? zonaDeSuSede(r.rows[0]) : null;
+}
+
+/** De qué sede es una candidatura (la de su ficha). Nada si no existe. */
+async function sedeDe(id) {
+  if (!/^\d+$/.test(String(id || ''))) return null;
+  const r = await db.consulta(
+    `SELECT ${await sedeFicha.columna('c')} FROM candidatura k JOIN conductor c ON c.id = k.conductor_id WHERE k.id = $1`,
+    [Number(id)]);
+  return r.rows[0] ? r.rows[0].sede : null;
+}
+
+/** De qué sede es la persona de un documento. Nada si no existe. */
+async function sedeDeDocumento(docId) {
+  if (!/^\d+$/.test(String(docId || ''))) return null;
+  const r = await db.consulta(
+    `SELECT ${await sedeFicha.columna('c')} FROM documento d JOIN conductor c ON c.id = d.conductor_id WHERE d.id = $1`,
+    [Number(docId)]);
+  return r.rows[0] ? r.rows[0].sede : null;
 }
 
 /**
@@ -156,13 +223,7 @@ async function filaFicha(id) {
  */
 async function porTelefono(telefono) {
   const situacion = await alta.porTelefono(telefono);
-  let candidatura = null;
-  if (situacion.ficha) {
-    const r = await db.consulta(
-      `SELECT * FROM v_candidatura WHERE conductor_id = $1 AND cerrado_at IS NULL`,
-      [situacion.ficha.id]);
-    candidatura = r.rows[0] || null;
-  }
+  const candidatura = situacion.ficha ? await vivaDeFicha(situacion.ficha.id) : null;
   return { situacion, candidatura };
 }
 
@@ -255,7 +316,9 @@ function valorDe(def, v) {
 
 /** De quién es una candidatura. Nada si no existe. */
 async function conductorDe(id) {
-  return (await db.consulta('SELECT conductor_id FROM candidatura WHERE id = $1', [Number(id)])).rows[0];
+  return (await db.consulta(
+    `SELECT k.conductor_id, ${await sedeFicha.columna('c')}
+       FROM candidatura k JOIN conductor c ON c.id = k.conductor_id WHERE k.id = $1`, [Number(id)])).rows[0];
 }
 
 /**
@@ -360,7 +423,7 @@ async function descartar(id, { motivoCodigo, detalle, usuarioId } = {}) {
 /** Lo que hay que saber de la persona antes de contratarla. */
 async function paraContratar(id) {
   return (await db.consulta(
-    `SELECT k.conductor_id, k.estado, c.empleo_vigente,
+    `SELECT k.conductor_id, k.estado, c.empleo_vigente, ${await sedeFicha.columna('c')},
             btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS quien,
             (SELECT e164 FROM conductor_telefono
               WHERE conductor_id = c.id AND vigente_hasta IS NULL
@@ -419,6 +482,10 @@ const FICHA_COLUMNAS = `k.id, k.num_hijos,
             c.id AS conductor_id, c.nombre, c.apellidos, c.dni_nie, c.email,
             c.estado_civil, c.naf, c.direccion, c.codigo_postal,
             c.observaciones, c.iban_cifrado,
+            -- db/320: la sede, y la localidad y la provincia de la persona. La
+            -- ficha de Madrid pone siempre las de la empresa; la de Barcelona,
+            -- las suyas (ver seleccion.service.fijosDe).
+            c.sede, c.localidad AS persona_localidad, c.provincia AS persona_provincia,
             tel.e164 AS telefono,
             -- LAS FECHAS SALEN YA ESCRITAS DE LA BASE, en dd/mm/aaaa.
             --
@@ -457,9 +524,16 @@ const FICHA_UNIONES = `       LEFT JOIN LATERAL (
          SELECT fecha_emision, fecha_caduca FROM documento
           WHERE conductor_id = c.id AND tipo = 'permiso' AND vigente
           ORDER BY id DESC LIMIT 1) per ON TRUE
+       -- El contrato: el de Madrid de una ficha de Madrid; el de su sede
+       -- (sede_contrato, db/319) de una de Barcelona.
        LEFT JOIN LATERAL (
-         SELECT alta, jornada_horas, (baja IS NULL) AS abierto FROM conductor_periodo_empleo
-          WHERE conductor_id = c.id ORDER BY (baja IS NULL) DESC, alta DESC LIMIT 1) emp ON TRUE
+         SELECT x.alta, x.jornada_horas, x.abierto FROM (
+           SELECT alta, jornada_horas, (baja IS NULL) AS abierto FROM conductor_periodo_empleo
+            WHERE conductor_id = c.id AND c.sede = 'madrid'
+           UNION ALL
+           SELECT alta, round(jornada_horas)::smallint, (baja IS NULL OR baja >= ${HOY}) FROM sede_contrato
+            WHERE conductor_id = c.id AND sede = c.sede AND c.sede <> 'madrid') x
+          ORDER BY x.abierto DESC, x.alta DESC LIMIT 1) emp ON TRUE
        LEFT JOIN LATERAL (
          SELECT array_agg(d.dia_semana ORDER BY d.dia_semana) AS dias
            FROM patron_libranza pl
@@ -496,6 +570,8 @@ function aDatosFicha(f) {
     ...(f.jornada_horas ? { jornada: `${f.jornada_horas} HORAS` } : {}),
     iban, observaciones: f.observaciones,
     libranza: diasDeLibranza(f.libra_dias),
+    // Para las fichas de otra sede (db/320): la ficha de Madrid no las imprime.
+    sede: f.sede || MADRID, persona_localidad: f.persona_localidad || '', persona_provincia: f.persona_provincia || '',
   };
 }
 
@@ -637,7 +713,13 @@ function parsearMatriz(texto) {
 async function personaPorDni(dni) {
   if (!dni) return null;
   const r = await db.consulta(
-    `SELECT c.id, c.empleo_vigente, ${await sedeFicha.columna('c')},
+    `SELECT c.id, ${await sedeFicha.columna('c')},
+            -- «De alta», en SU sede: en Barcelona lo dice su contrato de allí
+            -- (sede_contrato, db/319); empleo_vigente es solo de Madrid.
+            CASE WHEN c.sede = 'madrid' THEN c.empleo_vigente
+                 ELSE EXISTS (SELECT 1 FROM sede_contrato s
+                               WHERE s.conductor_id = c.id AND s.sede = c.sede
+                                 AND s.alta <= ${HOY} AND (s.baja IS NULL OR s.baja >= ${HOY})) END AS empleo_vigente,
             btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS quien,
             (SELECT e164 FROM conductor_telefono
               WHERE conductor_id = c.id AND vigente_hasta IS NULL
@@ -649,12 +731,29 @@ async function personaPorDni(dni) {
 }
 
 /** Una tabla pegada es una solicitud: se abre y se devuelve su id. */
-async function abrirSolicitud(recibida, referencia, usuarioId) {
+async function abrirSolicitud(recibida, referencia, usuarioId, sede = MADRID) {
+  // La de Madrid, como siempre (la sede, por omisión, con db/320 o sin ella).
+  if (sede === MADRID) {
+    const r = await db.consulta(
+      `INSERT INTO solicitud_ett (recibida_at, referencia, usuario_id)
+       VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3) RETURNING id`,
+      [recibida || null, referencia || null, usuarioId || null]);
+    return r.rows[0].id;
+  }
+  await exigeDb320(sede);
   const r = await db.consulta(
-    `INSERT INTO solicitud_ett (recibida_at, referencia, usuario_id)
-     VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3) RETURNING id`,
-    [recibida || null, referencia || null, usuarioId || null]);
+    `INSERT INTO solicitud_ett (recibida_at, referencia, usuario_id, sede)
+     VALUES (COALESCE($1::date, CURRENT_DATE), $2, $3, $4) RETURNING id`,
+    [recibida || null, referencia || null, usuarioId || null, sede]);
   return r.rows[0].id;
+}
+
+/** De qué sede es una tanda de la agencia. Nada si no existe; sin db/320, todas de Madrid. */
+async function sedeDeSolicitud(id) {
+  const conSede = await columnas.hay('solicitud_ett', 'sede');
+  const r = await db.consulta(
+    `SELECT ${conSede ? 'sede' : `'madrid'::varchar AS sede`} FROM solicitud_ett WHERE id = $1`, [Number(id)]);
+  return r.rows[0] ? r.rows[0].sede : null;
 }
 
 /** Ata la candidatura a la solicitud, si no tenía ninguna. */
@@ -684,6 +783,10 @@ async function completarDeMatriz(id, solicitudId, m) {
       WHERE id = $9`,
     [m.estado, m.entrevista, m.jornadaEtt, m.turnoEtt, m.jornadaHoras, m.turnoId, m.zonaId,
      m.inicioPrevisto, id, solicitudId]);
+  // La zona de Barcelona (db/320), en su columna: solo si se manda.
+  if (m.sedeZonaId !== undefined) {
+    await db.consulta('UPDATE candidatura SET sede_zona_id = $2 WHERE id = $1', [id, m.sedeZonaId || null]);
+  }
 }
 
 // ── Lo que se le devuelve a la agencia ──────────────────────────────────────
@@ -706,11 +809,17 @@ async function completarDeMatriz(id, solicitudId, m) {
  * vienen calculados de la base, no contados aquí: `sin_decidir` impide mandar
  * nada, `pendientes` obliga a un segundo envío, y `contratados` es lo resuelto.
  */
-async function solicitudesETT({ incluirCerradas = true } = {}) {
+async function solicitudesETT({ incluirCerradas = true, sede = MADRID } = {}) {
+  // La sede de la tanda (db/320). Sin db/320 todas son de Madrid y Barcelona no tiene.
+  const conSede = await columnas.hay('solicitud_ett', 'sede');
+  if (!conSede && sede !== MADRID) return [];
+  const donde = [];
+  if (!incluirCerradas) donde.push('cerrada_at IS NULL');
+  if (conSede) donde.push('sede = $1');
   const r = await db.consulta(
     `SELECT * FROM v_solicitud_ett
-      ${incluirCerradas ? '' : 'WHERE cerrada_at IS NULL'}
-      ORDER BY recibida_at DESC, id DESC`);
+      ${donde.length ? 'WHERE ' + donde.join(' AND ') : ''}
+      ORDER BY recibida_at DESC, id DESC`, conSede ? [sede] : []);
   return r.rows;
 }
 
@@ -748,12 +857,13 @@ function porQueNoSeManda(s) {
  * Guarda la FOTO de lo que se dijo. Recontarlo un mes después daría otro número,
  * porque los pendientes de entonces ya se resolvieron.
  */
-async function registrarEnvio(solicitudId, { formato = 'excel', usuarioId } = {}) {
+async function registrarEnvio(solicitudId, { formato = 'excel', usuarioId, sede = MADRID } = {}) {
   const id = Number(solicitudId);
   if (!id) throw new Error('Falta la solicitud');
   return db.transaccion(async cli => {
     const s = (await cli.query('SELECT * FROM v_solicitud_ett WHERE id = $1', [id])).rows[0];
-    if (!s) throw new Error('No existe esa solicitud');
+    // La tanda de otra sede no existe aquí (db/320).
+    if (!s || (s.sede || MADRID) !== sede) throw new Error('No existe esa solicitud');
     if (!s.puede_enviar) throw new Error(porQueNoSeManda(s));
 
     const r = await cli.query(
@@ -805,11 +915,11 @@ async function registrarEnvio(solicitudId, { formato = 'excel', usuarioId } = {}
  * contratada, ni descartada, ni esperando—, y eso da igual si va en una tanda o
  * en una lista suelta.
  */
-async function paraETTElegidos(ids) {
+async function paraETTElegidos(ids, sede = MADRID) {
   const lista = [...new Set((ids || []).map(Number).filter(Number.isInteger))];
   if (!lista.length) throw new Error('No has elegido a nadie');
 
-  let filas = await listar({ canal: 'bolsa_ett', incluirCerradas: true });
+  let filas = await listar({ canal: 'bolsa_ett', incluirCerradas: true, sede });
   const porId = new Map(filas.map(c => [Number(c.id), c]));
 
   const faltan = lista.filter(id => !porId.has(id));
@@ -826,7 +936,7 @@ async function paraETTElegidos(ids) {
   return mapearParaETT(elegidos);
 }
 
-async function paraETT({ solicitudId } = {}) {
+async function paraETT({ solicitudId, sede = MADRID } = {}) {
   // SOLO HAY SEGUNDO ENVIO SI QUEDA ALGUIEN PENDIENTE DE ASIGNAR.
   //
   // Se comprueba antes de construir nada: de poco sirve dejar generar un Excel
@@ -835,13 +945,13 @@ async function paraETT({ solicitudId } = {}) {
   if (solicitudId) {
     const s = (await db.consulta('SELECT * FROM v_solicitud_ett WHERE id = $1',
       [Number(solicitudId)])).rows[0];
-    if (!s) throw new Error('No existe esa solicitud');
+    if (!s || (s.sede || MADRID) !== sede) throw new Error('No existe esa solicitud');
     // El "sin decidir" se deja pasar aposta: unas lineas mas abajo se vuelve a
     // mirar y alli si se puede decir QUIENES faltan, que es lo accionable.
     if (!s.puede_enviar && !s.sin_decidir) throw new Error(porQueNoSeManda(s));
   }
 
-  let filas = await listar({ canal: 'bolsa_ett', incluirCerradas: true });
+  let filas = await listar({ canal: 'bolsa_ett', incluirCerradas: true, sede });
   if (solicitudId) filas = filas.filter(c => String(c.solicitud_id) === String(solicitudId));
 
   // LA SOLICITUD SE MANDA ENTERA. Si alguien sigue sin decidir, no se genera nada.
@@ -963,7 +1073,10 @@ async function eliminar(id, { usuarioId } = {}) {
               -- borrar. Justo es el caso que la base no deja dar de baja (baja < alta),
               -- así que borrarla es lo único que se puede hacer con ella.
               (SELECT count(*)::int FROM conductor_periodo_empleo e
-                WHERE e.conductor_id = k.conductor_id AND e.alta <= CURRENT_DATE) AS empleos,
+                WHERE e.conductor_id = k.conductor_id AND e.alta <= CURRENT_DATE)
+              -- Y en Barcelona (db/319): un contrato de allí también es haber trabajado.
+              + (SELECT count(*)::int FROM sede_contrato s
+                WHERE s.conductor_id = k.conductor_id AND s.alta <= ${HOY}) AS empleos,
               (SELECT count(*)::int FROM candidatura o
                 WHERE o.conductor_id = k.conductor_id AND o.id <> k.id) AS otras
          FROM candidatura k JOIN conductor c ON c.id = k.conductor_id
@@ -988,6 +1101,11 @@ async function eliminar(id, { usuarioId } = {}) {
       await cli.query(
         `UPDATE conductor_externo SET conductor_id = NULL, enlazado_at = NULL, enlazado_por = NULL
           WHERE conductor_id = $1`, [k.conductor_id]);
+      // Las de Barcelona van en su tabla (db/319), sin borrado en cascada.
+      await cli.query('DELETE FROM sede_conductor_bolt WHERE conductor_id = $1', [k.conductor_id]);
+      // Y su contrato de Barcelona que aún no ha empezado (el que no cuenta como
+      // «ha trabajado aquí»): en Madrid se va en cascada; este, a mano.
+      await cli.query(`DELETE FROM sede_contrato WHERE conductor_id = $1 AND alta > ${HOY}`, [k.conductor_id]);
       await cli.query('DELETE FROM conductor WHERE id = $1', [k.conductor_id]);
       personaBorrada = true;
     }
@@ -1043,6 +1161,8 @@ async function tramoFinal() {
            FROM documento doc
           WHERE doc.conductor_id = v.conductor_id AND doc.vigente) d ON TRUE
       WHERE v.estado IN ('listo_rrhh', 'pendiente_pin', 'alta', 'asignado', 'no_alta', 'rechazado_rrhh')
+            -- Solo Madrid: la gestoría de Barcelona no está en el ERP (db/320).
+            ${await sedeFicha.idDeMadrid('v.conductor_id')}
       ORDER BY v.estado_orden, v.creado_at DESC`);
   return r.rows;
 }
@@ -1140,7 +1260,8 @@ module.exports = { diasDeLibranza,
   // El tramo final: RRHH y Administración.
   tramoFinal, paraAltasExcel, marcarExcelAlta,
   // Las consultas de lo que coordina `candidaturas.service.js`.
-  catalogosBase, filaFicha, personaCruda, insertarPreseleccion, vivaDe, adelantarAListo,
+  catalogosBase, filaFicha, vivaDeFicha, sedeDe, sedeDeDocumento, sedeDeSolicitud, exigeDb320,
+  personaCruda, insertarPreseleccion, vivaDe, adelantarAListo,
   insertarContratada, conductorDe, guardarProceso,
   paraContratar, pactado, marcarDadoDeAlta, situacionBolt,
   personaPorDni, abrirSolicitud, atarASolicitud, yaImportada, completarDeMatriz,

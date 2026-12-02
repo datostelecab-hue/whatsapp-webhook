@@ -4,6 +4,10 @@
 
 (function () {
   const DEL_SERVIDOR = Casa.datos();
+  // De dónde cuelgan sus /api: /seleccion en Madrid, /barcelona/seleccion en
+  // Barcelona (db/320). La pantalla es la misma.
+  const BASE = DEL_SERVIDOR.base || '/seleccion';
+  const DE_MADRID = (DEL_SERVIDOR.sede || 'madrid') === 'madrid';
   const CAT = DEL_SERVIDOR.catalogos;
   // La de 40 horas se reparte en 40x5 o 40x4 (db/229). El resto, las del catálogo.
   const opcionesJornadaContratar = () => (CAT.jornadas || []).flatMap(x => Number(x.horas) === 40
@@ -66,7 +70,7 @@
     if (!v || tel9(v.telefono).length !== 9) return;
 
     let r;
-    try { r = await api('/seleccion/api/telefono/' + tel9(v.telefono)); }
+    try { r = await api(BASE + '/api/telefono/' + tel9(v.telefono)); }
     catch (e) { return Dialogo.aviso({ titulo: 'No se pudo buscar', texto: e.message, tono: 'error' }); }
 
     // Ya hay un proceso vivo con ese número: se abre y punto.
@@ -110,7 +114,7 @@
       datos = Object.assign(datos, n);
     }
 
-    const creada = await hacer(() => enviar('/seleccion/api/candidatura', 'POST', datos));
+    const creada = await hacer(() => enviar(BASE + '/api/candidatura', 'POST', datos));
     if (creada && creada.id) seleccion.abrir(creada.id);
   }
 
@@ -126,7 +130,7 @@
       { id: 'motivo', etiqueta: 'Motivo (si se descarta o se devuelve)', tipo: 'texto-largo' },
     ]);
     if (!v || !v.estado || v.estado === d.estado) return;
-    await hacer(() => enviar('/seleccion/api/candidatura/' + d.id + '/estado', 'POST', v));
+    await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/estado', 'POST', v));
   }
 
   /**
@@ -206,7 +210,7 @@
    * también el contrato, con la misma fecha de alta.
    */
   async function guardarDatos(d, cambios) {
-    const url = '/seleccion/api/candidatura/' + d.id;
+    const url = BASE + '/api/candidatura/' + d.id;
     try {
       await enviar(url, 'PUT', cambios);
     } catch (e) {
@@ -237,7 +241,7 @@
   /** Sacar las coordenadas de la dirección ya escrita. */
   async function accionGeo(d) {
     try {
-      const r = await enviar('/seleccion/api/geocodificar', 'POST', {
+      const r = await enviar(BASE + '/api/geocodificar', 'POST', {
         via: d.via_nombre, numero: d.via_numero, tipoVia: d.via_tipo,
         codigo_postal: d.codigo_postal, localidad: d.localidad, provincia: d.provincia,
         direccion: d.direccion,
@@ -248,7 +252,7 @@
         texto: r.lat + ', ' + r.lng + (r.formateada ? ' — ' + r.formateada : '') + '. ¿Se guardan?',
       });
       if (!ok) return;
-      await hacer(() => enviar('/seleccion/api/candidatura/' + d.id, 'PUT',
+      await hacer(() => enviar(BASE + '/api/candidatura/' + d.id, 'PUT',
         { coordenadas: r.lat + ', ' + r.lng }));
     } catch (e) {
       await Dialogo.aviso({ titulo: 'No se pudo geocodificar', texto: e.message, tono: 'error' });
@@ -285,23 +289,29 @@
         opciones: [{ valor: 'propia', texto: 'Plantilla propia' }, { valor: 'ett', texto: 'ETT' }] },
       { id: 'ettNombre', etiqueta: 'Nombre de la ETT', valor: 'GiGroup',
         ayuda: 'Solo si el contrato es por ETT. Cámbialo si viene de otra.' },
-    ], { nota: 'Se le abre el periodo de empleo y queda dado de alta. '
-             + 'El planificador recibe el aviso para colocarlo.' });
+    ], { nota: DE_MADRID
+      ? 'Se le abre el periodo de empleo y queda dado de alta. El planificador recibe el aviso para colocarlo.'
+      : 'Se le abre el contrato de Barcelona y queda dado de alta en su Plantilla. '
+        + 'En el planificador se le pone plaza con su cuenta de BOLT.' });
     if (!v || !v.alta) return;
 
-    const r = await hacer(() => enviar('/seleccion/api/candidatura/' + d.id + '/rrhh', 'POST', v));
+    const r = await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/rrhh', 'POST', v));
     if (!r) return;
     await Dialogo.aviso({
       titulo: 'Dado de alta',
       html: '<p class="text-sm">Ficha nº ' + esc(r.conductorId) + ' creada.</p>'
         + '<p class="text-sm mt-2">'
-        + (r.incorporacion && r.incorporacion.plazas
-          ? 'El planificador ya tiene el aviso con sus ' + esc(r.incorporacion.plazas) + ' plaza(s).'
-          : 'El planificador ya tiene el aviso para colocarlo.') + '</p>'
+        + (!DE_MADRID
+          ? 'Ya está en la Plantilla de Barcelona.'
+          : r.incorporacion && r.incorporacion.plazas
+            ? 'El planificador ya tiene el aviso con sus ' + esc(r.incorporacion.plazas) + ' plaza(s).'
+            : 'El planificador ya tiene el aviso para colocarlo.') + '</p>'
         + (r.faltaBolt
           ? '<p class="text-sm mt-2 text-telecab-warn"><b>No tiene cuenta de BOLT.</b> '
             + 'Sin ella no puede conducir: hay que darle de alta antes de que se incorpore.</p>'
           : '<p class="text-sm mt-2">Su cuenta de BOLT queda enlazada a la ficha.</p>')
+        // Lo que hay que mirar de su cuenta: desactivada, o de otra ficha.
+        + (r.boltAvisos || []).map(a => '<p class="text-sm mt-2 text-telecab-warn">' + esc(a) + '</p>').join('')
         // Entra con el bloqueo de motor encendido (26/10/2026).
         + (r.induccion ? '<p class="text-sm mt-2 text-telecab-warn"><b>Inducción del bloqueo de motor.</b> ' + esc(r.induccion) + '</p>' : ''),
       tono: (r.faltaBolt || r.induccion) ? 'aviso' : 'ok',
@@ -310,7 +320,7 @@
 
   /** La FICHA DE ALTA en PDF, con sus documentos incrustados. */
   async function accionFichaPDF(d) {
-    const r = await hacer(() => enviar('/seleccion/api/candidatura/' + d.id + '/ficha-pdf', 'POST'));
+    const r = await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/ficha-pdf', 'POST'));
     if (!r) return;
     await Dialogo.aviso({
       titulo: 'Ficha generada',
@@ -339,7 +349,7 @@
       si: 'Borrar',
     });
     if (!ok) return;
-    const r = await hacer(() => api('/seleccion/api/candidatura/' + d.id, { method: 'DELETE' }), false);
+    const r = await hacer(() => api(BASE + '/api/candidatura/' + d.id, { method: 'DELETE' }), false);
     if (!r) return;
     seleccion.volver();
     Dialogo.hecho('Borrada la candidatura de ' + r.quien
@@ -361,7 +371,7 @@
     const fd = new FormData();
     fd.append('tipo', key);
     fd.append('archivo', archivo, archivo.name);
-    await hacer(() => api('/seleccion/api/candidatura/' + d.id + '/documento',
+    await hacer(() => api(BASE + '/api/candidatura/' + d.id + '/documento',
       { method: 'POST', body: fd }));
   }
 
@@ -495,7 +505,7 @@
           tono: 'peligro',
         });
         if (!ok) return;
-        await hacer(() => api('/seleccion/api/documento/' + b.dataset.quitar, { method: 'DELETE' }));
+        await hacer(() => api(BASE + '/api/documento/' + b.dataset.quitar, { method: 'DELETE' }));
       });
     });
   }
@@ -507,7 +517,7 @@
     titulo: 'Selección',
     icono: 'fa-user-plus',
     clave: 'id',
-    origen: '/seleccion/api/lista',
+    origen: BASE + '/api/lista',
     vacio: 'No hay ninguna candidatura abierta. Empieza por el teléfono.',
     buscar: {
       texto: 'Buscar nombre, teléfono, DNI…',
@@ -555,13 +565,13 @@
     ],
 
     detalle: {
-      origen: id => '/seleccion/api/ficha/' + id,
+      origen: id => BASE + '/api/ficha/' + id,
       titulo: d => d.quien,
       subtitulo: d => [d.estado_etiqueta, d.dni_nie, d.telefono].filter(Boolean).join(' · '),
       // LA FOTO, al lado del nombre: la misma que en Plantilla, porque es de la
       // persona. OPCIONAL: nada pide que la haya.
       avatar: (d, hueco) => FotoPersona.pintar(hueco, {
-        url: '/seleccion/api/candidatura/' + d.id + '/foto',
+        url: BASE + '/api/candidatura/' + d.id + '/foto',
         fotoId: ((d.documentos || []).find(x => x.tipo === 'foto' && x.vigente) || {}).id || null,
         nombre: d.quien,
         puede: true,

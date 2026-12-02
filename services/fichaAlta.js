@@ -7,7 +7,9 @@
 // páginas tal cual (poniendo la etiqueta arriba en la primera).
 //
 // Los campos fijos (empresa, centro, jornada, salario…) van por defecto pero se
-// pueden sobreescribir pasándolos en `ficha`.
+// pueden sobreescribir pasándolos en `ficha`, o los de toda una sede con
+// `opciones.fijos` (db/320: la de Barcelona va sin centro, con la localidad de
+// la persona y su salario). Un fijo vacío ('') sale vacío.
 
 const { PDFDocument, StandardFonts, rgb } = require('pdf-lib');
 
@@ -145,14 +147,15 @@ function anexarError(pdf, fonts, label) {
  * @param {Array}  documentos - [{label, bytes, mime}] ya descargados.
  * @returns {Promise<Uint8Array>}
  */
-async function generarFichaPDF(ficha = {}, documentos = []) {
+async function generarFichaPDF(ficha = {}, documentos = [], { fijos = null } = {}) {
+  const F = { ...FIJOS, ...(fijos || {}) };
   const pdf = await PDFDocument.create();
   const fonts = {
     reg: await pdf.embedFont(StandardFonts.Helvetica),
     bold: await pdf.embedFont(StandardFonts.HelveticaBold)
   };
   const g = k => limpio(ficha[k] || '');
-  const of = k => limpio(ficha[k] || FIJOS[k]);
+  const of = k => limpio(ficha[k] || F[k]);
 
   const page = pdf.addPage(A4);
   const H = A4[1];
@@ -212,7 +215,8 @@ async function generarFichaPDF(ficha = {}, documentos = []) {
   y = filaAncha(page, y, HF, 'OBSERVACIONES:', g('observaciones'), fonts);
   y = filaAncha(page, y, HF, 'EMPRESA:', of('empresa'), fonts);
   y = filaAncha(page, y, HF, 'CENTRO DE TRABAJO:', of('centro'), fonts);
-  y = filaAncha(page, y, HF, 'SALARIO BRUTO MENSUAL (PAGAS EXTRAS PRORRATEADAS):', salarioDe(ficha), fonts);
+  y = filaAncha(page, y, HF, 'SALARIO BRUTO MENSUAL (PAGAS EXTRAS PRORRATEADAS):',
+    salarioDe(fijos && fijos.salario && !ficha.salario ? { ...ficha, salario: fijos.salario } : ficha), fonts);
 
   y -= 18;
   texto(page, '* Es obligatorio rellenar todos los campos', M, y, fonts.bold, 8.5, ROJO_NOTA);

@@ -378,6 +378,9 @@ const RUTA_A_CLAVE = [
   // Madrid. Sin esta línea, '/barcelona' no tiene clave y la vería cualquiera
   // que entre en la sede. Lo contractual y lo personal, además, solo RR. HH.
   ['/barcelona/plantilla',        '/plantilla'],
+  // Su Selección y su ETT (db/320): con las llaves de Madrid, lo eligió Camilo.
+  ['/barcelona/seleccion',        '/seleccion'],
+  ['/barcelona/ett',              '/ett'],
   // Los tickets de Tráfico cuelgan de /planificador pero NO son planificar:
   // cerrarlos o comentarlos son POST, y sin esta línea el reparto por método
   // les exigiría el permiso de editar el tablero. Quien abre la bandeja puede

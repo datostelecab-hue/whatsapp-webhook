@@ -9,6 +9,12 @@
 // —es lo que se sabe de un candidato antes que nada— pero no identifica: una
 // persona puede cambiar de número y haber tenido dos procesos.
 //
+// LA SEDE (db/320, 02/12/2026): Barcelona tiene esta misma Selección en
+// /barcelona/seleccion. Lo que lista o abre lleva su `sede` ('madrid' por
+// omisión); lo que va por el id de una candidatura lo comprueba el controlador
+// (una de la otra sede «no existe» aquí), y la ficha de alta pone lo de la sede
+// de la persona (`fijosDe`).
+//
 // Aquí vive lo que el controlador tenía dentro y no le tocaba:
 //   · el CATÁLOGO de documentos que hay que pedir,
 //   · el RESUMEN del embudo,
@@ -83,10 +89,10 @@ function faltaParaLaFicha(datos, ficha) {
  * tumbar la página: si las vacantes fallan se recluta igual, y sin catálogos se
  * ve la lista aunque los desplegables salgan vacíos.
  */
-async function paraLaPantalla() {
+async function paraLaPantalla(sede = 'madrid') {
   const vacio = { estados: [], canales: [], turnos: [], zonas: [], funnel: [] };
   // Las vacantes se fueron el 23/11/2026: la plaza se reserva en el planificador.
-  const c = await cand.catalogos().catch(e => { console.error('❌ [Selección] catálogos:', e.message); return vacio; });
+  const c = await cand.catalogos(sede).catch(e => { console.error('❌ [Selección] catálogos:', e.message); return vacio; });
   return { catalogos: c, documentos: DOCUMENTOS };
 }
 
@@ -98,10 +104,10 @@ async function paraLaPantalla() {
  * su etiqueta, para que la pantalla no lleve su propia copia de las etapas —que
  * es como acaban discrepando.
  */
-async function lista({ incluirCerradas } = {}) {
+async function lista({ incluirCerradas } = {}, sede = 'madrid') {
   const [filas, { estados, funnel }] = await Promise.all([
-    cand.listar({ incluirCerradas: !!incluirCerradas }),
-    cand.catalogos(),
+    cand.listar({ incluirCerradas: !!incluirCerradas, sede }),
+    cand.catalogos(sede),
   ]);
 
   const porEstado = {};
@@ -209,6 +215,28 @@ async function fichaPDFDeConductor(conductorId, opciones, quien) {
   return generarFicha(datos, documentos || [], opciones, quien);
 }
 
+/**
+ * LO FIJO DE LA FICHA, el de la sede de la persona (db/320, 02/12/2026).
+ *
+ * La de Madrid lleva los de siempre (services/fichaAlta FIJOS: Alcobendas,
+ * localidad «MADRID», 1.442,14 €). La de Barcelona, lo que eligió Camilo: como
+ * sus fichas en Word nuevas, SIN centro de trabajo, la localidad y la provincia
+ * de la persona, y 1.500 € brutos al mes con 40 h (la parte proporcional con
+ * menos horas: 1.200 € con 32).
+ */
+const SALARIO_40_BARCELONA = 1500;
+function fijosDe(datos) {
+  if (!datos || !datos.sede || datos.sede === 'madrid') return null;
+  const horas = Number(String(datos.jornada || '40').replace(/\D/g, '')) || 40;
+  const euros = (SALARIO_40_BARCELONA * Math.min(horas, 40)) / 40;
+  return {
+    centro: '',
+    localidad: datos.persona_localidad || '',
+    provincia: datos.persona_provincia || '',
+    salario: euros.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' }),
+  };
+}
+
 async function generarFicha(datos, documentos, { guardar = true, fechaInicio = null } = {}, quien = {}) {
   const f = { documentos };
   // LA FECHA QUE SE ELIGE AL GENERARLA (08/10/2026): la de alguien de la ETT que
@@ -238,7 +266,7 @@ async function generarFicha(datos, documentos, { guardar = true, fechaInicio = n
     }
   }
 
-  const pdf = await generarFichaPDF(datos, adjuntos);
+  const pdf = await generarFichaPDF(datos, adjuntos, { fijos: fijosDe(datos) });
   const nombre = `FICHA DE ALTA - ${[datos.nombre, datos.apellidos].filter(Boolean).join(' ').trim() || datos.telefono || datos.conductorId}.pdf`;
   let doc = null;
   if (guardar) {
@@ -270,9 +298,13 @@ async function descargarDocumento(id, key) {
 }
 // ── El proceso ─────────────────────────────────────────────────────────────
 
-const catalogos = () => cand.catalogos();
-const porTelefono = tel => cand.porTelefono(tel);
-const abrir = (telefono, datos, quien) => cand.abrir(telefono, datos, quien);
+const catalogos = (sede = 'madrid') => cand.catalogos(sede);
+const porTelefono = (tel, sede = 'madrid') => cand.porTelefono(tel, sede);
+const abrir = (telefono, datos, quien, sede = 'madrid') => cand.abrir(telefono, datos, quien, sede);
+// De qué sede es una candidatura o el documento de una persona: el controlador
+// no deja tocar desde una sede lo de la otra (db/320).
+const sedeDe = id => cand.sedeDe(id);
+const sedeDeDocumento = docId => cand.sedeDeDocumento(docId);
 // ── Las fechas del carne ───────────────────────────────────────────────────
 // No son de la persona sino del DOCUMENTO del permiso. La regla —dónde van, qué
 // se comprueba— vive en Documentos, que la usa también Plantilla.
@@ -307,7 +339,7 @@ const eliminar = (id, quien) => cand.eliminar(Number(id), quien);
 /** Selección termina: se le abre el contrato y pasa a RRHH. */
 async function pasarARRHH(id, datos, quien) {
   const r = await cand.pasarARRHH(Number(id), datos, quien);
-  console.log(`👤 [SELECCIÓN] ${r.quien} pasa a RRHH (ficha ${r.conductorId})` +
+  console.log(`👤 [SELECCIÓN${r.sede && r.sede !== 'madrid' ? ' · ' + r.sede : ''}] ${r.quien} pasa a RRHH (ficha ${r.conductorId})` +
     (r.faltaBolt ? ' — SIN cuenta de BOLT' : ''));
   return r;
 }
@@ -423,6 +455,10 @@ const direccion = b => ((b.via && b.via.trim())
 const alContratar = (conductorId, { alta } = {}, quien = {}) =>
   cand.abrirContratada(Number(conductorId), { alta, soloSiExiste: true }, quien);
 
+/** Lo mismo desde la Plantilla de Barcelona (db/320): su candidatura viva queda en «alta». */
+const alContratarEnOtraSede = (conductorId, { alta } = {}, quien = {}) =>
+  cand.contratadaEnOtraSede(Number(conductorId), { alta }, quien);
+
 /**
  * Qué le falta a una persona para un tipo de contrato (`propia` o `ett`). Es el
  * listón de Selección (`exigencia.repo`), y Conductores lo pide al pasar a
@@ -431,9 +467,9 @@ const alContratar = (conductorId, { alta } = {}, quien = {}) =>
 const faltaPara = (conductorId, via) => require('./exigencia.repo').faltaPara(conductorId, via);
 
 module.exports = {
-  DOCUMENTOS, faltaPara,
+  DOCUMENTOS, faltaPara, sedeDe, sedeDeDocumento, _fijosDe: fijosDe,
   paraLaPantalla, lista, ficha, catalogos, porTelefono,
-  abrir, guardar, cambiarEstado, pasarARRHH, eliminar, alContratar,
+  abrir, guardar, cambiarEstado, pasarARRHH, eliminar, alContratar, alContratarEnOtraSede,
   tramoFinal, tramitarAlta, marcarExcelAlta, excelDeAltas,
   subirDocumento, retirarDocumento, descargarDocumento, fichaPDF, fichaPDFDeConductor, foto, subirFoto,
   direccion,

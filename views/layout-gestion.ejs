@@ -168,6 +168,9 @@
             { href: '/barcelona/mantenimientos', icono: 'fa-screwdriver-wrench', texto: 'Mantenimientos', id: 'bcn-mantenimientos' },
             // Sus fichas y contratos (db/319): con la llave de la Plantilla de Madrid.
             { href: '/barcelona/plantilla', icono: 'fa-users', texto: 'Plantilla', id: 'bcn-plantilla', llave: '/plantilla' },
+            // Su Selección y su ETT (db/320): las de Madrid, con sus llaves.
+            { href: '/barcelona/seleccion', icono: 'fa-user-plus', texto: 'Selección', id: 'bcn-seleccion', llave: '/seleccion' },
+            { href: '/barcelona/ett', icono: 'fa-people-arrows', texto: 'ETT', id: 'bcn-ett', llave: '/ett' },
             // Su caja (db/230): solo a quien tenga su llave, como en Madrid.
             { href: '/barcelona/recaudacion', icono: 'fa-money-bill-wave', texto: 'Recaudación', id: 'bcn-recaudacion', llave: '/barcelona/recaudacion' }]
            .filter(function (e) { return !e.llave || typeof permisos === 'undefined' || !permisos || permisos.indexOf(e.llave) >= 0; })

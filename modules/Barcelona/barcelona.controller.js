@@ -9,6 +9,8 @@
 //   /barcelona/visibilidad   las horas de la flota de Barcelona
 //   /barcelona/mantenimientos  el taller de sus coches (mantenimientos.controller.js)
 //   /barcelona/plantilla     sus fichas y contratos (plantilla.controller.js, db/319)
+//   /barcelona/seleccion     su Selección y su ETT: las de Madrid con su sede
+//   /barcelona/ett           (modules/Seleccion, db/320)
 //
 // Sin clave en el catálogo de permisos a propósito: cualquiera que entre con la
 // sede de Barcelona lo usa (Camilo, 07/10/2026). Ver services/sesion.js (SEDES).
@@ -75,6 +77,11 @@ router.use('/recaudacion', require('./recaudacion.controller'));
 // SU PLANTILLA (db/319, 02/12/2026): las fichas y los contratos de Barcelona,
 // con la llave de la Plantilla de Madrid (RUTA_A_CLAVE). En su fichero.
 router.use('/plantilla', require('./plantilla.controller'));
+// SU SELECCIÓN Y SU ETT (db/320, 02/12/2026): las mismas pantallas de Madrid
+// (modules/Seleccion) con la sede de Barcelona, y con las llaves de Madrid
+// (RUTA_A_CLAVE): Camilo eligió «Las llaves de Madrid».
+router.use('/seleccion', require('../Seleccion/seleccion.controller').crear({ sede: 'barcelona' }));
+router.use('/ett', require('../Seleccion/ett.controller').crear({ sede: 'barcelona' }));
 
 // ── El planificador ────────────────────────────────────────────────────────
 // db/234 (06/11/2026): el de Madrid con los datos de Barcelona; db/236 (el

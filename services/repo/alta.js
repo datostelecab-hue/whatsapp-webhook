@@ -183,6 +183,7 @@ async function porTelefono(telefono) {
     ficha: hayFicha ? {
       id: f.conductor_id,
       quien: f.quien,
+      sede: f.sede || 'madrid',
       dniNie: f.dni_nie,
       empleoVigente: f.empleo_vigente,
       situacion: f.situacion,

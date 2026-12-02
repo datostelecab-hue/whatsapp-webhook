@@ -31,8 +31,12 @@ async function hayTablas() {
 }
 
 // Las personas de la sede: su ficha es de allí, o tienen allí contrato o cuenta.
+// Un CANDIDATO de Selección (db/320: ficha de la sede con candidatura y sin
+// contrato) todavía no es de la plantilla: entra en cuanto se le da de alta,
+// con su contrato. Igual que en Madrid.
 const GENTE = `
   SELECT c.id FROM conductor c WHERE c.sede = $1 AND NOT c.es_centinela
+     AND NOT EXISTS (SELECT 1 FROM candidatura k WHERE k.conductor_id = c.id)
   UNION SELECT conductor_id FROM sede_contrato WHERE sede = $1
   UNION SELECT conductor_id FROM sede_conductor_bolt WHERE sede = $1`;
 
@@ -148,7 +152,7 @@ async function contrato(contratoId, sede = SEDE) {
 /** El contrato que sigue abierto (sin baja, o con baja que aún no ha llegado), o null. */
 async function contratoAbierto(id, sede = SEDE) {
   const r = await db.consulta(
-    `SELECT s.id, ${FECHA('s.alta')} AS alta, ${FECHA('s.baja')} AS baja, s.tipo
+    `SELECT s.id, ${FECHA('s.alta')} AS alta, ${FECHA('s.baja')} AS baja, s.tipo, s.ett_nombre
        FROM sede_contrato s
       WHERE s.sede = $1 AND s.conductor_id = $2 AND (s.baja IS NULL OR s.baja >= ${HOY})
       ORDER BY s.alta DESC LIMIT 1`, [sede, Number(id)]);
@@ -219,6 +223,11 @@ async function cuentaDeLaSede(driverUuid, sede = SEDE) {
   return r.rows[0] || null;
 }
 
+// Solo candidato de Selección: tiene candidatura y nunca tuvo contrato en ninguna sede.
+const ES_CANDIDATO = `(EXISTS (SELECT 1 FROM candidatura k WHERE k.conductor_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM sede_contrato s WHERE s.conductor_id = c.id)
+  AND NOT EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id))`;
+
 /**
  * Quién tiene ya ese DNI o ese teléfono (en cualquier sede), para decirlo con
  * nombre en vez del error de PostgreSQL. `excluir`: la propia ficha.
@@ -228,7 +237,7 @@ async function choques({ dni, telefono }, excluir = null) {
   const dniLimpio = String(dni || '').replace(/[\s.-]/g, '').toUpperCase();
   if (dniLimpio) {
     const r = await db.consulta(
-      `SELECT c.id, ${NOMBRE} AS nombre, c.sede FROM conductor c
+      `SELECT c.id, ${NOMBRE} AS nombre, c.sede, ${ES_CANDIDATO} AS candidato FROM conductor c
         WHERE NOT c.es_centinela AND upper(regexp_replace(COALESCE(c.dni_nie, ''), '[\\s.-]', '', 'g')) = $1
           AND ($2::bigint IS NULL OR c.id <> $2) LIMIT 1`, [dniLimpio, excluir]);
     if (r.rows[0]) out.push({ campo: 'DNI', ...r.rows[0] });
@@ -236,11 +245,52 @@ async function choques({ dni, telefono }, excluir = null) {
   const t9 = String(telefono || '').replace(/\D/g, '').slice(-9);
   if (t9.length === 9) {
     const r = await db.consulta(
-      `SELECT c.id, ${NOMBRE} AS nombre, c.sede FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id
+      `SELECT c.id, ${NOMBRE} AS nombre, c.sede, ${ES_CANDIDATO} AS candidato FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id
         WHERE t.vigente_hasta IS NULL AND t.sufijo9 = $1 AND ($2::bigint IS NULL OR c.id <> $2) LIMIT 1`, [t9, excluir]);
     if (r.rows[0]) out.push({ campo: 'teléfono', ...r.rows[0] });
   }
   return out;
+}
+
+/**
+ * QUÉ HAY DETRÁS DE UN TELÉFONO, para la Selección de la sede (db/320). Lo mismo
+ * que mira `services/repo/alta.porTelefono` en Madrid: la ficha (de cualquier
+ * sede, para poder decir de cuál es), si está de alta AQUÍ, su última baja de
+ * aquí, y la cuenta de BOLT de la sede con ese número y de quién es.
+ */
+async function porTelefono(s9, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT f.conductor_id, f.quien, f.dni_nie, f.sede, f.tel_vigente, f.tel_e164, f.vigente,
+            ${FECHA('f.baja')} AS baja, f.motivo_baja,
+            b.driver_uuid, b.nombre_bolt, b.telefono_bolt, b.estado_bolt, b.enlazada_con, b.enlazada_quien
+       FROM (SELECT $1::text AS s9) t
+       LEFT JOIN LATERAL (
+         SELECT c.id AS conductor_id, ${NOMBRE} AS quien, c.dni_nie, c.sede,
+                ct.vigente_hasta IS NULL AS tel_vigente, ct.e164 AS tel_e164,
+                EXISTS (SELECT 1 FROM sede_contrato s
+                         WHERE s.conductor_id = c.id AND s.sede = $2
+                           AND s.alta <= ${HOY} AND (s.baja IS NULL OR s.baja >= ${HOY})) AS vigente,
+                ult.baja, ult.motivo_baja
+           FROM conductor_telefono ct
+           JOIN conductor c ON c.id = ct.conductor_id AND NOT c.es_centinela
+           LEFT JOIN LATERAL (
+             SELECT baja, motivo_baja FROM sede_contrato
+              WHERE conductor_id = c.id AND sede = $2 AND baja IS NOT NULL
+              ORDER BY baja DESC LIMIT 1) ult ON TRUE
+          WHERE ct.sufijo9 = t.s9
+          ORDER BY (ct.vigente_hasta IS NULL) DESC, ct.id DESC
+          LIMIT 1) f ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT ce.externo_id AS driver_uuid, ce.externo_nombre AS nombre_bolt, ce.externo_telefono AS telefono_bolt,
+                ce.estado_externo AS estado_bolt, l.conductor_id AS enlazada_con,
+                (SELECT ${NOMBRE} FROM conductor c WHERE c.id = l.conductor_id) AS enlazada_quien
+           FROM conductor_externo ce
+           JOIN flota fl ON fl.company_id = ce.bolt_company_id AND fl.sede = $2
+           LEFT JOIN sede_conductor_bolt l ON l.driver_uuid = ce.externo_id
+          WHERE ce.sistema = 'bolt' AND ce.externo_sufijo9 = t.s9
+          ORDER BY (ce.estado_externo = 'active') DESC, ce.visto_desde DESC NULLS LAST
+          LIMIT 1) b ON TRUE`, [String(s9), sede]);
+  return r.rows[0] || {};
 }
 
 // ── ESCRITURA ──────────────────────────────────────────────────────────────
@@ -365,6 +415,7 @@ async function todosLosChoques() {
 }
 
 module.exports = {
+  porTelefono,
   SEDE, hayTablas,
   lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
   cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,

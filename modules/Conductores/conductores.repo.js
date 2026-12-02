@@ -1508,8 +1508,11 @@ async function comprobarChoques(d) {
  *
  * Acepta un `cli` para poder ir dentro de una transaccion mayor, que es como la
  * usa `crear`.
+ *
+ * `sede` (db/320, 02/12/2026): el candidato que entra por la Seleccion de
+ * Barcelona nace con la ficha de alli. Sin decirla, de Madrid, como siempre.
  */
-async function crearPersona(datos, { usuarioId, rol, cli } = {}) {
+async function crearPersona(datos, { usuarioId, rol, cli, sede } = {}) {
   const d = datos || {};
   const nombre = String(d.nombre || '').trim();
   if (!nombre) throw new Error('Falta el nombre');
@@ -1525,6 +1528,7 @@ async function crearPersona(datos, { usuarioId, rol, cli } = {}) {
       cols.push(k);
       vals.push(CAMPOS[k].tipo === 'numero' ? Number(String(v).replace(',', '.')) : v);
     }
+    if (sede && sede !== 'madrid') { cols.push('sede'); vals.push(sede); }
 
     const r = await cli.query(
       `INSERT INTO conductor (${cols.join(', ')})

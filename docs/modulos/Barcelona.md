@@ -1,5 +1,5 @@
 ---
-tags: [modulo, barcelona, sedes, planificador, horas, taller, plantilla]
+tags: [modulo, barcelona, sedes, planificador, horas, taller, plantilla, seleccion, ett]
 ruta: /barcelona
 codigo: modules/Barcelona
 fecha: 2026-10-07
@@ -21,7 +21,7 @@ Las piezas de datos (de dónde salen sus horas y sus coches, y por qué van en t
 El login tiene un selector **Madrid / Barcelona** (se recuerda el último en ese navegador). La sede viaja en la cookie de sesión como el tema (`services/sesion.js`, `SEDES` y `sedeValida`), y se conserva al re-emitirla (cambiar el tema o la contraseña). Ver [[Usuarios y permisos]].
 
 - **Madrid** es el ERP de siempre.
-- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**.
+- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**.
 - En las dos, arriba del menú, **«Ir a Madrid» / «Ir a Barcelona»** cambia de sede sin volver a entrar (`POST /sede`).
 - **Cualquier usuario** puede elegir Barcelona (Camilo). Por eso `/barcelona` no tiene clave en el catálogo de permisos: lo que no está en el catálogo es libre para quien está dentro.
 
@@ -385,7 +385,7 @@ Camilo: *«los conductores en Barcelona solo puedan fichar en el coche que tiene
 
 Camilo, 02/12/2026: *«Vamos a crear el módulo de selección para Barcelona. Que sea igual al de Madrid, allá también hay ETT, la cual es Ggroup (…) El resto están dados de alta como propia en Barcelona. Los que no están planificados están despedidos. Entonces, esos son los de baja empresa.»*
 
-Va por fases. **Esta (la 1)**: fichas y contratos, que Madrid no las vea, la pantalla Plantilla y el importador del Excel de altas. **La 2**: Selección y ETT de Barcelona. Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
+Va por fases. **La 1**: fichas y contratos, que Madrid no las vea, la pantalla Plantilla y el importador del Excel de altas. **La 2** (db/320, abajo, «Selección y ETT»): Selección y ETT de Barcelona. Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
 
 ### Lo que decidió al preguntarle
 
@@ -474,16 +474,69 @@ El Excel de esta tanda (las fichas en Word y el Excel de RR. HH. del zip «Altas
 - 79 contratos por confirmar;
 - 31 de alta: 30 de plantilla propia y 1 de ETT.
 
+### Un candidato no es de la plantilla
+
+Desde db/320 un candidato de Selección de Barcelona es una ficha con `sede = 'barcelona'`, con candidatura y sin contrato. **No sale en la Plantilla** hasta que se le da de alta: la lista y la ficha se quedan con las fichas que no tienen candidatura, más quien tiene contrato o cuenta de BOLT en la sede (`GENTE`, en `plantilla.repo.js`). Si «Persona nueva» choca con un candidato, el aviso dice que se le da de alta desde Selección o la ETT.
+
 ### Las piezas de la Plantilla
 
 ```
-plantilla.controller.js   las rutas (/barcelona/plantilla y su /api)
+plantilla.controller.js   las rutas (/barcelona/plantilla y su /api); Selección y ETT, en modules/Seleccion
+                          (crear({ sede: 'barcelona' }), montadas en barcelona.controller.js)
 plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones y el importador del Excel
 plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuentas), plazas, choques
 vistas/barcelona-plantilla.ejs · public/assets/js/vistas/Barcelona/plantilla.js
 services/repo/sedeFicha.js   deMadrid(): el filtro de Madrid
 test/barcelona-plantilla.test.js
 ```
+
+## Selección y ETT (`/barcelona/seleccion` y `/barcelona/ett`, db/320, 02/12/2026)
+
+La fase 2 de lo que pidió Camilo el 02/12/2026 («que sea igual al de Madrid, allá también hay ETT»). Son **las mismas pantallas y las mismas tablas** que [[Seleccion]] y su bolsa de la ETT, con la sede de Barcelona. Lo que decidió:
+
+- **Las llaves de Madrid**: quien tiene `/seleccion` y `/ett` las tiene también en Barcelona (`RUTA_A_CLAVE`).
+- **La ficha de alta en PDF**: como sus fichas en Word nuevas. Lleva TIBUS LUXURY, **sin centro de trabajo**, y la localidad y la provincia de la persona en vez de «Madrid». El salario es **1.500 € brutos al mes con 40 h**, y la parte proporcional con menos horas (1.200 € con 32).
+
+### Cómo está hecho
+
+- **Una sola Selección para las dos sedes.** Los controladores son fábricas: `seleccion.controller.crear({ sede })` y `ett.controller.crear({ sede })`. Madrid monta el de siempre y `barcelona.controller` monta el suyo con `sede: 'barcelona'`. La pantalla es la misma: pide a `base`, que le pasa la vista (`req.baseUrl`).
+- **La sede de una candidatura es la de su ficha** (`conductor.sede`). El candidato que entra por Barcelona nace con la ficha de allí (`conductores.repo.crearPersona` con `sede`).
+- **Cada sede ve solo lo suyo**:
+  - las listas, las tandas y los Excel de la agencia se piden con la sede;
+  - lo que va por el id de una candidatura o de un documento lo comprueba el controlador (`router.param`): lo de la otra sede da 404, «no existe»;
+  - el tramo final de RR. HH. (el Excel de altas a la gestoría) es solo de Madrid.
+- **Lo que la base no deja** (`fn_candidatura_de_su_sede`): una candidatura de Barcelona con zona de Madrid, una de Madrid con zona de Barcelona, o una persona en una tanda de la agencia de la otra sede.
+- **Un teléfono de la otra sede no abre proceso**, ni por un lado ni por el otro: «es de la plantilla de Madrid / de Barcelona». La situación del teléfono en Barcelona la da su Plantilla (`plantilla.service.situacionPorTelefono`), con la misma forma que `services/repo/alta.porTelefono` de Madrid.
+
+### Dar de alta
+
+«Dar de alta» (Selección) y «Contratar» (ETT) van por la Plantilla de Barcelona (`plantilla.service.contratarCandidato`), en una transacción firmada en el libro:
+
+- Abre el **contrato de Barcelona** (`sede_contrato`, origen `seleccion`). Nada en `conductor_periodo_empleo`, que es de Madrid.
+- **Enlaza sola la cuenta de BOLT de Barcelona** con su teléfono, si no es de nadie (origen `seleccion`, como hace Madrid). Si está desactivada o es de otra ficha, lo dice.
+- **No avisa al planificador ni reserva plaza**: eso es de Madrid. En el planificador de Barcelona se le pone plaza con su cuenta de BOLT. El turno y la zona quedan apuntados en la candidatura.
+- Lo que se exige es lo de Madrid: el expediente entero para plantilla propia, y nombre, DNI y teléfono para la ETT.
+- Tráfico no da de alta en Barcelona: lo contractual es de RR. HH., como en la Plantilla.
+
+### La ETT
+
+- Las **tandas** llevan su sede (`solicitud_ett.sede`). Madrid no ve las de Barcelona, ni las amplía, ni las manda.
+- La **zona** de Barcelona va en `candidatura.sede_zona_id` (de `sede_zona`). La de Madrid apunta a `base_zona`, que es solo de Madrid. La pantalla y el Excel de la agencia la ven con los nombres de siempre (`zona`, `base_zona_id`): la traducción está en `candidaturas.repo` (`zonaDeSuSede`) y en `candidaturas.service.guardar`.
+- El Excel de la agencia lleva «· Barcelona» en el título y en el nombre del fichero.
+
+### Antes de aplicar db/320
+
+Camilo sube el código y después aplica la migración. Entre medias:
+- **Madrid sigue igual.** Lo que nombra una columna nueva pregunta antes si existe (`services/repo/columnas.js`, que vuelve a mirar como mucho una vez por minuto).
+- **Las pantallas de Barcelona dicen** «Falta aplicar db/320».
+
+### Lo que queda fuera
+
+- Quien tiene **ficha de Madrid** no entra por la Selección de Barcelona: se le dice que es de Madrid. Darle un contrato de Barcelona a una ficha de Madrid todavía no tiene pantalla.
+- El **tramo final de RR. HH.** (Excel de altas a la gestoría): la gestoría de Barcelona no está en el ERP.
+- **BI** (`bi_funnel_candidaturas`) cuenta las candidaturas de las dos sedes: está desactualizado desde el 15/10/2026 (`/bi`).
+
+Pruebas: `test/barcelona-seleccion.test.js`.
 
 ## Las piezas
 

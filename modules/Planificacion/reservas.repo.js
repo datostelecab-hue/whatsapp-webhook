@@ -5,6 +5,7 @@
 'use strict';
 
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 const q = (cli, sql, vals) => (cli ? cli.query(sql, vals) : db.consulta(sql, vals));
 const NOMBRE = a => `COALESCE(NULLIF(btrim(${a}.nombre_bolt), ''), btrim(${a}.nombre || ' ' || COALESCE(${a}.apellidos, '')))`;
@@ -73,6 +74,9 @@ async function enProceso() {
             to_char(${LLEGA('g.conductor_id')}, 'YYYY-MM-DD') AS llega,
             EXISTS (SELECT 1 FROM plaza_reserva r WHERE r.conductor_id = g.conductor_id AND r.cerrada_at IS NULL) AS reservada
        FROM gente g JOIN conductor c ON c.id = g.conductor_id
+      -- Solo fichas de Madrid (db/320): los candidatos de Barcelona no se
+      -- planifican en coches de Madrid. reservar() valida contra esta lista.
+      WHERE TRUE ${await sedeFicha.deMadrid('c')}
       ORDER BY g.conductor_id`);
   return r.rows;
 }

@@ -19,12 +19,17 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 - **15,5 h fuera de las ventanas de cuenta fantasma de William**, sobre todo el 11/09 (6,8 h) y el 14/09 (6,5 h) en la cuenta de Óscar Javier Alvarez. Caen en el hueco entre sus dos enlaces.
 
 
-## Barcelona: la Plantilla (02/12/2026)
+## Barcelona: Plantilla, Selección y ETT (02/12/2026)
 
-- **Falta aplicar db/319** en /migraciones. Crea las fichas de Barcelona (una por cuenta de BOLT), con sus contratos aparte de Madrid, todos con las fechas «por confirmar» ([[Barcelona]], «La Plantilla»).
-- **Después, importar el Excel de altas** en Barcelona → Plantilla → «Importar Excel de altas». Es el que está en `Scripts de análisis/altas-barcelona/`, fuera del repositorio. La previa avisa de lo que RR. HH. tiene que revisar: dos IBAN que no pasan el dígito de control, dos documentos con forma rara y un teléfono distinto del de la ficha.
-- **Las 79 fechas que quedan por confirmar** son de BOLT: las confirma o corrige RR. HH. desde la ficha.
-- **Fase 2**: Selección y ETT de Barcelona. Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
+- **db/319 aplicada** el 02/12/2026: 83 fichas nuevas y 4 enlaces; 31 de alta y 54 de baja, todos con las fechas «por confirmar» ([[Barcelona]], «La Plantilla»).
+- **Falta importar el Excel de altas** en Barcelona → Plantilla → «Importar Excel de altas». Es el que está en `Scripts de análisis/altas-barcelona/`, fuera del repositorio. La previa avisa de lo que RR. HH. tiene que revisar:
+  - un IBAN que no pasa el dígito de control (le falta una cifra);
+  - dos documentos con forma rara;
+  - un teléfono distinto del de la ficha.
+- **Las fechas por confirmar** (79 después del Excel) son de BOLT: las confirma o corrige RR. HH. desde la ficha.
+- **Fase 2 hecha: Selección y ETT de Barcelona** (db/320). **Falta aplicar db/320** en /migraciones; sin ella, las dos pantallas de Barcelona dicen que falta y Madrid sigue igual ([[Barcelona]], «Selección y ETT»).
+- **Quien tuvo ficha en Madrid no entra por la Selección de Barcelona**: se le dice que es de Madrid. Darle un contrato de Barcelona a una ficha de Madrid todavía no tiene pantalla.
+- Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
 
 ## Visibilidad: los gráficos nuevos (25/10/2026)
 

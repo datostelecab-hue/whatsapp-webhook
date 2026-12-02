@@ -14,6 +14,13 @@
 // `conductores.actualizar`, y solo lo que es del embudo se escribe en la
 // candidatura.
 //
+// LA SEDE (db/320, 02/12/2026). Barcelona tiene la misma Selección y la misma
+// ETT. Lo que entra por una sede lleva su `sede` ('madrid' por omisión): la ficha
+// nueva se crea de esa sede, la tanda de la agencia también, y al dar de alta a
+// alguien de Barcelona se le abre el contrato de allí (sede_contrato) por la
+// puerta de su Plantilla (`Barcelona/plantilla.service`), sin aviso al
+// planificador de Madrid ni plaza reservada, que son de Madrid.
+//
 // El SQL no se ha movido: está en el repositorio, en funciones pequeñas con el
 // mismo texto que tenía. Lo demás que se exporta aquí —listar, descartar, las
 // tablas de la ETT, el tramo final— es del repositorio tal cual, y se reexporta
@@ -25,9 +32,16 @@ const docs = require('../Documentos/documentos.service');
 const alta = require('../../services/repo/alta');
 const jornada = require('../Conductores/jornada');
 
+const MADRID = 'madrid';
+const NOMBRE_SEDE = { madrid: 'Madrid', barcelona: 'Barcelona' };
+const nombreSede = s => NOMBRE_SEDE[s] || String(s || '');
+// La Plantilla de Barcelona, por su puerta (se pide al usarla: Barcelona no
+// necesita Selección para arrancar, y así no hay ciclos).
+const plantillaDe = () => require('../Barcelona/plantilla.service');
+
 /** Los catálogos que la pantalla necesita para pintar sus desplegables. */
-async function catalogos() {
-  const { estados, etapas, canales, turnos, zonas, jornadas, motivos } = await repo.catalogosBase();
+async function catalogos(sede = MADRID) {
+  const { estados, etapas, canales, turnos, zonas, jornadas, motivos } = await repo.catalogosBase(sede);
   // Los campos que la pantalla puede editar, con su etiqueta y su tipo. Salen de
   // aqui y no de una lista escrita en la vista: son los mismos que valida
   // `guardar`, asi que no pueden discrepar.
@@ -90,6 +104,33 @@ async function ficha(id) {
 }
 
 /**
+ * Qué hay detrás de un teléfono, en una sede: la situación de alta (la de
+ * Madrid la da `repo/alta`; la de Barcelona, su Plantilla, con la misma forma)
+ * y la candidatura viva de su ficha, si la tiene.
+ */
+async function porTelefono(telefono, sede = MADRID) {
+  let r;
+  if (sede === MADRID) r = await repo.porTelefono(telefono);
+  else {
+    const situacion = await plantillaDe().situacionPorTelefono(telefono);
+    r = { situacion, candidatura: situacion.ficha ? await repo.vivaDeFicha(situacion.ficha.id) : null };
+  }
+  // LA CANDIDATURA DE LA OTRA SEDE NO VIAJA (revisión, 02/12/2026): no es de
+  // aquí, y la pantalla, al verla, intentaba abrirla y acababa en un 404 en vez
+  // de decir «es de la plantilla de …».
+  if (r.situacion && r.situacion.caso === 'otra_sede') r = { ...r, candidatura: null };
+  return r;
+}
+
+/** «Es de la plantilla de Barcelona: no se le abre un proceso de Madrid» (y al revés). */
+function deOtraSede(situacion, sede) {
+  if (situacion.caso !== 'otra_sede') return null;
+  const suya = (situacion.ficha && situacion.ficha.sede) || (sede === MADRID ? 'barcelona' : MADRID);
+  return `Ese teléfono es de ${situacion.ficha ? situacion.ficha.quien : 'otra persona'}, de la plantilla de ${nombreSede(suya)}: ` +
+         `no se le abre un proceso de ${nombreSede(sede)}`;
+}
+
+/**
  * Rellena de una ficha SOLO lo que está vacío.
  *
  * Antes, cuando la persona ya existía, todo lo que traía la fila —DNI, correo,
@@ -122,12 +163,12 @@ async function rellenarHuecos(conductorId, datos, quien) {
  * hay. Es el caso de quien ya trabajó aquí y vuelve a presentarse, y en la hoja
  * acababa siendo una segunda ficha con el mismo DNI.
  */
-async function abrir(telefono, datos = {}, quien = {}) {
-  const { situacion, candidatura } = await repo.porTelefono(telefono);
-  // Una ficha de Barcelona (db/319): no se le abre un proceso de Madrid.
-  if (situacion.caso === 'otra_sede') {
-    throw new Error(`Ese teléfono es de ${situacion.ficha.quien}, de la plantilla de Barcelona: no se le abre un proceso de Madrid`);
-  }
+async function abrir(telefono, datos = {}, quien = {}, sede = MADRID) {
+  await repo.exigeDb320(sede);
+  const { situacion, candidatura } = await porTelefono(telefono, sede);
+  // Una ficha de la otra sede (db/319): no se le abre un proceso aquí.
+  const otra = deOtraSede(situacion, sede);
+  if (otra) throw new Error(otra);
 
   // Ya hay un proceso vivo con ese número. No se abre otro, pero SÍ se aprovecha
   // lo que venga: la agencia manda una fila más completa a la semana siguiente, y
@@ -149,7 +190,8 @@ async function abrir(telefono, datos = {}, quien = {}) {
     const partes = String(datos.apellidos || '').trim()
       ? { nombre: entero, apellidos: String(datos.apellidos).trim() }
       : alta.partirNombre(entero);
-    const r = await conductores.crearPersona({ ...datos, ...partes, telefono }, quien);
+    // La ficha nueva, de la sede por la que entra (db/320).
+    const r = await conductores.crearPersona({ ...datos, ...partes, telefono }, { ...quien, sede });
     conductorId = r.id;
   } else {
     await rellenarHuecos(conductorId, datos, quien);
@@ -286,7 +328,7 @@ const DIAS_PARA_CORREGIR = 30;
 const viaDe = k => ((k.canal === 'bolsa_ett' || /ETT/i.test(k.tipo_contrato || '')) ? 'ett' : 'propia');
 const NOMBRE_CONTRATO = c => (c.tipo === 'ett' ? `ETT${c.ettNombre ? ' · ' + c.ettNombre : ''}` : 'plantilla propia');
 
-async function contratoCoherente(id, conductorId, deProceso, corregir, quien) {
+async function contratoCoherente(id, conductorId, deProceso, corregir, quien, sede = MADRID) {
   if (deProceso.tipo_contrato === undefined && deProceso.canal === undefined) return;
   const antes = (await repo.pactado(id)) || {};
   const despues = {
@@ -295,21 +337,26 @@ async function contratoCoherente(id, conductorId, deProceso, corregir, quien) {
   };
   const nueva = viaDe(despues);
   if (viaDe(antes) === nueva) return;                     // la edición no cambia el tipo
-  const contrato = await conductores.contratoAbierto(conductorId);
+  // El contrato abierto de SU sede: en Barcelona, el de su Plantilla (db/320).
+  const enOtra = sede && sede !== MADRID;
+  const contrato = enOtra ? await plantillaDe().contratoAbiertoDe(conductorId) : await conductores.contratoAbierto(conductorId);
   if (!contrato || contrato.tipo === nueva) return;       // sin contrato, o ya dice eso
 
   const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
   const dias = Math.round((Date.parse(hoy) - Date.parse(contrato.alta)) / 86400000);
   const puedeCorregir = dias <= DIAS_PARA_CORREGIR;
   if (corregir && puedeCorregir) {
-    await conductores.corregirTipoContrato(conductorId, { tipo: nueva }, quien);
+    if (enOtra) await plantillaDe().corregirContrato(contrato.id, { tipo: nueva }, quien);
+    else await conductores.corregirTipoContrato(conductorId, { tipo: nueva }, quien);
     return;
   }
   const e = new Error(puedeCorregir
     ? `Su contrato en la ficha es de ${NOMBRE_CONTRATO(contrato)} desde el ${contrato.alta.split('-').reverse().join('/')}. ` +
       'Cambiar aquí el tipo de contrato no cambia su contrato.'
     : `Su contrato en la ficha es de ${NOMBRE_CONTRATO(contrato)} desde hace ${dias} días: eso ya no es un error de alta. ` +
-      'Si ahora pasa a plantilla propia, hazlo con «Pasar a propia» en su ficha de Plantilla.');
+      (enOtra
+        ? 'Si ahora cambia de contrato, dale de baja en ese y ábrele el nuevo desde su ficha de la Plantilla de Barcelona.'
+        : 'Si ahora pasa a plantilla propia, hazlo con «Pasar a propia» en su ficha de Plantilla.'));
   e.conflicto = { tipo: 'contrato', contrato: NOMBRE_CONTRATO(contrato), alta: contrato.alta, nuevo: nueva, puedeCorregir };
   throw e;
 }
@@ -330,15 +377,24 @@ async function guardar(id, datos = {}, quien = {}) {
   // formulario que quisiera guardar una direccion tendria que repetirlo.
   const d = { ...datos, ...despiezar(datos) };
 
+  // LA ZONA DE BARCELONA (db/320). La pantalla es la misma y la manda como
+  // `base_zona_id`; en una candidatura de otra sede es una de sede_zona y va a
+  // su columna. Se borra la otra para que no viaje: la base no la dejaría.
+  if (c.sede && c.sede !== MADRID && d.base_zona_id !== undefined) {
+    d.sede_zona_id = d.base_zona_id;
+    delete d.base_zona_id;
+  }
+
   const dePersona = {}, deProceso = {};
   for (const [k, v] of Object.entries(d)) {
     if (conductores.CAMPOS[k]) dePersona[k] = v;
     else if (repo.CAMPOS[k]) deProceso[k] = v;
     else if (k === 'jornada_dias') deProceso[k] = v;   // la escribe Contratar con las horas (db/229)
+    else if (k === 'sede_zona_id') deProceso[k] = v;   // la zona de Barcelona (db/320)
   }
 
   // Antes de escribir nada: que la candidatura no diga otro contrato que la ficha.
-  await contratoCoherente(id, c.conductor_id, deProceso, datos.corregirContrato === true, quien);
+  await contratoCoherente(id, c.conductor_id, deProceso, datos.corregirContrato === true, quien, c.sede);
 
   if (Object.keys(dePersona).length) await conductores.actualizar(c.conductor_id, dePersona, quien);
 
@@ -406,6 +462,9 @@ async function pasarARRHH(id, contrato = {}, quien = {}) {
 
   const faltan = await repo.faltantes(Number(id), contrato.tipo);
   if (faltan.length) throw new Error('Antes de pasar a RRHH faltan datos: ' + faltan.join(', '));
+
+  // DE OTRA SEDE (db/320): su contrato es el de allí.
+  if (c.sede && c.sede !== MADRID) return altaEnOtraSede(id, c, contrato, quien);
 
   await conductores.darDeAlta(c.conductor_id, {
     tipo: contrato.tipo === 'ett' ? 'ett' : 'propia',
@@ -507,6 +566,52 @@ async function pasarARRHH(id, contrato = {}, quien = {}) {
   };
 }
 
+/**
+ * EL ALTA DE UNA CANDIDATURA DE BARCELONA (db/320, 02/12/2026).
+ *
+ * Lo mismo que en Madrid —contrato abierto, candidatura en `alta`, cuenta de
+ * BOLT enlazada si la hay con su teléfono—, pero el contrato es el de su sede
+ * (`sede_contrato`, con origen 'seleccion') y lo abre la Plantilla de
+ * Barcelona, que es quien sabe de sus contratos y sus cuentas. No hay aviso al
+ * planificador ni plaza reservada: son de Madrid. El turno y la zona quedan en
+ * la candidatura, que es donde los mira Selección; el planificador de Barcelona
+ * va por la cuenta de BOLT.
+ */
+async function altaEnOtraSede(id, c, contrato, quien) {
+  const jor = jornada.parseJornada(contrato.jornadaHoras);
+  const r = await plantillaDe().contratarCandidato(c.conductor_id, {
+    tipo: contrato.tipo === 'ett' ? 'ett' : 'propia',
+    ettNombre: contrato.ettNombre,
+    alta: contrato.alta,
+    jornadaHoras: jor.horas,
+  }, quien);
+  await repo.marcarDadoDeAlta(id);
+  return {
+    id: Number(id), conductorId: c.conductor_id, quien: c.quien, sede: c.sede,
+    contratoId: r.contratoId,
+    bolt: r.cuenta ? { situacion_bolt: 'en_bolt', telefono_bolt: r.cuenta.telefono || null } : null,
+    incorporacion: null, reserva: null, avisoVacante: null,
+    boltEnlazada: !!r.boltEnlazada, boltEstado: r.cuenta ? r.cuenta.estado : null, boltAvisos: r.avisos || [],
+    boltReactivar: !!(r.cuenta && r.cuenta.estado !== 'active'),
+    faltaBolt: !r.cuenta,
+  };
+}
+
+/**
+ * ALTA EN BARCELONA POR OTRA PUERTA (revisión, 02/12/2026): la Plantilla de
+ * Barcelona le abre un contrato a alguien que tenía una candidatura viva (vuelve
+ * después de una baja y se presentó otra vez). Su candidatura queda en `alta`,
+ * como si se le hubiera dado de alta desde Selección: si no, seguiría «en
+ * proceso» para siempre. Quien no tenía ninguna se queda como está.
+ */
+async function contratadaEnOtraSede(conductorId, { alta } = {}, quien = {}) {
+  const viva = await repo.vivaDe(Number(conductorId));
+  if (!viva) return null;
+  if (alta && !viva.inicio_previsto) await guardar(Number(viva.id), { inicio_previsto: alta }, quien);
+  await repo.marcarDadoDeAlta(Number(viva.id));
+  return Number(viva.id);
+}
+
 // ── La matriz que manda la ETT ──────────────────────────────────────────────
 // Cómo se lee la tabla pegada (columnas, teléfono como clave) está en
 // `parsearMatriz`, en el repositorio: es leer texto, no coordinar a nadie.
@@ -524,8 +629,8 @@ const dePersona = f => ({
 });
 
 /** Cómo se reconocen el turno y la zona que escribe la agencia. */
-async function lectores() {
-  const { turnos, zonas } = await catalogos();
+async function lectores(sede = MADRID) {
+  const { turnos, zonas } = await catalogos(sede);
   const sinTildes = s => String(s == null ? '' : s).normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
   return {
@@ -540,17 +645,19 @@ async function lectores() {
  * mano): ya trabaja aquí, ya tiene proceso, ya se importó esa cita, vuelve, o es
  * nueva. Lo que pasa lo apunta `anota(f, que, nota)`.
  */
-async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota }) {
-  const { situacion, candidatura } = await repo.porTelefono(f.telefono);
+async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede = MADRID }) {
+  const { situacion, candidatura } = await porTelefono(f.telefono, sede);
   // ¿Conocemos a esta persona? Por el DNI, aunque venga con otro número.
   const porElDni = situacion.ficha ? null : await repo.personaPorDni(f.dni);
   const conocida = situacion.ficha || porElDni;
 
-  // ── Es de la plantilla de Barcelona (db/319) ──
-  // No se le abre un proceso de Madrid: se avisa como «ya trabaja», con el porqué.
-  const sedeDe = situacion.caso === 'otra_sede' ? 'barcelona' : porElDni && porElDni.sede !== 'madrid' ? porElDni.sede : null;
-  if (conocida && sedeDe) {
-    anota(f, 'ya_trabaja', `${conocida.quien} es de la plantilla de Barcelona: no se le abre un proceso de Madrid`);
+  // ── Es de la plantilla de la otra sede (db/319) ──
+  // No se le abre un proceso aquí: se avisa como «ya trabaja», con el porqué.
+  const suya = situacion.caso === 'otra_sede'
+    ? ((situacion.ficha && situacion.ficha.sede) || (sede === MADRID ? 'barcelona' : MADRID))
+    : porElDni && (porElDni.sede || MADRID) !== sede ? (porElDni.sede || MADRID) : null;
+  if (conocida && suya) {
+    anota(f, 'ya_trabaja', `${conocida.quien} es de la plantilla de ${nombreSede(suya)}: no se le abre un proceso de ${nombreSede(sede)}`);
     return;
   }
 
@@ -607,7 +714,7 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota }) {
     ...(f.apellidos ? { apellidos: f.apellidos } : {}),
     canal: 'bolsa_ett',
     ...dePersona(f),
-  }, quien);
+  }, quien, sede);
 
   // El resto va en una segunda pasada: `abrir` crea a la persona y arranca
   // el proceso, y esto es lo que la agencia añade encima.
@@ -615,7 +722,9 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota }) {
     // Con cita puesta ya no esta en preseleccion: hay entrevista acordada.
     estado: f.noSePresento ? 'no_presentado' : (f.entrevista ? 'coord_entrevista' : 'preseleccion'),
     entrevista: f.entrevista, jornadaEtt: f.jornada_ett, turnoEtt: f.turno_ett,
-    jornadaHoras: horasDe(f.jornada), turnoId: turnoDe(f.turno), zonaId: zonaDe(f.zona),
+    jornadaHoras: horasDe(f.jornada), turnoId: turnoDe(f.turno),
+    // La zona, en la columna de su sede (db/320): base_zona en Madrid, sede_zona en las demás.
+    ...(sede === MADRID ? { zonaId: zonaDe(f.zona) } : { zonaId: null, sedeZonaId: zonaDe(f.zona) }),
     inicioPrevisto: f.alta && /^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{4}$/.test(f.alta)
       ? f.alta.split(/[\/\-.]/).reverse().join('-') : null,
   });
@@ -642,20 +751,22 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota }) {
  * Idempotente: repegar la tabla no duplica a nadie, y de paso rellena los huecos
  * de quien ya estaba.
  */
-async function importarMatriz(texto, quien = {}, { solicitudId, referencia, recibida } = {}) {
+async function importarMatriz(texto, quien = {}, { solicitudId, referencia, recibida, sede = MADRID } = {}) {
   const filas = repo.parsearMatriz(texto);
   if (!filas.length) {
     throw new Error('No he reconocido ninguna fila. Copia la tabla del correo con sus columnas, ' +
                     'incluyendo la del teléfono.');
   }
-  const { turnoDe, zonaDe } = await lectores();
+  const { turnoDe, zonaDe } = await lectores(sede);
 
   // LA SOLICITUD. Una tabla pegada es una solicitud, y esa es la unidad con la
   // que se le responde a la agencia. Si se pasa un `solicitudId` se añade a una
   // que ya existe —la agencia reenvía la misma tabla ampliada—; si no, se abre
   // una nueva.
   let solicitud = Number(solicitudId) || null;
-  if (!solicitud) solicitud = await repo.abrirSolicitud(recibida, referencia, quien.usuarioId);
+  // Una tanda de la otra sede no se amplía desde aquí (db/320).
+  if (solicitud && (await repo.sedeDeSolicitud(solicitud)) !== sede) throw new Error('No existe esa tanda');
+  if (!solicitud) solicitud = await repo.abrirSolicitud(recibida, referencia, quien.usuarioId, sede);
 
   const detalle = [];
   const anota = (f, que, nota) => detalle.push({
@@ -664,7 +775,7 @@ async function importarMatriz(texto, quien = {}, { solicitudId, referencia, reci
 
   for (const f of filas) {
     try {
-      await procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota });
+      await procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede });
     } catch (e) {
       anota(f, 'error', String(e.message).split('\n')[0]);
     }
@@ -697,7 +808,7 @@ async function importarMatriz(texto, quien = {}, { solicitudId, referencia, reci
 // ¿Es un DNI o NIE de verdad (con su letra de control)? Vive en services/dni.js (01/12/2026: lo usa también el SMS).
 const { dniValido } = require('../../services/dni');
 
-async function altaAMano(datos = {}, quien = {}) {
+async function altaAMano(datos = {}, quien = {}, sede = MADRID) {
   const t = k => String(datos[k] == null ? '' : datos[k]).trim();
   const falta = [];
   const nombre = t('nombre'), apellidos = t('apellidos');
@@ -726,10 +837,10 @@ async function altaAMano(datos = {}, quien = {}) {
 
   const f = { nombre, apellidos, dni, telefono, correo, direccion: t('direccion'), cp, nacimiento,
     entrevista: null, jornada_ett: null, turno_ett: null, jornada: null, turno: null, zona: null, alta: null, noSePresento: false };
-  const { turnoDe, zonaDe } = await lectores();
-  const solicitud = await repo.abrirSolicitud(null, 'Alta a mano', quien.usuarioId);
+  const { turnoDe, zonaDe } = await lectores(sede);
+  const solicitud = await repo.abrirSolicitud(null, 'Alta a mano', quien.usuarioId, sede);
   let resultado = null;
-  await procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota: (x, que, nota) => { resultado = { que, nota: nota || null }; } });
+  await procesarFila(f, { solicitud, quien, turnoDe, zonaDe, sede, anota: (x, que, nota) => { resultado = { que, nota: nota || null }; } });
   return { solicitudId: solicitud, ...(resultado || { que: 'creada', nota: null }), nombre: `${nombre} ${apellidos}` };
 }
 
@@ -782,10 +893,12 @@ async function conLibranza(datos) {
 module.exports = {
   // Lo que coordina con Conductores y Documentos: vive aquí.
   catalogos, ficha, abrir, abrirContratada, guardar, pasarARRHH, importarMatriz, altaAMano, tramitarAlta, dniValido,
+  porTelefono, contratadaEnOtraSede,
+  sedeDe: (...a) => repo.sedeDe(...a),
+  sedeDeDocumento: (...a) => repo.sedeDeDocumento(...a),
   // Lo demás es del repositorio tal cual.
   CAMPOS: repo.CAMPOS,
   listar: (...a) => repo.listar(...a),
-  porTelefono: (...a) => repo.porTelefono(...a),
   cambiarEstado: (...a) => repo.cambiarEstado(...a),
   descartar: (...a) => repo.descartar(...a),
   eliminar: (...a) => repo.eliminar(...a),

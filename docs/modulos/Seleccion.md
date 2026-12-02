@@ -39,6 +39,9 @@ ett.controller.js        ett.service.js           la bolsa de la agencia
 
 Desde fuera del módulo se entra por un `.service`, nunca por un `.repo` — ver [[Reglas de la casa]].
 
+> [!note] Barcelona tiene esta misma Selección y esta misma ETT (db/320, 02/12/2026)
+> En `/barcelona/seleccion` y `/barcelona/ett`, sobre las mismas tablas. Los controladores son fábricas por sede (`crear({ sede })`) y todo lo que lista, abre o manda a la agencia lleva la sede ('madrid' por omisión). La sede de una candidatura es la de su ficha. Madrid ve solo lo suyo, también por el id. Al dar de alta a alguien de Barcelona se le abre el contrato de allí (`sede_contrato`) y no hay aviso al planificador. Está contado en [[Barcelona]], «Selección y ETT».
+
 ## Lo que identifica es la candidatura, no el teléfono
 
 `modules/Seleccion/seleccion.service.js` lo dice en su cabecera: el teléfono sirve para **buscar** a alguien —es lo primero que se sabe de un candidato— pero **no identifica**, porque una persona puede cambiar de número y haber tenido dos procesos. La clave es el id de la candidatura.

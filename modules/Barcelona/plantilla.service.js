@@ -192,8 +192,12 @@ async function crear(datos, quien) {
   const choques = await repo.choques({ dni: d.dni, telefono: d.telefono });
   if (choques.length) {
     const x = choques[0];
-    throw fallo(`Ese ${x.campo} ya es de ${x.nombre} (ficha ${x.id}${x.sede !== SEDE ? ', de Madrid' : ''}). Búscala en la lista en vez de crear otra.`,
-      409, { conflicto: { id: x.id, nombre: x.nombre, sede: x.sede, campo: x.campo } });
+    // Un candidato de Selección (db/320) no sale en la lista: se le da de alta desde allí.
+    const donde = x.candidato && x.sede === SEDE
+      ? 'Es un candidato de Selección: dale de alta desde Selección o la ETT de Barcelona.'
+      : 'Búscala en la lista en vez de crear otra.';
+    throw fallo(`Ese ${x.campo} ya es de ${x.nombre} (ficha ${x.id}${x.sede !== SEDE ? ', de Madrid' : ''}). ${donde}`,
+      409, { conflicto: { id: x.id, nombre: x.nombre, sede: x.sede, campo: x.campo, candidato: !!x.candidato } });
   }
   let cuenta = null;
   if (d.driverUuid) {
@@ -218,7 +222,20 @@ async function darDeAlta(id, datos, quien) {
   if (abierto) throw fallo(`Ya tiene un contrato abierto desde el ${dmy(abierto.alta)}`);
   const c = contratoEnLimpio({ ...(datos || {}), baja: null });
   const contratoId = await enTransaccion(cli => repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId }));
+  await candidaturaAlContratar(id, c.alta, quien);
   return { contratoId };
+}
+
+/**
+ * Si tenía una candidatura viva en Selección (volvió a presentarse), queda en
+ * «alta», como cuando se le da de alta desde allí (db/320). Nunca tumba el alta.
+ */
+async function candidaturaAlContratar(id, alta, quien) {
+  try {
+    await require('../Seleccion/seleccion.service').alContratarEnOtraSede(Number(id), { alta }, quien);
+  } catch (e) {
+    console.error(`⚠️  [PLANTILLA BCN] candidatura no actualizada al dar de alta la ficha ${id}: ${e.message}`);
+  }
 }
 
 /**
@@ -264,6 +281,116 @@ async function corregirContrato(contratoId, datos, quien) {
   const c = contratoEnLimpio(d);
   await enTransaccion(cli => repo.cambiarContrato(cli, contratoId, c, { usuarioId: quien.usuarioId, confirma: true }));
   return { conductorId: Number(antes.conductor_id) };
+}
+
+// ── SELECCIÓN DE BARCELONA (db/320, 02/12/2026) ────────────────────────────
+// Selección y la ETT son las de Madrid sobre las mismas tablas; lo que saben de
+// fichas, contratos y cuentas de Barcelona lo preguntan aquí, por esta puerta.
+
+/**
+ * El contrato abierto de una ficha en Barcelona, con la forma del de Madrid
+ * (`conductores.contratoAbierto`): para que Selección compruebe que la
+ * candidatura y el contrato dicen el mismo tipo.
+ */
+async function contratoAbiertoDe(id) {
+  const k = await repo.contratoAbierto(id);
+  return k ? { id: Number(k.id), tipo: k.tipo, ettNombre: k.ett_nombre || null, alta: k.alta } : null;
+}
+
+/** Los casos de un teléfono, los de Madrid (`repo/alta`) con el de la otra sede dicho desde aquí. */
+const CASOS_TELEFONO = () => ({
+  ...require('../../services/repo/alta').CASOS,
+  otra_sede: {
+    titulo: 'Es de la plantilla de Madrid',
+    explica: 'Ese teléfono es de una ficha de Madrid. Desde la Selección de Barcelona no se le abre un proceso.',
+    accion: null,
+  },
+});
+
+/**
+ * Qué hay detrás de un teléfono, con la MISMA forma que
+ * `services/repo/alta.porTelefono` (la pantalla de Selección es la misma):
+ * el caso, la ficha (y de qué sede es), si está de alta aquí, y la cuenta de
+ * BOLT de Barcelona con ese número.
+ */
+async function situacionPorTelefono(telefono) {
+  const s9 = String(telefono || '').replace(/\D/g, '').slice(-9);
+  if (s9.length !== 9) throw fallo('El teléfono debe tener al menos 9 dígitos');
+  const f = await repo.porTelefono(s9);
+  const hayFicha = Boolean(f.conductor_id);
+  const hayBolt = Boolean(f.driver_uuid);
+  const caso = hayFicha && f.sede !== SEDE ? 'otra_sede'
+             : f.vigente ? 'ya_trabaja'
+             : hayFicha && hayBolt ? 'restauracion'
+             : hayFicha ? 'restauracion_sin_bolt'
+             : hayBolt ? 'alta_con_bolt'
+             : 'alta_nueva';
+  const avisos = [];
+  if (hayBolt && f.estado_bolt !== 'active') {
+    avisos.push(`La cuenta de BOLT existe pero está "${f.estado_bolt}". Hay que reactivarla antes de que empiece.`);
+  }
+  if (hayBolt && f.enlazada_con && Number(f.enlazada_con) !== Number(f.conductor_id)) {
+    avisos.push(`Esa cuenta de BOLT ya está enlazada a ${f.enlazada_quien}. ` +
+                'Dos personas no pueden compartir cuenta: hay que deshacer ese enlace o usar otro número.');
+  }
+  if (hayFicha && !f.tel_vigente) {
+    avisos.push('Ese número figura como un teléfono ANTIGUO suyo, no el actual. Conviene confirmarlo con la persona.');
+  }
+  return {
+    telefono: String(telefono).trim(), sufijo9: s9, caso, ...CASOS_TELEFONO()[caso],
+    nombreSugerido: f.quien || f.nombre_bolt || null,
+    ficha: hayFicha ? {
+      id: f.conductor_id, quien: f.quien, dniNie: f.dni_nie, sede: f.sede,
+      empleoVigente: !!f.vigente, situacion: f.vigente ? 'Activo' : null,
+      telefonoVigente: f.tel_vigente, telefono: f.tel_e164, baja: f.baja, motivoBaja: f.motivo_baja,
+    } : null,
+    bolt: hayBolt ? {
+      uuid: f.driver_uuid, nombre: f.nombre_bolt, telefono: f.telefono_bolt, estado: f.estado_bolt,
+      activa: f.estado_bolt === 'active', enlazadaCon: f.enlazada_con, enlazadaQuien: f.enlazada_quien,
+    } : null,
+    avisos,
+  };
+}
+
+/**
+ * EL ALTA DE UN CANDIDATO de la Selección de Barcelona: su contrato de aquí
+ * (origen 'seleccion') y, si hay una cuenta de BOLT de Barcelona con su
+ * teléfono que no es de nadie, enlazada sola, como hace Madrid al contratar.
+ * Todo en una transacción, firmado en el libro por quien lo hace.
+ *
+ * El candidato aún no es de la plantilla (no sale en `laPersona`): aquí se mira
+ * que la ficha sea de Barcelona y que no tenga ya un contrato abierto.
+ */
+async function contratarCandidato(id, datos, quien) {
+  exigeRRHH(quien, 'Dar de alta');
+  if (!/^\d+$/.test(String(id || ''))) throw fallo('Ficha no válida');
+  const p = (await db.consulta(
+    `SELECT c.sede, (SELECT t.sufijo9 FROM conductor_telefono t
+                      WHERE t.conductor_id = c.id AND t.vigente_hasta IS NULL
+                      ORDER BY t.principal DESC, t.id DESC LIMIT 1) AS s9
+       FROM conductor c WHERE c.id = $1`, [Number(id)])).rows[0];
+  if (!p || p.sede !== SEDE) throw fallo('Esa ficha no es de Barcelona');
+  const abierto = await repo.contratoAbierto(id);
+  if (abierto) throw fallo(`Ya tiene un contrato abierto desde el ${dmy(abierto.alta)}`);
+  const c = contratoEnLimpio({ ...(datos || {}), baja: null });
+
+  const t = p.s9 ? await repo.porTelefono(p.s9) : {};
+  const cuenta = t.driver_uuid ? { driver_uuid: t.driver_uuid, nombre: t.nombre_bolt, telefono: t.telefono_bolt, estado: t.estado_bolt } : null;
+  const libre = cuenta && !t.enlazada_con;
+  const suya = cuenta && Number(t.enlazada_con) === Number(id);
+  const avisos = [];
+  if (cuenta && !libre && !suya) {
+    avisos.push(`La cuenta de BOLT con su teléfono ya está enlazada a ${t.enlazada_quien}: no se ha tocado.`);
+  }
+  if (cuenta && (libre || suya) && cuenta.estado !== 'active') {
+    avisos.push(`Su cuenta de BOLT está "${cuenta.estado}": hay que reactivarla antes de que empiece.`);
+  }
+  const contratoId = await enTransaccion(async cli => {
+    const kid = await repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId, origen: 'seleccion' });
+    if (libre) await repo.enlazar(cli, id, cuenta.driver_uuid, { usuarioId: quien.usuarioId, origen: 'seleccion' });
+    return kid;
+  });
+  return { contratoId, cuenta: libre || suya ? cuenta : null, boltEnlazada: !!libre, avisos };
 }
 
 async function enlazarCuenta(id, driverUuid, quien) {
@@ -681,6 +808,9 @@ async function cruzar(filas) {
       ficha = { id, nombre: de.nombre, sede: de.sede };
       completa = (await repo.fichas([id]))[0] || null;
       if (completa) ficha.sede = completa.sede;
+      // Una ficha de Barcelona que no está en la plantilla es un candidato de
+      // Selección (db/320): se le da de alta desde allí, no desde el Excel.
+      if (ficha.sede === SEDE) r.errores.push('Es un candidato de Selección: dale de alta desde Selección o la ETT de Barcelona');
     }
     if (id) {
       if (yaVista.has(id)) r.errores.push(`Es la misma persona que ${yaVista.get(id)}`);
@@ -865,11 +995,13 @@ async function aplicarExcel({ base64 } = {}, quien) {
         if (p.contrato || p.cuenta) {
           await enTransaccion(async cli => {
             if (p.contrato && p.contrato.nuevo) await repo.abrirContrato(cli, p.id, p.contrato.nuevo, { usuarioId: quien.usuarioId, origen: 'excel' });
+            // (su candidatura viva, si la tenía, se pone en «alta» después: abajo)
             if (p.contrato && p.contrato.corrige) {
               await repo.cambiarContrato(cli, p.contrato.corrige, p.contrato.datos, { usuarioId: quien.usuarioId, confirma: p.contrato.confirma });
             }
             if (p.cuenta) await repo.enlazar(cli, p.id, p.cuenta, { usuarioId: quien.usuarioId, origen: 'excel' });
           });
+          if (p.contrato && p.contrato.nuevo && !p.contrato.nuevo.baja) await candidaturaAlContratar(p.id, p.contrato.nuevo.alta, quien);
         }
       }
       hechas.push(r);
@@ -920,6 +1052,8 @@ module.exports = {
   CAUSAS, ETT_DE_SIEMPRE,
   lista, ficha, campos, cuentasLibres,
   actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
+  // Para la Selección y la ETT de Barcelona (db/320).
+  situacionPorTelefono, contratarCandidato, contratoAbiertoDe,
   previaExcel, aplicarExcel, excelModelo,
   // Para las pruebas
   _limpiarFila: limpiarFila, _fechaDe: fechaDe, _ibanDe: ibanDe, _telefonoDe: telefonoDe, _casanNombres: casanNombres, _palabras: palabras,

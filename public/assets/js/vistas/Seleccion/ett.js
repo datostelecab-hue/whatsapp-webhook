@@ -4,6 +4,10 @@
 
 (function () {
   const DEL_SERVIDOR = Casa.datos();
+  // De dónde cuelgan sus /api: /ett en Madrid, /barcelona/ett en Barcelona
+  // (db/320). La pantalla es la misma.
+  const BASE = DEL_SERVIDOR.base || '/ett';
+  const DE_MADRID = (DEL_SERVIDOR.sede || 'madrid') === 'madrid';
   const CAT = DEL_SERVIDOR.catalogos;
   // La de 40 horas se reparte en 40x5 o 40x4 (db/229). El resto, las del catálogo.
   const opcionesJornadaContratar = () => (CAT.jornadas || []).flatMap(x => Number(x.horas) === 40
@@ -56,7 +60,7 @@
     ], { ancho: 'max-w-2xl', textoBoton: 'Importar' });
     if (!v || !String(v.texto || '').trim()) return;
 
-    const r = await hacer(() => enviar('/ett/api/importar', 'POST', {
+    const r = await hacer(() => enviar(BASE + '/api/importar', 'POST', {
       texto: v.texto, referencia: v.referencia, recibida: v.recibida,
     }), false);
     if (!r) return;
@@ -234,7 +238,7 @@
    */
   async function marcarEnviado(id, formato) {
     if (!id) return;
-    const r = await hacer(() => enviar('/ett/api/solicitud/' + id + '/enviado', 'POST', { formato }), false);
+    const r = await hacer(() => enviar(BASE + '/api/solicitud/' + id + '/enviado', 'POST', { formato }), false);
     if (!r) return;
     Dialogo.hecho(r.cerrada
       ? 'Envío ' + r.orden + ' apuntado. Nadie quedó pendiente: la tanda queda cerrada.'
@@ -266,7 +270,7 @@
       return;
     }
     try {
-      const r = await fetch('/ett/api/excel-elegidos', {
+      const r = await fetch(BASE + '/api/excel-elegidos', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: elegidos.map(c => c.id) }),
       });
@@ -295,7 +299,7 @@
     if (!t) return;
     const q = consulta(t.id);
     try {
-      await api('/ett/api/comprobar' + q);
+      await api(BASE + '/api/comprobar' + q);
     } catch (e) {
       return Dialogo.aviso({
         titulo: 'Esta tanda no se puede mandar',
@@ -303,7 +307,7 @@
         tono: 'aviso',
       });
     }
-    window.location.href = '/ett/api/excel' + q;
+    window.location.href = BASE + '/api/excel' + q;
     await marcarEnviado(t.id, 'excel');
   }
 
@@ -342,7 +346,7 @@
     ], { columnas: 2, ancho: 'max-w-2xl', textoBoton: 'Dar de alta',
          nota: 'Entra en la bolsa como una fila de la tabla del correo. La jornada, el turno y la entrevista se ponen después.' });
     if (!v) return;
-    const r = await hacer(() => enviar('/ett/api/alta-a-mano', 'POST', v), false);
+    const r = await hacer(() => enviar(BASE + '/api/alta-a-mano', 'POST', v), false);
     if (!r) return;
     const DICE = {
       creada: ['ok', 'Dada de alta en la bolsa', 'Entra en preselección.'],
@@ -365,7 +369,7 @@
     ], { textoBoton: 'No pasa',
          nota: 'Esto es lo que se le devuelve a la agencia como justificante.' });
     if (!v || !v.motivoCodigo) return;
-    await hacer(() => enviar('/ett/api/candidatura/' + d.id + '/descartar', 'POST', v),
+    await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/descartar', 'POST', v),
       'Queda registrado por qué no pasa');
   }
 
@@ -388,7 +392,7 @@
       si: 'Dejar pendiente',
     });
     if (!ok) return;
-    await hacer(() => enviar('/ett/api/candidatura/' + d.id + '/estado', 'POST',
+    await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/estado', 'POST',
       { estado: 'pendiente_asignar' }), 'Pendiente de asignar');
   }
 
@@ -428,7 +432,7 @@
       if (ahora !== antes) cambios[c.id] = v[c.id];
     });
     if (!Object.keys(cambios).length) return;
-    await hacer(() => enviar('/ett/api/candidatura/' + d.id, 'PUT', cambios));
+    await hacer(() => enviar(BASE + '/api/candidatura/' + d.id, 'PUT', cambios));
   }
 
   /** Contratar: deja de ser candidato y pasa a la plantilla, con contrato de ETT. */
@@ -460,7 +464,8 @@
         valor: d.turno_id || '',
         opciones: (CAT.turnos || []).filter(x => x.asignable)
           .map(x => ({ valor: x.id, texto: x.etiqueta })) },
-      { id: 'zonaId', etiqueta: 'Zona', tipo: 'lista', obligatorio: true,
+      // Obligatoria si la sede tiene zonas (Barcelona puede no tenerlas aún).
+      { id: 'zonaId', etiqueta: 'Zona', tipo: 'lista', obligatorio: !!(CAT.zonas || []).length,
         valor: d.base_zona_id || '',
         opciones: (CAT.zonas || []).map(x => ({ valor: x.id, texto: x.nombre })) },
       // Viene puesto para que nadie lo teclee a mano: así se escribía
@@ -468,11 +473,14 @@
       { id: 'ettNombre', etiqueta: 'Nombre de la ETT', valor: 'GiGroup',
         ayuda: 'Cámbialo solo si esta persona viene de otra ETT' },
     ], { columnas: 2,
-         nota: 'Se le abre el periodo de empleo con contrato de ETT y su turno empieza el día '
-             + 'del alta. A los tres meses pasa a plantilla propia.' });
+         nota: DE_MADRID
+           ? 'Se le abre el periodo de empleo con contrato de ETT y su turno empieza el día '
+             + 'del alta. A los tres meses pasa a plantilla propia.'
+           : 'Se le abre el contrato de ETT de Barcelona desde el día del alta y queda en su Plantilla. '
+             + 'El turno y la zona quedan apuntados en su candidatura.' });
     if (!v || !v.alta) return;
 
-    const r = await hacer(() => enviar('/ett/api/candidatura/' + d.id + '/rrhh', 'POST', v), false);
+    const r = await hacer(() => enviar(BASE + '/api/candidatura/' + d.id + '/rrhh', 'POST', v), false);
     if (!r) return;
     let boltHtml;
     if (r.faltaBolt) {
@@ -516,7 +524,7 @@
       si: 'Borrar',
     });
     if (!ok) return;
-    const r = await hacer(() => api('/ett/api/candidatura/' + d.id, { method: 'DELETE' }), false);
+    const r = await hacer(() => api(BASE + '/api/candidatura/' + d.id, { method: 'DELETE' }), false);
     if (!r) return;
     ett.volver();
     Dialogo.hecho('Borrada la candidatura de ' + r.quien
@@ -530,7 +538,7 @@
     titulo: 'ETT · Bolsa de empleo',
     icono: 'fa-people-arrows',
     clave: 'id',
-    origen: '/ett/api/lista',
+    origen: BASE + '/api/lista',
     vacio: 'Todavía no hay candidatos de la agencia. Pega su tabla para empezar.',
     buscar: {
       texto: 'Buscar nombre, teléfono, DNI…',
@@ -646,13 +654,13 @@
     ],
 
     detalle: {
-      origen: id => '/ett/api/ficha/' + id,
+      origen: id => BASE + '/api/ficha/' + id,
       titulo: d => d.quien,
       subtitulo: d => [d.estado_etiqueta, d.dni_nie, d.telefono].filter(Boolean).join(' · '),
       // LA FOTO, al lado del nombre: la misma que en Plantilla, porque es de la
       // persona. OPCIONAL: nada pide que la haya.
       avatar: (d, hueco) => FotoPersona.pintar(hueco, {
-        url: '/ett/api/candidatura/' + d.id + '/foto',
+        url: BASE + '/api/candidatura/' + d.id + '/foto',
         fotoId: ((d.documentos || []).find(x => x.tipo === 'foto' && x.vigente) || {}).id || null,
         nombre: d.quien,
         puede: true,

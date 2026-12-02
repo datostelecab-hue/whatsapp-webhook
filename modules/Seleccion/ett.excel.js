@@ -82,7 +82,7 @@ function pintarCelda(celda, est, alineacion) {
  * @param {Array} lista candidatos (objetos de services/ett.js)
  * @returns {Promise<Buffer>} el .xlsx listo para adjuntar al correo
  */
-async function generarExcelETT(lista) {
+async function generarExcelETT(lista, { sede = 'madrid' } = {}) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Tibus Luxury';
   wb.created = new Date();
@@ -97,7 +97,8 @@ async function generarExcelETT(lista) {
   // ── Fila 1: banda oscura con el logo y el título ──
   ws.mergeCells(`A1:${ultima}1`);
   const t = ws.getCell('A1');
-  t.value = '                 TIBUS LUXURY · Respuesta a candidatos ETT';
+  // La de Barcelona lo dice en el título (db/320): son dos oficinas de la agencia.
+  t.value = '                 TIBUS LUXURY · Respuesta a candidatos ETT' + (sede === 'barcelona' ? ' · Barcelona' : '');
   t.font = { name: 'Calibri', size: 16, bold: true, color: { argb: GOLD } };
   t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: DARK } };
   // El texto se sangra para dejarle sitio al logo, que va flotando sobre la banda.
@@ -211,9 +212,9 @@ async function generarExcelETT(lista) {
 }
 
 /** Nombre de fichero con la fecha, para que no se pisen en el correo. */
-function nombreFichero() {
+function nombreFichero(sede = 'madrid') {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-  return `Candidatos_ETT_Tibus_Luxury_${p}.xlsx`;
+  return `Candidatos_ETT_Tibus_Luxury_${sede === 'barcelona' ? 'Barcelona_' : ''}${p}.xlsx`;
 }
 
 module.exports = { generarExcelETT, nombreFichero };

@@ -15,6 +15,11 @@
 //     reservada, si la tenía), que puede fallar sin tumbar el alta.
 //   · El «Alta a mano» (23/11/2026), que sustituye al alta rápida: una fila de la
 //     tabla del correo escrita a mano, con todo obligatorio.
+//
+// LA SEDE (db/320, 02/12/2026): Barcelona tiene esta misma bolsa en
+// /barcelona/ett, con la misma agencia. Sus tandas llevan su sede; lo que lista,
+// importa o manda a la agencia la recibe ('madrid' por omisión). El aviso al
+// planificador y la plaza reservada son de Madrid: a Barcelona no le tocan.
 
 const cand = require('./candidaturas.service');
 const excel = require('./ett.excel');
@@ -61,9 +66,9 @@ const CONTRATOS_OPCIONES = [
 // ── Lectura ────────────────────────────────────────────────────────────────
 
 /** Los catálogos para pintar la pantalla. Si fallan, se abre igual. */
-async function paraLaPantalla() {
+async function paraLaPantalla(sede = 'madrid') {
   const vacio = { estados: [], canales: [], turnos: [], zonas: [], campos: [] };
-  const catalogos = await cand.catalogos()
+  const catalogos = await cand.catalogos(sede)
     .catch(e => { console.error('❌ [ETT] catálogos:', e.message); return vacio; });
   return { catalogos, contratos: CONTRATOS_OPCIONES };
 }
@@ -82,10 +87,10 @@ async function paraLaPantalla() {
  * `inicio_previsto`, así que la pantalla los saca de lo que está enseñando.
  * Contarlos aquí daba números del total mientras se miraba una sola tanda.
  */
-async function lista() {
+async function lista(sede = 'madrid') {
   const [filas, solicitudes] = await Promise.all([
-    cand.listar({ canal: CANAL, incluirCerradas: true }),
-    cand.solicitudesETT(),
+    cand.listar({ canal: CANAL, incluirCerradas: true, sede }),
+    cand.solicitudesETT({ sede }),
   ]);
   return { filas, solicitudes };
 }
@@ -96,7 +101,7 @@ async function ficha(id) {
   return { ...f, faltan: await cand.faltantes(f.id) };
 }
 
-const catalogos = () => cand.catalogos();
+const catalogos = (sede = 'madrid') => cand.catalogos(sede);
 
 // ── La matriz del correo ───────────────────────────────────────────────────
 
@@ -108,9 +113,9 @@ const catalogos = () => cand.catalogos();
  * Sin `solicitudId` se abre una tanda nueva —una tabla pegada es una solicitud—;
  * con él se añade a una que ya existe.
  */
-async function importar({ texto, solicitudId, referencia, recibida }, quien) {
-  const r = await cand.importarMatriz(texto, quien, { solicitudId, referencia, recibida });
-  console.log(`👥 [ETT] solicitud ${r.solicitudId} · ${r.leidas} filas: ` +
+async function importar({ texto, solicitudId, referencia, recibida }, quien, sede = 'madrid') {
+  const r = await cand.importarMatriz(texto, quien, { solicitudId, referencia, recibida, sede });
+  console.log(`👥 [ETT${sede !== 'madrid' ? ' · ' + sede : ''}] solicitud ${r.solicitudId} · ${r.leidas} filas: ` +
     `${r.creados} nuevas · ${r.vuelven} vuelven · ` +
     `${r.yaEstaban} ya estaban · ${r.yaTrabajan} ya trabajan aquí · ${r.errores} con error`);
   // Quien ya está en plantilla y la agencia manda como candidato: se deja dicho
@@ -178,8 +183,8 @@ async function avisarAlPlanificador(r, conductorId, origen, usuarioId, desde) {
  * ALTA A MANO (23/11/2026): una fila de la tabla del correo, escrita a mano y
  * con todo obligatorio. Ver candidaturas.service.altaAMano.
  */
-async function altaAMano(datos, quien) {
-  const r = await cand.altaAMano(datos || {}, quien);
+async function altaAMano(datos, quien, sede = 'madrid') {
+  const r = await cand.altaAMano(datos || {}, quien, sede);
   console.log(`✍️ [ETT] Alta a mano: ${r.nombre} → ${r.que}`);
   return r;
 }
@@ -193,7 +198,9 @@ async function pasarARRHH(id, datos, quien) {
     (r.boltEnlazada ? ` — BOLT enlazada${r.boltReactivar ? ` (${r.boltEstado}: REACTIVAR)` : ''}`
       : r.faltaBolt ? ' — SIN cuenta de BOLT' : ''));
   // A Tráfico le llega el aviso de que entra alguien; y si tenía plaza
-  // reservada en el planificador, se le planifica en ella desde su alta.
+  // reservada en el planificador, se le planifica en ella desde su alta. Solo
+  // en Madrid: el planificador de Barcelona va por la cuenta de BOLT (db/320).
+  if (r.sede && r.sede !== 'madrid') return r;
   const incorporacion = await avisarAlPlanificador(r, r.conductorId, 'ett', quien.usuarioId, b.alta);
   return { ...r, incorporacion };
 }
@@ -205,8 +212,8 @@ async function pasarARRHH(id, datos, quien) {
  * Excel: el correo lo manda una persona, así que el sistema no puede saberlo
  * solo. De aquí sale la regla del segundo envío.
  */
-async function registrarEnvio(solicitudId, formato, quien) {
-  const r = await cand.registrarEnvio(Number(solicitudId), { formato, ...quien });
+async function registrarEnvio(solicitudId, formato, quien, sede = 'madrid') {
+  const r = await cand.registrarEnvio(Number(solicitudId), { formato, ...quien, sede });
   console.log(`📤 [ETT] solicitud ${r.solicitudId} · envío ${r.orden} (${formato || 'excel'})` +
     (r.cerrada ? ' — cerrada: no queda nadie pendiente' : ` — quedan ${r.pendientes} pendiente(s)`));
   return r;
@@ -220,19 +227,19 @@ async function registrarEnvio(solicitudId, formato, quien) {
  * primero se pregunta por aquí —que sí contesta el motivo, con nombres— y solo
  * si sale bien se lanza la descarga.
  */
-const comprobar = async solicitudId => ({ filas: (await cand.paraETT({ solicitudId })).length });
+const comprobar = async (solicitudId, sede = 'madrid') => ({ filas: (await cand.paraETT({ solicitudId, sede })).length });
 
 /** El Excel de una tanda entera: LA respuesta oficial a una petición suya. */
-const excelDeTanda = async solicitudId =>
-  ({ bytes: await excel.generarExcelETT(await cand.paraETT({ solicitudId })), nombre: excel.nombreFichero() });
+const excelDeTanda = async (solicitudId, sede = 'madrid') =>
+  ({ bytes: await excel.generarExcelETT(await cand.paraETT({ solicitudId, sede }), { sede }), nombre: excel.nombreFichero(sede) });
 
 /**
  * El Excel de unos elegidos a mano. Para el resto de veces —"mándame otra vez
  * estos cinco", gente de tandas distintas, lo que se quedó a medias— y se puede
  * generar las veces que haga falta.
  */
-const excelDeElegidos = async ids =>
-  ({ bytes: await excel.generarExcelETT(await cand.paraETTElegidos(ids)), nombre: excel.nombreFichero() });
+const excelDeElegidos = async (ids, sede = 'madrid') =>
+  ({ bytes: await excel.generarExcelETT(await cand.paraETTElegidos(ids, sede), { sede }), nombre: excel.nombreFichero(sede) });
 
 module.exports = {
   foto, subirFoto,
