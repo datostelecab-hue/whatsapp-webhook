@@ -81,6 +81,19 @@ Ahora desempata **el que llega más lejos**, como Combustible: `ORDER BY t.desde
 
 El listado y el script están fuera del repo, en `Scripts de análisis/sanciones-desempate/` (`medir-desempate.js`, `excesos-que-cambian.csv` y su README).
 
+## Coche a coche (02/12/2026)
+
+`quienConducia` la usan los excesos, la propuesta de [[Multas]] y [[Quien tenia el coche|¿Quién tenía el coche?]]. Con el `EXPLAIN` de producción (02/12/2026), PostgreSQL elegía `idx_fv_tramo_desde` y recorría hacia atrás los tramos de **toda la flota** (unos 563.000) hasta dar con uno de ese coche; con un coche que lleva tiempo parado, casi todos.
+
+Ahora va **coche a coche**: un `CROSS JOIN LATERAL` que trae los cinco últimos tramos de ese coche por `idx_fv_tramo_veh` (vehiculo_uuid, desde DESC), y fuera el mismo `ORDER BY` con sus desempates y `LIMIT 1`.
+
+**El desempate entero va también dentro, no solo `desde`.** En producción hay coches con **hasta 8 tramos en el mismo segundo**: el 19/09/2026, siete de 0 s y uno de 2 h 07 min, de la misma persona. Un `LIMIT 5` ordenado solo por `desde` podía dejar fuera justo el que llega más lejos, y el exceso dejaba de caer «dentro». El índice da `desde` ya ordenado y PostgreSQL solo ordena el resto dentro de cada segundo (`Incremental Sort`).
+
+**Comprobado, en solo lectura:**
+- `EXPLAIN` en producción: `Index Scan using idx_fv_tramo_veh` (antes, `Index Scan Backward using idx_fv_tramo_desde`, 566.761 filas estimadas).
+- La función vieja (la de `HEAD`) y la nueva sobre **los 472 excesos de producción**: **las 472 devuelven el mismo objeto entero** (conductor, dentro, antigüedad, desconectado, situación y horas), 312 con conductor y 160 sin él. En la copia local, 444 de 444; la vieja tardaba 8,9 s en total y la nueva 0,8 s.
+- `test/quien-conducia.test.js`: el empate de 8 con el largo metido el primero, el coche parado días, el tramo desconectado y el caso sin nadie.
+
 ## Los estados de un exceso
 
 | Estado | Qué es |

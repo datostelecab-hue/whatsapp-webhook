@@ -1997,6 +1997,15 @@ conductor ni de estado; uno cambia de nota. `scripts/comprobar-sanciones.js` lo
 comprueba con datos que empatan metidos en los dos órdenes: un desempate que sea
 solo por `id` (en un sentido o en el otro) falla en uno de ellos.
 
+**Un `LIMIT` dentro de un `LATERAL` lleva el desempate entero (02/12/2026).** Para
+que fuera por el índice `(vehiculo_uuid, desde)`, `quienConducia` pasó a traer los
+cinco últimos tramos del coche en un `LATERAL` y desempatar fuera. Pero en
+producción hay coches con **hasta 8 tramos en el mismo segundo** (19/09/2026: siete
+de 0 s y uno de 2 h), y un `ORDER BY x.desde DESC LIMIT 5` dentro puede quedarse con
+cinco de 0 s y dejar fuera el bueno. **Remedio:** el mismo `ORDER BY` completo
+dentro y fuera; PostgreSQL sigue usando el índice y solo ordena el resto dentro de
+cada segundo (`Incremental Sort`). Ver [[Sanciones de velocidad#Coche a coche (02/12/2026)]].
+
 **Los que se miraron y no tienen el fallo:** `zonasMapon.salidasEntre` (las salidas
 de zona) pide el tramo VIVO, con `hasta > instante`, y eso ya deja fuera el de 0 s; y
 nunca hay dos tramos largos con el mismo `desde`. El último conductor del [[Mapa de

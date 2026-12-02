@@ -173,12 +173,25 @@ async function quienConducia(placa, ocurridoAt) {
            GREATEST(0, EXTRACT(EPOCH FROM ($2::timestamptz - t.desde)))::int AS desde_inicio,
            to_char(t.desde AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS desde,
            to_char(COALESCE(t.hasta, t.senal_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS hasta
-      FROM fv_tramo t
-      JOIN veh ON TRUE
+      FROM veh
+      -- COCHE A COCHE (02/12/2026). Con «JOIN veh ON TRUE» y el ORDER BY fuera,
+      -- PostgreSQL elegía idx_fv_tramo_desde y recorría hacia atrás los tramos
+      -- de TODA la flota (563.000) hasta dar con uno de este coche: con un coche
+      -- que lleva tiempo parado, casi todos. El LATERAL va por idx_fv_tramo_veh
+      -- (vehiculo_uuid, desde DESC) y trae los cinco últimos de este coche, como
+      -- quienCoche.ultimoBolt. Con el desempate ENTERO también dentro, no solo
+      -- «desde»: en producción hay coches con hasta 8 tramos en el mismo segundo
+      -- (7 de 0 s y uno de 2 h, 19/09/2026), y un LIMIT 5 por «desde» a secas
+      -- podía dejar fuera justo el que llega más lejos. El índice da «desde» ya
+      -- ordenado y PostgreSQL solo ordena el resto dentro de cada segundo.
+      CROSS JOIN LATERAL (
+        SELECT * FROM fv_tramo x
+         WHERE x.vehiculo_uuid = veh.uuid
+           AND x.conductor_uuid IS NOT NULL
+           AND x.desde <= $2::timestamptz
+         ORDER BY x.desde DESC, COALESCE(x.hasta, x.senal_at, x.desde) DESC, x.id DESC
+         LIMIT 5) t
       LEFT JOIN fv_cat_situacion cs ON cs.codigo = t.situacion
-     WHERE t.vehiculo_uuid = veh.uuid
-       AND t.conductor_uuid IS NOT NULL
-       AND t.desde <= $2::timestamptz
      -- LOS EMPATES (22/10/2026). Cuando BOLT manda dos apuntes en el mismo
      -- segundo, el motor deja un tramo de 0 segundos («espera») y el siguiente
      -- empieza en el mismo instante: 3.396 pares desde septiembre en producción,
