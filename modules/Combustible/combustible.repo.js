@@ -13,6 +13,7 @@
 // devuelve ya escrita con to_char, por lo mismo.
 
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 const MADRID = `'Europe/Madrid'`;
 const LOCAL = col => `to_char(${col} AT TIME ZONE ${MADRID}, 'DD/MM/YYYY HH24:MI')`;
@@ -436,12 +437,14 @@ async function casiIgualesDelExcel(proveedor, filas) {
  * de su empresa (las de Barcelona no tienen ficha: la persona es la cuenta).
  */
 async function candidatosNombre() {
+  // Las fichas, solo las de Madrid (db/319): las de Barcelona casan por su cuenta de BOLT, con su sede.
+  const deMadrid = await sedeFicha.deMadrid('c');
   const r = await db.consulta(
     `SELECT c.id AS conductor_id, NULL::text AS cuenta, btrim(c.nombre || ' ' || COALESCE(c.apellidos, '')) AS nombre, NULL::text AS sede
-       FROM conductor c WHERE NOT c.es_centinela
+       FROM conductor c WHERE NOT c.es_centinela${deMadrid}
      UNION ALL
      SELECT c.id, NULL, btrim(c.nombre_bolt), NULL
-       FROM conductor c WHERE NOT c.es_centinela AND btrim(COALESCE(c.nombre_bolt, '')) <> ''
+       FROM conductor c WHERE NOT c.es_centinela AND btrim(COALESCE(c.nombre_bolt, '')) <> ''${deMadrid}
      UNION ALL
      SELECT ce.conductor_id, ce.externo_id, btrim(ce.externo_nombre), f.sede
        FROM conductor_externo ce

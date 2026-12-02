@@ -1,0 +1,926 @@
+// ============================================================
+// LA PLANTILLA DE BARCELONA — lo que se puede y lo que no (02/12/2026, db/319)
+// ============================================================
+// Camilo: «Vamos a crear el módulo de selección para Barcelona. Que sea igual
+// al de Madrid, allá también hay ETT (…) Gi Group. El resto están dados de alta
+// como propia en Barcelona. Los que no están planificados están despedidos.»
+//
+// La ficha es la de siempre (`conductor`, con `sede = 'barcelona'`); el
+// contrato va aparte (`sede_contrato`) para que nada de lo que cuenta «los de
+// alta» en Madrid (nóminas, gestoría, portal, vacaciones, el bot) lo vea.
+//
+//   · Alta, baja (con su causa, las de Madrid) y corregir un contrato.
+//   · Las fechas que sacó la migración de BOLT y del planificador quedan «por
+//     confirmar» hasta que alguien las corrige o las confirma (aquí o con el
+//     Excel de altas de RRHH).
+//   · Los datos personales, con los mismos campos que Madrid
+//     (conductores.repo.actualizar) y el IBAN cifrado.
+//   · Una ficha de MADRID que tiene un contrato de Barcelona (gente que pasó de
+//     una sede a otra) sale aquí con su contrato, pero sus datos se cambian en
+//     la Plantilla de Madrid: aquí solo se ven.
+//
+// Lo contractual y lo personal es de RR. HH.: Tráfico lo ve y no lo toca, como
+// en Madrid.
+'use strict';
+
+const db = require('../../services/db');
+const repo = require('./plantilla.repo');
+const con = require('../Conductores/conductores.repo');
+const largos = require('../../services/repo/largos');
+
+const SEDE = repo.SEDE;
+const ETT_DE_SIEMPRE = 'GiGroup';   // la de Madrid y la de Barcelona (Camilo: «Es la misma Gi Group»)
+const CAUSAS = {
+  voluntaria: 'Baja voluntaria', prueba: 'No supera el periodo de prueba', no_incorpora: 'No se incorpora',
+  despido_disciplinario: 'Despido disciplinario', despido_objetivo: 'Despido objetivo', fin_contrato: 'Fin de contrato', otra: 'Otra',
+};
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const hoy = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' });
+
+/** Un error con su código HTTP (400 por defecto). */
+const fallo = (msg, estado = 400, extra = {}) => Object.assign(new Error(msg), { estado, status: estado }, extra);
+
+const esRRHH = q => ((q && q.rol) || '') !== 'trafico';
+function exigeRRHH(q, que) {
+  if (!esRRHH(q)) throw fallo(`${que} es cosa de RR. HH.`, 403);
+}
+
+/** Lo que dice PostgreSQL, en cristiano. Los avisos de los disparadores (db/319) ya vienen en español. */
+function legible(e) {
+  if (!e || !e.code) return e;
+  if (e.code === '23P01') return fallo('Ese contrato se pisa en fechas con otro contrato suyo en Barcelona');
+  if (e.code === 'P0001') return fallo(e.message);
+  if (e.code === '23505' && /sede_conductor_bolt/.test(e.constraint || '')) return fallo('Esa cuenta de BOLT ya es de otra ficha');
+  if (e.code === '23505' && /tel/.test(e.constraint || '')) return fallo('Ese teléfono ya es de otra ficha');
+  if (e.code === '23505' && /dni/.test(e.constraint || '')) return fallo('Ese DNI ya es de otra ficha');
+  if (e.code === '23514') return fallo('Ese contrato no cuadra (las fechas, la causa de la baja o la jornada)');
+  return e;
+}
+
+/** En una transacción, con los errores de la base traducidos. */
+async function enTransaccion(fn) {
+  try { return await db.transaccion(fn); } catch (e) { throw legible(e); }
+}
+
+/**
+ * Las fechas y el tipo de un contrato, comprobados. Lanza diciendo qué falta.
+ * `d`: { tipo, ettNombre, alta, baja, causa, motivo, jornadaHoras }.
+ */
+function contratoEnLimpio(d) {
+  const tipo = !d.tipo || d.tipo === 'propia' ? 'propia' : d.tipo === 'ett' ? 'ett' : null;
+  if (!tipo) throw fallo('El tipo de contrato es plantilla propia o ETT');
+  const ettNombre = tipo === 'ett' ? (String(d.ettNombre || '').trim() || ETT_DE_SIEMPRE).slice(0, 120) : null;
+  const alta = String(d.alta || '');
+  if (!ISO.test(alta)) throw fallo('Falta la fecha de alta');
+  const baja = d.baja ? String(d.baja) : null;
+  if (baja && !ISO.test(baja)) throw fallo('La fecha de baja no es válida');
+  if (baja && baja < alta) throw fallo('La baja no puede ser antes del alta');
+  const causa = baja ? String(d.causa || '') : null;
+  if (baja && !CAUSAS[causa]) throw fallo('Di la causa de la baja');
+  const motivo = baja ? (String(d.motivo || '').trim() || CAUSAS[causa]).slice(0, 255) : null;
+  let jornadaHoras = null;
+  if (d.jornadaHoras !== undefined && d.jornadaHoras !== null && String(d.jornadaHoras).trim() !== '') {
+    jornadaHoras = Number(String(d.jornadaHoras).replace(',', '.'));
+    if (!Number.isFinite(jornadaHoras) || jornadaHoras <= 0 || jornadaHoras > 40) throw fallo('La jornada son las horas a la semana: de 1 a 40');
+  }
+  return { tipo, ettNombre, alta, baja, causa, motivo, jornadaHoras };
+}
+
+const nombreContrato = c => (c.tipo === 'ett' ? `ETT ${c.ett_nombre || c.ettNombre || ''}`.trim() : 'Plantilla propia');
+
+/** La persona de la sede, o 404. */
+async function laPersona(id) {
+  if (!/^\d+$/.test(String(id || ''))) throw fallo('Ficha no válida');
+  const p = await repo.persona(id);
+  if (!p) throw fallo('Esa persona no está en la plantilla de Barcelona', 404);
+  return p;
+}
+
+// ── LEER ───────────────────────────────────────────────────────────────────
+
+async function lista(quien) {
+  const puede = { rrhh: esRRHH(quien) };
+  if (!await repo.hayTablas()) return { filas: [], sinTabla: true, causas: CAUSAS, puede };
+  return { filas: await repo.lista(), causas: CAUSAS, ett: ETT_DE_SIEMPRE, puede, hoy: hoy() };
+}
+
+// Lo que viaja a la pantalla de la ficha: los campos de siempre y nada más (ni
+// el IBAN cifrado, ni el PIN de la gasolinera).
+const DE_LA_FICHA = ['id', 'sede', 'nombre_completo', 'nombre_legal', 'nombre_bolt', 'telefono', 'naf', 'direccion', 'tuvo_madrid'];
+
+async function ficha(id, quien) {
+  const p = await laPersona(id);
+  const [contratos, cuentas, plazas, madrid] = await Promise.all([
+    repo.contratos(id), repo.cuentasDe(id), repo.plazasDe(id), p.tuvo_madrid ? repo.periodosMadrid(id) : [],
+  ]);
+  const out = {};
+  for (const k of [...DE_LA_FICHA, ...Object.keys(con.CAMPOS)]) out[k] = p[k] === undefined ? null : p[k];
+  const h = hoy();
+  const manda = contratos.find(c => c.vigente) || contratos.find(c => c.alta > h) || contratos[0] || null;
+  const situacion = !manda ? 'sin_contrato' : manda.alta > h ? 'por_empezar' : manda.baja && manda.baja < h ? 'baja' : 'alta';
+  return {
+    ficha: {
+      ...out,
+      iban_guardado: con.ibanEnmascarado(p.iban_cifrado),
+      contratos, cuentas, plazas, madrid,
+      contrato: manda, situacion,
+      baja_programada: !!(manda && manda.baja && manda.baja >= h && manda.alta <= h),
+      de_madrid: p.sede !== SEDE,
+      puede: { rrhh: esRRHH(quien), datos: esRRHH(quien) && p.sede === SEDE, operativo: p.sede === SEDE },
+      causas: CAUSAS, ett: ETT_DE_SIEMPRE, hoy: h,
+    },
+  };
+}
+
+/** Los campos de la ficha que se pueden editar (los de Madrid, con el IBAN). */
+async function campos(rol) {
+  const base = await con.campos();
+  const out = {};
+  for (const [k, def] of Object.entries(base)) {
+    out[k] = def;
+    if (k === 'naf_control') out.iban = { grupo: def.grupo, etiqueta: 'IBAN / nº de cuenta', ambito: 'sensible' };
+  }
+  const editables = [...con.camposDe(rol || ''), ...(rol === 'trafico' ? [] : ['iban'])];
+  return { campos: out, editables };
+}
+
+const cuentasLibres = q => repo.cuentasLibres(q).then(cuentas => ({ cuentas }));
+
+// ── ESCRIBIR ───────────────────────────────────────────────────────────────
+
+/** Cambia los datos de la ficha. Solo las fichas DE Barcelona: las de Madrid, en su plantilla. */
+async function actualizar(id, campos, quien) {
+  const p = await laPersona(id);
+  if (p.sede !== SEDE) throw fallo('Es una ficha de Madrid: sus datos se cambian en la Plantilla de Madrid');
+  const { iban, ...resto } = campos || {};
+  if (resto.dni_nie) {
+    const [otro] = (await repo.choques({ dni: resto.dni_nie }, Number(id))).filter(c => c.campo === 'DNI');
+    if (otro) throw fallo(`Ese DNI ya es de ${otro.nombre} (ficha ${otro.id}${otro.sede !== SEDE ? ', de Madrid' : ''})`);
+  }
+  const hecho = [];
+  if (iban !== undefined && String(iban).trim()) {
+    exigeRRHH(quien, 'El IBAN');
+    await con.guardarIban(Number(id), iban, quien);
+    hecho.push('iban');
+  }
+  if (Object.keys(resto).length) {
+    try { await con.actualizar(Number(id), resto, quien); } catch (e) { throw legible(e); }
+    hecho.push(...Object.keys(resto));
+  }
+  if (!hecho.length) throw fallo('No se ha recibido ningún cambio');
+  return { campos: hecho };
+}
+
+/** El teléfono principal (con su historial, como en Madrid). */
+async function telefono(id, e164, quien) {
+  const p = await laPersona(id);
+  if (p.sede !== SEDE) throw fallo('Es una ficha de Madrid: su teléfono se cambia en la Plantilla de Madrid');
+  try { return { telefono: await con.guardarTelefono(Number(id), e164, { usuarioId: quien.usuarioId }) }; } catch (e) { throw legible(e); }
+}
+
+/**
+ * Una persona nueva en Barcelona: la ficha, su contrato y, si se elige, su
+ * cuenta de BOLT. El DNI y el teléfono se miran antes: si ya son de alguien
+ * (de cualquier sede) se dice de quién, en vez de crear un duplicado.
+ */
+async function crear(datos, quien) {
+  exigeRRHH(quien, 'Dar de alta');
+  const d = datos || {};
+  const nombre = String(d.nombre || '').trim();
+  if (!nombre) throw fallo('Falta el nombre');
+  const c = contratoEnLimpio({ ...d, baja: null });
+  const choques = await repo.choques({ dni: d.dni, telefono: d.telefono });
+  if (choques.length) {
+    const x = choques[0];
+    throw fallo(`Ese ${x.campo} ya es de ${x.nombre} (ficha ${x.id}${x.sede !== SEDE ? ', de Madrid' : ''}). Búscala en la lista en vez de crear otra.`,
+      409, { conflicto: { id: x.id, nombre: x.nombre, sede: x.sede, campo: x.campo } });
+  }
+  let cuenta = null;
+  if (d.driverUuid) {
+    cuenta = await repo.cuentaDeLaSede(d.driverUuid);
+    if (!cuenta) throw fallo('Esa cuenta de BOLT no es de Barcelona');
+    if (cuenta.conductor_id) throw fallo('Esa cuenta de BOLT ya es de otra ficha');
+  }
+  const id = await enTransaccion(async cli => {
+    const nuevo = await repo.crearFicha(cli, { nombre, apellidos: d.apellidos, dni: d.dni, telefono: d.telefono });
+    await repo.abrirContrato(cli, nuevo, c, { usuarioId: quien.usuarioId });
+    if (cuenta) await repo.enlazar(cli, nuevo, cuenta.driver_uuid, { usuarioId: quien.usuarioId });
+    return nuevo;
+  });
+  return { id };
+}
+
+/** Un contrato nuevo a quien no tiene ninguno abierto (vuelve, o no lo tenía). */
+async function darDeAlta(id, datos, quien) {
+  exigeRRHH(quien, 'Dar de alta');
+  await laPersona(id);
+  const abierto = await repo.contratoAbierto(id);
+  if (abierto) throw fallo(`Ya tiene un contrato abierto desde el ${dmy(abierto.alta)}`);
+  const c = contratoEnLimpio({ ...(datos || {}), baja: null });
+  const contratoId = await enTransaccion(cli => repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId }));
+  return { contratoId };
+}
+
+/**
+ * La baja: el último día de contrato y su causa. Con fecha futura queda
+ * programada: sigue de alta hasta ese día.
+ */
+async function darDeBaja(id, datos, quien) {
+  exigeRRHH(quien, 'Dar de baja');
+  await laPersona(id);
+  const abierto = await repo.contratoAbierto(id);
+  if (!abierto) throw fallo('No tiene ningún contrato abierto en Barcelona');
+  const d = datos || {};
+  const fecha = ISO.test(String(d.fecha || '')) ? String(d.fecha) : hoy();
+  if (fecha < abierto.alta) throw fallo(`La baja no puede ser antes de su alta (${dmy(abierto.alta)})`);
+  const causa = String(d.causa || '');
+  if (!CAUSAS[causa]) throw fallo('Di la causa de la baja');
+  const motivo = (String(d.motivo || '').trim() || CAUSAS[causa]).slice(0, 255);
+  await enTransaccion(cli => repo.cerrarContrato(cli, abierto.id, { fecha, causa, motivo }, { usuarioId: quien.usuarioId }));
+  return { fecha, programada: fecha >= hoy() };
+}
+
+/** Quita una baja que aún no ha llegado (la programada que al final no va). */
+async function cancelarBaja(id, quien) {
+  exigeRRHH(quien, 'Cancelar una baja');
+  await laPersona(id);
+  const abierto = await repo.contratoAbierto(id);
+  if (!abierto || !abierto.baja) throw fallo('No tiene ninguna baja programada');
+  await enTransaccion(cli => repo.reabrirContrato(cli, abierto.id, { usuarioId: quien.usuarioId }));
+  return { contratoId: Number(abierto.id) };
+}
+
+/**
+ * Corrige un contrato (tipo, fechas, causa, jornada) o confirma sus fechas tal
+ * cual: en los dos casos deja de estar «por confirmar». Queda en el libro.
+ */
+async function corregirContrato(contratoId, datos, quien) {
+  exigeRRHH(quien, 'Corregir un contrato');
+  const antes = await repo.contrato(contratoId);
+  if (!antes) throw fallo('Ese contrato no es de Barcelona', 404);
+  const d = { tipo: antes.tipo, ettNombre: antes.ett_nombre, alta: antes.alta, baja: antes.baja, causa: antes.causa_baja,
+    motivo: antes.motivo_baja, jornadaHoras: antes.jornada_horas, ...(datos || {}) };
+  if (d.baja === '') d.baja = null;
+  const c = contratoEnLimpio(d);
+  await enTransaccion(cli => repo.cambiarContrato(cli, contratoId, c, { usuarioId: quien.usuarioId, confirma: true }));
+  return { conductorId: Number(antes.conductor_id) };
+}
+
+async function enlazarCuenta(id, driverUuid, quien) {
+  exigeRRHH(quien, 'Enlazar una cuenta de BOLT');
+  await laPersona(id);
+  const cuenta = await repo.cuentaDeLaSede(driverUuid);
+  if (!cuenta) throw fallo('Esa cuenta de BOLT no es de Barcelona');
+  if (cuenta.conductor_id) throw fallo(Number(cuenta.conductor_id) === Number(id) ? 'Esa cuenta ya es suya' : 'Esa cuenta de BOLT ya es de otra ficha');
+  await enTransaccion(cli => repo.enlazar(cli, id, cuenta.driver_uuid, { usuarioId: quien.usuarioId }));
+  return { driverUuid: cuenta.driver_uuid };
+}
+
+async function soltarCuenta(id, driverUuid, quien) {
+  exigeRRHH(quien, 'Soltar una cuenta de BOLT');
+  await laPersona(id);
+  const n = await enTransaccion(cli => repo.soltar(cli, id, driverUuid));
+  if (!n) throw fallo('Esa cuenta no es suya');
+  return { soltada: true };
+}
+
+const dmy = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+
+// ============================================================
+// EL EXCEL DE ALTAS DE RR. HH.
+// ============================================================
+// RR. HH. lleva las altas de Barcelona en un Excel («Nombre y apellidos»,
+// «Empresa», «Fecha de alta», «DNI NIE», «Fecha nacimiento», «Dirección
+// completa», «Código postal», «Correo electrónico», «Teléfono», «Iban
+// bancario», «NºSS», «Nacionalidad»). Se sube tal cual; admite además las
+// columnas de la plantilla que se descarga aquí (tipo, ETT, baja y su causa,
+// jornada, cuenta de BOLT…).
+//
+// PRIMERO SE ENSEÑA, LUEGO SE PONE: la previa dice, fila a fila, a quién casa
+// (por la cuenta de BOLT, el teléfono, el DNI o, si no, el nombre), qué cambia y
+// qué no cuadra. Una fila con un error no se toca entera; un aviso no la para.
+// Lo que no se puede casar con nadie es una persona NUEVA (ficha y contrato).
+//
+// Lo vacío no borra nada: solo se escribe lo que trae el fichero.
+
+const plano = t => String(t == null ? '' : t).normalize('NFD').replace(/[̀-ͯ]/g, '')
+  .toLowerCase().replace(/[º°ª.\/_()-]/g, ' ').replace(/\s+/g, ' ').trim();
+
+// Las cabeceras que se entienden (ya en `plano`). La primera de cada lista es
+// la de la plantilla que se descarga.
+const CABECERAS = {
+  nombre_completo: ['nombre y apellidos', 'apellidos y nombre', 'nombre completo', 'trabajador'],
+  nombre: ['nombre'],
+  apellidos: ['apellidos'],
+  bolt: ['cuenta de bolt', 'cuenta bolt', 'nombre en bolt', 'bolt', 'driver uuid', 'uuid'],
+  empresa: ['empresa'],
+  tipo: ['tipo de contrato', 'tipo'],
+  ett: ['ett', 'nombre de la ett'],
+  alta: ['fecha de alta', 'alta', 'fecha alta'],
+  baja: ['fecha de baja', 'baja', 'fecha baja', 'ultimo dia'],
+  causa: ['causa de baja', 'causa', 'causa baja'],
+  motivo: ['motivo de baja', 'motivo baja'],
+  jornada: ['jornada horas semana', 'jornada', 'jornada horas', 'horas semanales', 'horas'],
+  dni: ['dni nie', 'dni', 'nie', 'nif', 'dni o nie', 'documento', 'numero de documento'],
+  dni_tipo: ['tipo de documento', 'tipo documento'],
+  fecha_nacimiento: ['fecha nacimiento', 'fecha de nacimiento', 'nacimiento'],
+  sexo: ['sexo'],
+  estado_civil: ['estado civil'],
+  nacionalidad: ['nacionalidad'],
+  pais_nacimiento: ['pais de nacimiento'],
+  naf: ['n ss', 'nss', 'naf', 'numero de la seguridad social', 'n seguridad social', 'numero seguridad social', 'seguridad social', 'num ss', 'numero ss'],
+  direccion: ['direccion completa', 'direccion', 'domicilio'],
+  via_tipo: ['tipo de via'],
+  via_nombre: ['nombre de la via', 'calle', 'via'],
+  via_numero: ['numero de la via', 'numero via', 'portal'],
+  escalera: ['escalera'],
+  piso: ['piso'],
+  puerta: ['puerta'],
+  codigo_postal: ['codigo postal', 'cp', 'c p'],
+  localidad: ['localidad', 'municipio', 'poblacion', 'ciudad'],
+  provincia: ['provincia'],
+  pais: ['pais'],
+  email: ['correo electronico', 'correo', 'email', 'e mail'],
+  telefono: ['telefono', 'movil', 'telefono movil'],
+  tel_emergencia: ['telefono de emergencia', 'contacto de emergencia'],
+  iban: ['iban bancario', 'iban', 'cuenta bancaria', 'numero de cuenta'],
+  observaciones: ['observaciones', 'notas'],
+};
+const DE_CABECERA = new Map();
+for (const [campo, lista] of Object.entries(CABECERAS)) for (const h of lista) if (!DE_CABECERA.has(h)) DE_CABECERA.set(h, campo);
+const IDENTIFICAN = ['nombre_completo', 'nombre', 'telefono', 'dni', 'bolt'];
+
+// Los datos personales que se pasan a la ficha tal cual (ya en limpio).
+const PERSONALES = ['nombre', 'apellidos', 'dni_tipo', 'fecha_nacimiento', 'sexo', 'estado_civil', 'nacionalidad', 'pais_nacimiento',
+  'naf_provincia', 'naf_numero', 'naf_control', 'via_tipo', 'via_nombre', 'via_numero', 'escalera', 'piso', 'puerta',
+  'codigo_postal', 'localidad', 'provincia', 'pais', 'email', 'tel_emergencia', 'observaciones'];
+
+/** El valor crudo de una celda de ExcelJS: texto, número o fecha. */
+function crudo(c) {
+  let v = c && c.value;
+  if (v && typeof v === 'object' && !(v instanceof Date)) {
+    if (v.result !== undefined) v = v.result;
+    else if (v.richText) v = v.richText.map(t => t.text).join('');
+    else if (v.text !== undefined) v = typeof v.text === 'object' && v.text.richText ? v.text.richText.map(t => t.text).join('') : v.text;
+    else v = null;
+  }
+  return v;
+}
+const texto = v => (v == null ? '' : v instanceof Date ? fechaDe(v) || '' : String(v)).trim();
+
+/** Una fecha de lo que venga: Date de Excel, número de serie, «dd/mm/aaaa» o «aaaa-mm-dd». null si no se entiende. */
+function fechaDe(v) {
+  if (v == null || v === '') return null;
+  const de = (a, m, d) => {
+    const f = new Date(Date.UTC(a, m - 1, d));
+    if (f.getUTCFullYear() !== a || f.getUTCMonth() !== m - 1 || f.getUTCDate() !== d || a < 1900 || a > 2100) return null;
+    return `${a}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  };
+  if (v instanceof Date) {
+    if (isNaN(v)) return null;
+    // ExcelJS da la fecha a medianoche UTC; si viene con la hora de aquí
+    // (00:00 o 02:00 de Madrid), se redondea al día más cercano.
+    const r = new Date(Math.round(v.getTime() / 86400000) * 86400000);
+    return de(r.getUTCFullYear(), r.getUTCMonth() + 1, r.getUTCDate());
+  }
+  if (typeof v === 'number' || /^\d{5}(\.\d+)?$/.test(String(v).trim())) {
+    const n = Math.floor(Number(v));
+    if (n < 2 || n > 80000) return null;
+    const r = new Date(Date.UTC(1899, 11, 30) + n * 86400000);
+    return de(r.getUTCFullYear(), r.getUTCMonth() + 1, r.getUTCDate());
+  }
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return de(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/);
+  if (m) {
+    let a = +m[3];
+    if (a < 100) a += a > 50 ? 1900 : 2000;
+    return de(a, +m[2], +m[1]);
+  }
+  return null;
+}
+
+/** «611 22 33 44», 611223344 o «0034…» → «+34611223344». null si no tiene 9 cifras. */
+function telefonoDe(v) {
+  let s = texto(v).replace(/[^\d+]/g, '');
+  if (s.startsWith('00')) s = '+' + s.slice(2);
+  const d = s.replace(/\D/g, '');
+  if (d.length < 9) return null;
+  if (s.startsWith('+')) return '+' + d;
+  if (d.length === 9) return '+34' + d;
+  if (d.length === 11 && d.startsWith('34')) return '+' + d;
+  return '+' + d;
+}
+
+const dniDe = v => texto(v).replace(/[\s.-]/g, '').toUpperCase();
+const tipoDocumento = dni => (/^[XYZ]\d{7}[A-Z]$/.test(dni) ? 'NIE' : /^\d{8}[A-Z]$/.test(dni) ? 'DNI' : null);
+
+/** El IBAN, comprobado con su dígito de control. null si no vale. */
+function ibanDe(v) {
+  const s = texto(v).replace(/[\s.-]+/g, '').toUpperCase();
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/.test(s)) return null;
+  if (s.startsWith('ES') && s.length !== 24) return null;
+  const reordenado = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, ch => String(ch.charCodeAt(0) - 55));
+  let resto = 0;
+  for (const ch of reordenado) resto = (resto * 10 + Number(ch)) % 97;
+  return resto === 1 ? s : null;
+}
+
+function sexoDe(v) {
+  const s = plano(texto(v));
+  if (!s) return { valor: null };
+  if (['h', 'hombre', 'masculino', 'varon', 'male'].includes(s)) return { valor: 'Hombre' };
+  if (['mujer', 'femenino', 'f', 'female'].includes(s)) return { valor: 'Mujer' };
+  if (s === 'otro') return { valor: 'Otro' };
+  return { aviso: `Sexo «${texto(v)}»: no se entiende (Hombre, Mujer u Otro); no se pone` };
+}
+
+function causaDe(v) {
+  const s = plano(texto(v)).replace(/ /g, '_');
+  if (!s) return null;
+  if (CAUSAS[s]) return s;
+  const p = plano(texto(v));
+  if (/no se incorpora|no incorpora|no entro|no empezo/.test(p)) return 'no_incorpora';
+  if (/voluntari/.test(p)) return 'voluntaria';
+  if (/prueba/.test(p)) return 'prueba';
+  if (/disciplinari/.test(p)) return 'despido_disciplinario';
+  if (/objetiv/.test(p)) return 'despido_objetivo';
+  if (/fin de contrato|fin contrato/.test(p)) return 'fin_contrato';
+  if (p === 'otra' || p === 'otro') return 'otra';
+  return undefined;   // no se entiende
+}
+
+const fichaTexto = p => `${p.nombre} (ficha ${p.id}${p.sede && p.sede !== SEDE ? ', de Madrid' : ''})`;
+const fichero = base64 => {
+  const buf = Buffer.from(String(base64 || ''), 'base64');
+  if (!buf.length) throw fallo('Falta el fichero');
+  return buf;
+};
+
+/** Lee TODAS las hojas con una cabecera que se entienda. → { hojas, filas: [{ donde, v: {campo: crudo} }] } */
+async function leerExcel(buffer) {
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  try { await wb.xlsx.load(buffer); } catch (e) { throw fallo('No se puede abrir: tiene que ser un Excel (.xlsx)'); }
+  const hojas = [];
+  const filas = [];
+  const vistas = [];
+  for (const ws of wb.worksheets) {
+    for (let n = 1; n <= Math.min(10, ws.rowCount); n++) {
+      const cols = {};
+      const row = ws.getRow(n);
+      row.eachCell({ includeEmpty: false }, (c, k) => {
+        const crudoH = texto(crudo(c));
+        const campo = DE_CABECERA.get(plano(crudoH));
+        if (n <= 2 && crudoH) vistas.push(`«${crudoH}»`);
+        if (campo && !cols[campo]) cols[campo] = k;
+      });
+      if (Object.keys(cols).length >= 3 && IDENTIFICAN.some(k => cols[k])) {
+        hojas.push({ hoja: ws.name, cabecera: n, columnas: Object.keys(cols) });
+        for (let i = n + 1; i <= ws.rowCount; i++) {
+          const r = ws.getRow(i);
+          const v = {};
+          for (const [campo, k] of Object.entries(cols)) v[campo] = crudo(r.getCell(k));
+          if (!IDENTIFICAN.some(k => texto(v[k]))) continue;
+          filas.push({ donde: `${ws.name} · fila ${i}`, v });
+        }
+        break;
+      }
+    }
+  }
+  if (!hojas.length) {
+    throw fallo('No encuentro la cabecera: hace falta una fila con al menos tres columnas que se entiendan, una de ellas el nombre, el teléfono, el DNI o la cuenta de BOLT.'
+      + (vistas.length ? ` He visto: ${[...new Set(vistas)].slice(0, 12).join(', ')}.` : ' El Excel parece vacío.'));
+  }
+  return { hojas, filas };
+}
+
+/** Las palabras de un nombre, sin tildes ni mayúsculas, para casar. */
+const palabras = t => new Set(plano(t).replace(/,/g, ' ').split(' ').filter(x => x.length > 1));
+function casanNombres(a, b) {
+  if (!a.size || !b.size) return false;
+  let comunes = 0;
+  for (const x of a) if (b.has(x)) comunes++;
+  const menor = Math.min(a.size, b.size);
+  return comunes === menor && comunes >= 2;
+}
+
+/**
+ * Lo que dice cada fila, en limpio: los datos personales, el contrato y cómo
+ * identificarla. Los valores que no se entienden van a `avisos` (no se ponen)
+ * o a `errores` (la fila no se toca).
+ */
+function limpiarFila(v) {
+  const out = { personales: {}, avisos: [], errores: [] };
+  const t = k => texto(v[k]);
+
+  // Quién es
+  out.nombreFichero = t('nombre') ? `${t('nombre')} ${t('apellidos')}`.trim() : t('nombre_completo');
+  if (t('nombre')) out.personales.nombre = t('nombre');
+  if (t('apellidos')) out.personales.apellidos = t('apellidos');
+  out.dni = t('dni') ? dniDe(v.dni) : null;
+  if (out.dni && !tipoDocumento(out.dni) && !t('dni_tipo')) out.avisos.push(`El documento «${out.dni}» no tiene la forma de un DNI ni de un NIE: revísalo`);
+  if (t('dni_tipo')) {
+    const op = ['DNI', 'NIE', 'Pasaporte', 'Pasaporte/NIE'].find(o => plano(o) === plano(t('dni_tipo')));
+    if (op) out.personales.dni_tipo = op; else out.avisos.push(`Tipo de documento «${t('dni_tipo')}»: no se entiende; no se pone`);
+  } else if (out.dni && tipoDocumento(out.dni)) out.personales.dni_tipo = tipoDocumento(out.dni);
+  out.telefono = null;
+  if (t('telefono')) {
+    out.telefono = telefonoDe(v.telefono);
+    if (!out.telefono) out.avisos.push(`Teléfono «${t('telefono')}»: no tiene 9 cifras; no se usa`);
+  }
+  out.bolt = t('bolt') || null;
+
+  // Datos personales
+  if (t('fecha_nacimiento')) {
+    const f = fechaDe(v.fecha_nacimiento);
+    if (f) out.personales.fecha_nacimiento = f; else out.avisos.push(`Fecha de nacimiento «${t('fecha_nacimiento')}»: no se entiende; no se pone`);
+  }
+  if (t('sexo')) {
+    const s = sexoDe(v.sexo);
+    if (s.valor) out.personales.sexo = s.valor; else out.avisos.push(s.aviso);
+  }
+  for (const k of ['estado_civil', 'nacionalidad', 'pais_nacimiento', 'via_tipo', 'via_nombre', 'via_numero', 'escalera', 'piso', 'puerta',
+    'localidad', 'provincia', 'pais', 'tel_emergencia', 'observaciones']) {
+    if (t(k)) out.personales[k] = t(k);
+  }
+  // La dirección de una pieza va al nombre de la vía, como en Selección:
+  // partirla a ojo inventaría portales y pisos.
+  if (t('direccion') && !t('via_nombre')) out.personales.via_nombre = t('direccion');
+  if (t('email')) {
+    const e = t('email').replace(/^mailto:/i, '');
+    if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) out.personales.email = e.toLowerCase();
+    else out.avisos.push(`Correo «${e}»: no parece un correo; no se pone`);
+  }
+  if (t('codigo_postal')) {
+    const cp = t('codigo_postal').replace(/\D/g, '');
+    // Un 08014 que Excel guardó como número pierde el cero de delante.
+    if (cp.length === 4 || cp.length === 5) out.personales.codigo_postal = cp.padStart(5, '0');
+    else out.avisos.push(`Código postal «${t('codigo_postal')}»: no tiene 5 cifras; no se pone`);
+  }
+  if (t('naf')) {
+    let n = t('naf').replace(/\D/g, '');
+    if (n.length === 11) n = '0' + n;   // el 08 de Barcelona, sin su cero
+    if (n.length === 12) {
+      out.personales.naf_provincia = n.slice(0, 2);
+      out.personales.naf_numero = n.slice(2, 10);
+      out.personales.naf_control = n.slice(10);
+    } else out.avisos.push(`Nº de la Seguridad Social «${t('naf')}»: no tiene 12 cifras; no se pone`);
+  }
+  out.iban = null;
+  if (t('iban')) {
+    out.iban = ibanDe(v.iban);
+    const crudoIban = t('iban').replace(/[\s.-]+/g, '');
+    if (!out.iban) out.avisos.push(`IBAN «${crudoIban.slice(0, 4)}… ${crudoIban.slice(-4)}» (${crudoIban.length} caracteres): no es válido; no se pone`);
+  }
+
+  // El contrato
+  const c = {};
+  if (t('ett')) { c.tipo = 'ett'; c.ettNombre = /gi\s*group/i.test(t('ett')) ? ETT_DE_SIEMPRE : t('ett'); }
+  if (t('tipo')) {
+    const p = plano(t('tipo'));
+    if (/ett|gi ?group/.test(p)) { c.tipo = 'ett'; c.ettNombre = c.ettNombre || ETT_DE_SIEMPRE; }
+    else if (/propia|plantilla|empresa/.test(p)) c.tipo = 'propia';
+    else out.errores.push(`Tipo de contrato «${t('tipo')}»: tiene que ser Propia o ETT`);
+  }
+  if (t('empresa') && !c.tipo) {
+    if (/gi ?group|ett/.test(plano(t('empresa')))) { c.tipo = 'ett'; c.ettNombre = ETT_DE_SIEMPRE; } else c.tipo = 'propia';
+  }
+  if (t('alta')) {
+    c.alta = fechaDe(v.alta);
+    if (!c.alta) out.errores.push(`Fecha de alta «${t('alta')}»: no se entiende`);
+  }
+  if (t('baja')) {
+    c.baja = fechaDe(v.baja);
+    if (!c.baja) out.errores.push(`Fecha de baja «${t('baja')}»: no se entiende`);
+  }
+  if (t('causa')) {
+    c.causa = causaDe(v.causa);
+    if (c.causa === undefined) out.errores.push(`Causa de baja «${t('causa')}»: no es ninguna de las de siempre (${Object.values(CAUSAS).join(', ')})`);
+  }
+  if (t('motivo')) c.motivo = t('motivo');
+  if (t('jornada')) {
+    const j = Number(t('jornada').replace(',', '.').replace(/[^\d.]/g, ''));
+    if (Number.isFinite(j) && j > 0 && j <= 40) c.jornadaHoras = j;
+    else out.errores.push(`Jornada «${t('jornada')}»: son las horas a la semana, de 1 a 40`);
+  }
+  out.contrato = c;
+  return out;
+}
+
+/**
+ * EL CRUCE: cada fila, contra las fichas de la sede, sus cuentas de BOLT y
+ * (para no duplicar a nadie) los DNI y teléfonos de todas las fichas.
+ * → [{ donde, nombre, accion: 'nueva'|'cambia'|'igual'|'error', ficha, como, cambios, avisos, error, plan }]
+ */
+async function cruzar(filas) {
+  const [{ gente, cuentas }, todos, maxs] = await Promise.all([repo.paraCasar(), repo.todosLosChoques(), largos.de('conductor')]);
+  const porId = new Map(gente.map(g => [Number(g.id), g]));
+  const ids = [...porId.keys()];
+  const completas = new Map((await repo.fichas(ids)).map(f => [Number(f.id), f]));
+  const porTel = new Map(); const porDni = new Map();
+  for (const g of todos.tels) if (g.tel9) porTel.set(g.tel9, g);
+  for (const g of todos.dnis) if (g.dni) porDni.set(g.dni, g);
+  const cuentaPorUuid = new Map(cuentas.map(c => [c.driver_uuid, c]));
+  const cuentasPorTel = new Map();
+  for (const c of cuentas) if (c.tel9) (cuentasPorTel.get(c.tel9) || cuentasPorTel.set(c.tel9, []).get(c.tel9)).push(c);
+  const nombresGente = gente.map(g => ({ id: Number(g.id), claves: [g.nombre_bolt, g.nombre_legal, `${g.nombre_pila || ''} ${g.apellidos || ''}`].filter(Boolean).map(palabras) }));
+  const nombresCuentas = cuentas.map(c => ({ c, claves: [palabras(c.nombre)] }));
+  const yaVista = new Map();
+  const h = hoy();
+  const etiqueta = k => (con.CAMPOS[k] && con.CAMPOS[k].etiqueta) || k;
+
+  const out = [];
+  for (const f of filas) {
+    const l = limpiarFila(f.v);
+    const r = { donde: f.donde, nombre: l.nombreFichero || l.dni || l.telefono || '', cambios: [], avisos: [...l.avisos], errores: [...l.errores], plan: {} };
+    out.push(r);
+
+    // ¿Quién es? Por la cuenta de BOLT, el teléfono, el DNI y, si nada, el nombre.
+    const pistas = [];
+    let cuenta = null;
+    if (l.bolt) {
+      cuenta = cuentaPorUuid.get(l.bolt) || null;
+      if (!cuenta) {
+        const casan = nombresCuentas.filter(x => x.claves.some(k => casanNombres(k, palabras(l.bolt))));
+        if (casan.length === 1) cuenta = casan[0].c;
+        else r.avisos.push(casan.length ? `Cuenta de BOLT «${l.bolt}»: casa con ${casan.length} cuentas; no se usa` : `Cuenta de BOLT «${l.bolt}»: no está entre las de Barcelona`);
+      }
+      if (cuenta && cuenta.conductor_id) pistas.push({ id: Number(cuenta.conductor_id), como: 'la cuenta de BOLT' });
+    }
+    const t9 = l.telefono ? l.telefono.replace(/\D/g, '').slice(-9) : null;
+    if (t9 && porTel.has(t9)) pistas.push({ id: Number(porTel.get(t9).id), como: 'el teléfono', de: porTel.get(t9) });
+    if (l.dni && porDni.has(l.dni)) pistas.push({ id: Number(porDni.get(l.dni).id), como: 'el DNI', de: porDni.get(l.dni) });
+    if (t9 && !cuenta) {
+      const cs = (cuentasPorTel.get(t9) || []);
+      if (cs.length === 1) {
+        cuenta = cs[0];
+        if (cuenta.conductor_id) pistas.push({ id: Number(cuenta.conductor_id), como: 'el teléfono de su cuenta de BOLT' });
+      }
+    }
+    const distintos = [...new Set(pistas.map(p => p.id))];
+    if (distintos.length > 1) {
+      const quien = id => { const g = porId.get(id) || (pistas.find(p => p.id === id) || {}).de || { id, nombre: '?' }; return fichaTexto({ ...g, id }); };
+      r.errores.push(`No cuadra: ${pistas.map(p => `${p.como} es de ${quien(p.id)}`).join(', y ')}`);
+    }
+    let id = distintos.length === 1 ? distintos[0] : null;
+    let como = id ? pistas.find(p => p.id === id).como : null;
+    if (!id && !distintos.length && r.nombre) {
+      const mias = palabras(r.nombre);
+      const casan = [...new Set(nombresGente.filter(g => g.claves.some(k => casanNombres(k, mias))).map(g => g.id))];
+      if (casan.length === 1) { id = casan[0]; como = 'el nombre'; r.avisos.push('Casada solo por el nombre: comprueba que es esa persona'); }
+      else if (casan.length > 1) r.errores.push(`El nombre casa con ${casan.length} fichas (${casan.slice(0, 4).map(x => fichaTexto(porId.get(x))).join(', ')}): pon su teléfono o su DNI`);
+    }
+
+    // Una ficha que no es de esta plantilla (de Madrid, sin nada en Barcelona).
+    let ficha = id ? (porId.get(id) || null) : null;
+    let completa = id ? (completas.get(id) || null) : null;
+    if (id && !ficha) {
+      const de = pistas.find(p => p.id === id).de;
+      ficha = { id, nombre: de.nombre, sede: de.sede };
+      completa = (await repo.fichas([id]))[0] || null;
+      if (completa) ficha.sede = completa.sede;
+    }
+    if (id) {
+      if (yaVista.has(id)) r.errores.push(`Es la misma persona que ${yaVista.get(id)}`);
+      else yaVista.set(id, f.donde);
+    }
+    if (r.errores.length) { r.accion = 'error'; r.ficha = ficha ? { id: ficha.id, nombre: ficha.nombre } : null; continue; }
+
+    const largo = Object.entries({ ...l.personales }).filter(([k, x]) => maxs.has(k) && String(x).length > maxs.get(k));
+    for (const [k, x] of largo) { r.avisos.push(`«${etiqueta(k)}» admite ${maxs.get(k)} caracteres y «${x}» tiene ${String(x).length}: no se pone`); delete l.personales[k]; }
+
+    // ── Una persona nueva ──
+    if (!id) {
+      const c = l.contrato;
+      const nombre = l.personales.nombre || r.nombre;
+      if (!nombre) { r.accion = 'error'; r.errores.push('Sin nombre: no se puede crear la ficha'); continue; }
+      if (!c.alta) { r.accion = 'error'; r.errores.push('Nadie en Barcelona tiene ese teléfono, ese DNI ni ese nombre, y sin fecha de alta no se puede crear su ficha'); continue; }
+      let contrato;
+      try { contrato = contratoEnLimpio({ ...c, causa: c.causa || null }); } catch (e) { r.accion = 'error'; r.errores.push(e.message); continue; }
+      r.accion = 'nueva';
+      r.plan = { nueva: { nombre, apellidos: l.personales.apellidos || null, dni: l.dni, telefono: l.telefono },
+        contrato, personales: sinNombre(l.personales), iban: l.iban, cuenta: cuenta && !cuenta.conductor_id ? cuenta.driver_uuid : null };
+      r.cambios.push({ campo: 'Ficha', antes: null, ahora: `Nueva: ${nombre}${l.personales.apellidos ? ' ' + l.personales.apellidos : ''}` });
+      r.cambios.push({ campo: 'Contrato', antes: null, ahora: contratoTexto(contrato) });
+      for (const [k, x] of Object.entries(r.plan.personales)) r.cambios.push({ campo: etiqueta(k), antes: null, ahora: k === 'fecha_nacimiento' ? dmy(x) : x });
+      if (l.dni) r.cambios.push({ campo: 'Número de documento', antes: null, ahora: l.dni });
+      if (l.telefono) r.cambios.push({ campo: 'Teléfono', antes: null, ahora: l.telefono });
+      if (l.iban) r.cambios.push({ campo: 'IBAN', antes: null, ahora: '•••• ' + l.iban.slice(-4) });
+      if (r.plan.cuenta) r.cambios.push({ campo: 'Cuenta de BOLT', antes: null, ahora: cuenta.nombre });
+      if (!l.telefono && !l.dni) r.avisos.push('Sin teléfono ni DNI: si ya existe con otro nombre, saldrá repetida');
+      continue;
+    }
+
+    // ── Una persona que ya está ──
+    r.ficha = { id: ficha.id, nombre: ficha.nombre };
+    r.como = como;
+    const deBarcelona = (completa ? completa.sede : ficha.sede) === SEDE;
+    const plan = { id, personales: {}, iban: null, telefono: null, contrato: null, cuenta: null };
+
+    if (!deBarcelona) {
+      // De alta en Madrid: un contrato de Barcelona se le pisaría con el de allí.
+      if (completa && completa.empleo_vigente && Object.keys(l.contrato).length) {
+        r.errores.push('Está de alta en Madrid: para que trabaje en Barcelona, primero se le da de baja allí');
+      }
+      const hay = Object.keys(l.personales).length || l.iban || l.dni || l.telefono;
+      if (hay) r.avisos.push('Es una ficha de Madrid: sus datos personales se cambian en la Plantilla de Madrid; aquí solo su contrato de Barcelona');
+    } else if (completa) {
+      for (const [k, x] of Object.entries(l.personales)) {
+        const antes = completa[k] == null ? '' : String(completa[k]);
+        if (k === 'observaciones' && antes && antes !== x) { r.avisos.push('Ya tiene observaciones: las del fichero no las pisan'); continue; }
+        if (k === 'nombre' || k === 'apellidos') {
+          // El nombre que puso la migración es el de BOLT: el del fichero (el
+          // legal) lo sustituye. Uno ya puesto a mano no se pisa.
+          if (antes && antes !== x && antes !== completa.nombre_bolt) { r.avisos.push(`Ya tiene ${k === 'nombre' ? 'nombre' : 'apellidos'} «${antes}»: no se cambia por «${x}»`); continue; }
+        }
+        if (antes !== x) {
+          plan.personales[k] = x;
+          const ver = v => (k === 'fecha_nacimiento' ? dmy(v) : v);
+          r.cambios.push({ campo: etiqueta(k), antes: antes ? ver(antes) : null, ahora: ver(x) });
+        }
+      }
+      if (l.dni) {
+        const antes = dniDe(completa.dni_nie);
+        if (!antes) { plan.personales.dni_nie = l.dni; r.cambios.push({ campo: 'Número de documento', antes: null, ahora: l.dni }); }
+        else if (antes !== l.dni) r.avisos.push(`Tiene otro documento en la ficha (${antes}): no se cambia por ${l.dni}`);
+      }
+      if (l.telefono) {
+        const antes = completa.telefono;
+        if (!antes) {
+          const otro = porTel.get(t9);
+          if (otro && Number(otro.id) !== id) r.avisos.push(`El teléfono ${l.telefono} es de ${fichaTexto(otro)}: no se pone`);
+          else { plan.telefono = l.telefono; r.cambios.push({ campo: 'Teléfono', antes: null, ahora: l.telefono }); }
+        } else if (String(antes).replace(/\D/g, '').slice(-9) !== t9) r.avisos.push(`En la ficha tiene otro teléfono (${antes}): se cambia en su ficha, que lleva historial`);
+      }
+      if (l.iban) {
+        let antes = null;
+        try { antes = completa.iban_cifrado ? require('../../services/cripto').descifrar(completa.iban_cifrado) : null; } catch (_) { antes = 'ilegible'; }
+        if (antes !== l.iban) { plan.iban = l.iban; r.cambios.push({ campo: 'IBAN', antes: antes ? (antes === 'ilegible' ? 'guardado' : '•••• ' + String(antes).slice(-4)) : null, ahora: '•••• ' + l.iban.slice(-4) }); }
+      }
+    }
+
+    // Su contrato
+    const c = l.contrato;
+    const k = ficha.contrato_id ? ficha : null;   // el contrato que manda (de paraCasar)
+    if (Object.keys(c).length) {
+      try {
+        if (!k || (k.baja && c.alta && c.alta > k.baja && !k.fechas_de_bolt)) {
+          // Sin contrato en Barcelona, o vuelve después de una baja confirmada:
+          // uno nuevo. Si el que hay salió de BOLT (sus fechas son aproximadas,
+          // o sin rastro: 30/09→30/09), se corrige ese en vez de dejarlo al lado.
+          if (!c.alta) throw fallo(k ? 'Para un contrato nuevo hace falta su fecha de alta' : 'No tiene contrato en Barcelona y el fichero no trae su fecha de alta');
+          const nuevo = contratoEnLimpio({ ...c, causa: c.causa || null });
+          plan.contrato = { nuevo };
+          r.cambios.push({ campo: 'Contrato', antes: k ? contratoTexto(enCamel(k)) : null, ahora: `Nuevo: ${contratoTexto(nuevo)}` });
+        } else {
+          const antes = enCamel(k);
+          const despues = contratoEnLimpio({
+            tipo: c.tipo || antes.tipo, ettNombre: c.tipo ? c.ettNombre : antes.ettNombre,
+            alta: c.alta || antes.alta, baja: c.baja !== undefined ? c.baja : antes.baja,
+            causa: c.causa || antes.causa,
+            motivo: c.motivo || (c.causa && c.causa !== antes.causa ? null : antes.motivo),
+            jornadaHoras: c.jornadaHoras !== undefined ? c.jornadaHoras : antes.jornadaHoras,
+          });
+          const distinto = ['tipo', 'ettNombre', 'alta', 'baja', 'causa', 'jornadaHoras'].some(x => (despues[x] || null) !== (antes[x] || null));
+          // Quedan confirmadas si el fichero trae el alta y, si hay baja, también la baja.
+          const confirma = !!c.alta && (!despues.baja || !!c.baja);
+          if (distinto || (confirma && k.fechas_de_bolt)) {
+            plan.contrato = { corrige: Number(k.contrato_id), datos: despues, confirma };
+            const sigue = k.fechas_de_bolt && !confirma ? (c.alta ? ' (la baja sigue por confirmar: salió de BOLT)' : ' (sigue por confirmar)') : '';
+            r.cambios.push({ campo: 'Contrato', antes: contratoTexto(antes) + (k.fechas_de_bolt ? ' (fechas por confirmar)' : ''),
+              ahora: (distinto ? contratoTexto(despues) : 'Las mismas fechas, ya confirmadas') + sigue });
+          }
+          if (despues.baja && despues.baja >= h && !antes.baja) r.avisos.push(`La baja (${dmy(despues.baja)}) aún no ha llegado: queda programada`);
+        }
+      } catch (e) { r.errores.push(e.message); }
+    }
+    if (cuenta && !cuenta.conductor_id && !cuentas.some(x => Number(x.conductor_id) === id)) {
+      plan.cuenta = cuenta.driver_uuid;
+      r.cambios.push({ campo: 'Cuenta de BOLT', antes: null, ahora: cuenta.nombre });
+    }
+    if (r.errores.length) { r.accion = 'error'; continue; }
+    r.plan = plan;
+    r.accion = r.cambios.length ? 'cambia' : 'igual';
+  }
+  return out;
+}
+
+const sinNombre = p => Object.fromEntries(Object.entries(p).filter(([k]) => k !== 'nombre' && k !== 'apellidos'));
+const enCamel = k => ({ tipo: k.tipo, ettNombre: k.ett_nombre, alta: k.alta, baja: k.baja, causa: k.causa_baja, motivo: k.motivo_baja, jornadaHoras: k.jornada_horas });
+function contratoTexto(c) {
+  const partes = [c.tipo === 'ett' ? `ETT ${c.ettNombre || ''}`.trim() : 'Propia', `alta ${dmy(c.alta)}`];
+  if (c.baja) partes.push(`baja ${dmy(c.baja)} (${CAUSAS[c.causa] || c.causa || 'sin causa'})`);
+  if (c.jornadaHoras) partes.push(`${c.jornadaHoras} h/semana`);
+  return partes.join(', ');
+}
+
+/** Lo que se le enseña a la pantalla de cada fila (sin el plan, que lleva el IBAN entero). */
+const paraVer = r => ({ donde: r.donde, nombre: r.nombre, accion: r.accion, ficha: r.ficha || null, como: r.como || null,
+  cambios: r.cambios, avisos: r.avisos, errores: r.errores });
+
+function resumen(filas) {
+  const n = a => filas.filter(r => r.accion === a).length;
+  return { leidas: filas.length, nuevas: n('nueva'), cambian: n('cambia'), iguales: n('igual'), errores: n('error') };
+}
+
+/** La previa: qué haría el fichero, sin tocar nada. */
+async function previaExcel({ base64 } = {}, quien) {
+  exigeRRHH(quien, 'Importar el Excel de altas');
+  if (!await repo.hayTablas()) throw fallo('Falta aplicar la migración db/319 en Migraciones');
+  const { hojas, filas } = await leerExcel(fichero(base64));
+  const cruce = await cruzar(filas);
+  return { hojas, resumen: resumen(cruce), filas: cruce.map(paraVer) };
+}
+
+/**
+ * Lo pone. Se vuelve a cruzar el fichero (por si alguien cambió algo entre la
+ * previa y el «sí») y cada fila va por su lado: una que falla no para las demás.
+ */
+async function aplicarExcel({ base64 } = {}, quien) {
+  exigeRRHH(quien, 'Importar el Excel de altas');
+  if (!await repo.hayTablas()) throw fallo('Falta aplicar la migración db/319 en Migraciones');
+  const { filas } = await leerExcel(fichero(base64));
+  const cruce = await cruzar(filas);
+  const hechas = [];
+  for (const r of cruce) {
+    if (r.accion !== 'nueva' && r.accion !== 'cambia') continue;
+    try {
+      const p = r.plan;
+      if (r.accion === 'nueva') {
+        const id = await enTransaccion(async cli => {
+          const nuevo = await repo.crearFicha(cli, p.nueva);
+          await repo.abrirContrato(cli, nuevo, p.contrato, { usuarioId: quien.usuarioId, origen: 'excel' });
+          if (p.cuenta) await repo.enlazar(cli, nuevo, p.cuenta, { usuarioId: quien.usuarioId, origen: 'excel' });
+          return nuevo;
+        });
+        if (Object.keys(p.personales).length) await con.actualizar(id, p.personales, quien);
+        if (p.iban) await con.guardarIban(id, p.iban, quien);
+        r.ficha = { id, nombre: p.nueva.nombre };
+      } else {
+        if (Object.keys(p.personales).length) await con.actualizar(p.id, p.personales, quien);
+        if (p.iban) await con.guardarIban(p.id, p.iban, quien);
+        if (p.telefono) await con.guardarTelefono(p.id, p.telefono, { usuarioId: quien.usuarioId });
+        if (p.contrato || p.cuenta) {
+          await enTransaccion(async cli => {
+            if (p.contrato && p.contrato.nuevo) await repo.abrirContrato(cli, p.id, p.contrato.nuevo, { usuarioId: quien.usuarioId, origen: 'excel' });
+            if (p.contrato && p.contrato.corrige) {
+              await repo.cambiarContrato(cli, p.contrato.corrige, p.contrato.datos, { usuarioId: quien.usuarioId, confirma: p.contrato.confirma });
+            }
+            if (p.cuenta) await repo.enlazar(cli, p.id, p.cuenta, { usuarioId: quien.usuarioId, origen: 'excel' });
+          });
+        }
+      }
+      hechas.push(r);
+    } catch (e) {
+      r.accion = 'error';
+      r.errores.push(`No se pudo poner: ${legible(e).message}`);
+    }
+  }
+  return { resumen: { ...resumen(cruce), hechas: hechas.length }, filas: cruce.map(paraVer) };
+}
+
+/** La plantilla del Excel, con las columnas que se entienden y cómo se rellenan. */
+async function excelModelo() {
+  const ExcelJS = require('exceljs');
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Altas');
+  const cols = [
+    ['Nombre', 18], ['Apellidos', 24], ['Teléfono', 14], ['DNI NIE', 13], ['Cuenta de BOLT', 26],
+    ['Tipo de contrato', 15], ['ETT', 12], ['Fecha de alta', 13], ['Fecha de baja', 13], ['Causa de baja', 22], ['Jornada (horas semana)', 12],
+    ['Fecha nacimiento', 14], ['Sexo', 9], ['Nacionalidad', 14], ['NºSS', 15], ['Dirección completa', 34], ['Código postal', 11],
+    ['Localidad', 16], ['Provincia', 14], ['Correo electrónico', 28], ['Iban bancario', 30], ['Observaciones', 30],
+  ];
+  ws.columns = cols.map(([header, width]) => ({ header, width }));
+  ws.getRow(1).font = { bold: true };
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+  ['A', 'B', 'C', 'D', 'O', 'Q', 'U'].forEach(col => { ws.getColumn(col).numFmt = '@'; });
+  ['H', 'I', 'L'].forEach(col => { ws.getColumn(col).numFmt = 'dd/mm/yyyy'; });
+  const ayuda = wb.addWorksheet('Cómo se rellena');
+  ayuda.columns = [{ header: 'Columna', width: 24 }, { header: 'Qué va', width: 100 }];
+  ayuda.getRow(1).font = { bold: true };
+  [
+    ['Cómo se casa', 'Cada fila se busca por la cuenta de BOLT, el teléfono, el DNI y, si nada de eso, por el nombre. Si no es nadie, es una persona nueva: se le crea la ficha y el contrato (hace falta la fecha de alta).'],
+    ['Lo vacío', 'No borra nada: solo se escribe lo que trae el fichero.'],
+    ['Teléfono', 'Con o sin +34. Es lo que mejor identifica a cada uno.'],
+    ['Cuenta de BOLT', 'El nombre que tiene en BOLT (o su identificador). Si ya tiene ficha, no hace falta.'],
+    ['Tipo de contrato', `Propia o ETT. Si es ETT y no se dice cuál, ${ETT_DE_SIEMPRE}. También vale la columna «Empresa» del Excel de altas: Gi Group es ETT; cualquier otra, propia.`],
+    ['Fecha de alta', 'El primer día de contrato. Corrige la que sacó el ERP de BOLT y del planificador.'],
+    ['Fecha de baja', 'El ÚLTIMO día de contrato. Con fecha futura queda programada.'],
+    ['Causa de baja', Object.values(CAUSAS).join(', ') + '. Obligatoria si hay fecha de baja.'],
+    ['NºSS', 'Las 12 cifras (provincia, número y control), con o sin barras.'],
+    ['Iban bancario', 'Se comprueba el dígito de control y se guarda cifrado.'],
+  ].forEach(x => ayuda.addRow(x));
+  ayuda.getColumn(2).alignment = { wrapText: true, vertical: 'top' };
+  return { bytes: Buffer.from(await wb.xlsx.writeBuffer()), nombre: 'altas-barcelona.xlsx' };
+}
+
+module.exports = {
+  CAUSAS, ETT_DE_SIEMPRE,
+  lista, ficha, campos, cuentasLibres,
+  actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
+  previaExcel, aplicarExcel, excelModelo,
+  // Para las pruebas
+  _limpiarFila: limpiarFila, _fechaDe: fechaDe, _ibanDe: ibanDe, _telefonoDe: telefonoDe, _casanNombres: casanNombres, _palabras: palabras,
+};

@@ -20,6 +20,7 @@
 
 const plani = require('./planificador.repo');
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 const { DIAS_LARGOS: DIAS_SEM, HORA_DIA, nombreDePila } = require('../../services/nucleo');
 const TURNOS = ['Día', 'Noche'];
@@ -499,7 +500,7 @@ async function conductorPorTelefono(phone) {
             c.empleo_vigente AS activo
        FROM conductor_telefono t
        JOIN conductor c ON c.id = t.conductor_id
-      WHERE t.vigente_hasta IS NULL AND t.sufijo9 = right($1, 9)
+      WHERE t.vigente_hasta IS NULL AND t.sufijo9 = right($1, 9)${await sedeFicha.deMadrid('c')}
       LIMIT 1`, [t]);
   const x = r.rows[0];
   return x

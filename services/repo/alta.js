@@ -22,6 +22,7 @@
 
 const db = require('../db');
 const { cuentaDeLaSedeVigilada } = require('../nucleo');
+const sedeFicha = require('./sedeFicha');
 
 const NOMBRE =`btrim(COALESCE(c.apellidos || ', ', '') || c.nombre)`;
 
@@ -52,6 +53,13 @@ const sufijo9 = v => {
 // Qué es cada caso y qué se hace con él. El texto vive aquí y no en la pantalla
 // para que la explicación sea la misma la vea quien la vea.
 const CASOS = {
+  // Una ficha de la plantilla de Barcelona (db/319): su contrato se lleva allí.
+  otra_sede: {
+    titulo: 'Es de la plantilla de Barcelona',
+    explica: 'Ese teléfono es de una ficha de Barcelona. Su contrato se lleva en la Plantilla de Barcelona: ' +
+             'desde Madrid no se le da de alta.',
+    accion: null,
+  },
   ya_trabaja: {
     titulo: 'Ya está de alta',
     explica: 'Esta persona tiene contrato abierto ahora mismo. No hay nada que dar de alta.',
@@ -96,15 +104,16 @@ async function porTelefono(telefono) {
 
   // La cuenta de BOLT, solo de una empresa de Madrid: una de Barcelona (db/174)
   // no deja trabajar aquí, y para un alta de Madrid es como no tenerla.
+  const colSede = await sedeFicha.columna('c');
   const sql = filtroSede =>
-    `SELECT f.conductor_id, f.quien, f.dni_nie, f.empleo_vigente, f.situacion,
+    `SELECT f.conductor_id, f.quien, f.dni_nie, f.empleo_vigente, f.situacion, f.sede,
             f.tel_vigente, f.tel_e164,
             f.baja, f.motivo_baja,
             b.cuenta_id, b.externo_id, b.externo_nombre, b.externo_telefono, b.estado_externo,
             b.conductor_id AS bolt_enlazada_con, b.enlazada_quien
        FROM (SELECT $1::text AS s9) t
        LEFT JOIN LATERAL (
-         SELECT c.id AS conductor_id, ${NOMBRE} AS quien, c.dni_nie, c.empleo_vigente,
+         SELECT c.id AS conductor_id, ${NOMBRE} AS quien, c.dni_nie, c.empleo_vigente, ${colSede},
                 ct.vigente_hasta IS NULL AS tel_vigente, ct.e164 AS tel_e164,
                 COALESCE(ce.etiqueta, 'Activo')                    AS situacion,
                 ult.baja, ult.motivo_baja
@@ -142,7 +151,8 @@ async function porTelefono(telefono) {
   const hayFicha = Boolean(f.conductor_id);
   const hayBolt = Boolean(f.externo_id);
 
-  const caso = f.empleo_vigente ? 'ya_trabaja'
+  const caso = hayFicha && f.sede && f.sede !== 'madrid' ? 'otra_sede'
+             : f.empleo_vigente ? 'ya_trabaja'
              : hayFicha && hayBolt ? 'restauracion'
              : hayFicha ? 'restauracion_sin_bolt'
              : hayBolt ? 'alta_con_bolt'

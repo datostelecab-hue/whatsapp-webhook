@@ -8,6 +8,7 @@
 //   /barcelona/reportes      el reporte de horas (descargable)
 //   /barcelona/visibilidad   las horas de la flota de Barcelona
 //   /barcelona/mantenimientos  el taller de sus coches (mantenimientos.controller.js)
+//   /barcelona/plantilla     sus fichas y contratos (plantilla.controller.js, db/319)
 //
 // Sin clave en el catálogo de permisos a propósito: cualquiera que entre con la
 // sede de Barcelona lo usa (Camilo, 07/10/2026). Ver services/sesion.js (SEDES).
@@ -71,6 +72,9 @@ router.get('/visibilidad', (req, res) => {
 router.use('/mantenimientos', require('./mantenimientos.controller'));
 // Su recaudación del efectivo (db/230): la de Madrid con sus tablas y su llave.
 router.use('/recaudacion', require('./recaudacion.controller'));
+// SU PLANTILLA (db/319, 02/12/2026): las fichas y los contratos de Barcelona,
+// con la llave de la Plantilla de Madrid (RUTA_A_CLAVE). En su fichero.
+router.use('/plantilla', require('./plantilla.controller'));
 
 // ── El planificador ────────────────────────────────────────────────────────
 // db/234 (06/11/2026): el de Madrid con los datos de Barcelona; db/236 (el

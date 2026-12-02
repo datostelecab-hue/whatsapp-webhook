@@ -18,6 +18,8 @@ const db = require('../../services/db');
 const vig = require('../../services/repo/vigencia');
 // La ficha de pruebas (db/281): fuera de los recuentos y de la gestoría.
 const pruebas = require('../../services/repo/fichaDePruebas');
+// Las fichas de Barcelona (db/319) no salen en la Plantilla de Madrid ni en sus búsquedas.
+const sedeFicha = require('../../services/repo/sedeFicha');
 const legajoEnLimpio = require('./legajo');
 const audit = require('../../services/repo/auditoria');
 const jornada = require('./jornada');
@@ -63,6 +65,8 @@ async function listar({ id, momento, soloVigentes = false, tipo, situacion, turn
   if (situacion) { params.push(situacion);       donde.push(`(CASE WHEN NOT c.empleo_vigente THEN 'baja_empresa' ELSE COALESCE(s.estado, 'activo') END) = $${params.length}`); }
   // Mismo turno que se PINTA: el del historial o, si no lo hay, el de su plaza.
   if (turnoId)   { params.push(Number(turnoId)); donde.push(`COALESCE(th.turno_id, pl.turno_id) = $${params.length}`); }
+  // Las de Barcelona (db/319) tienen su Plantilla: aquí no salen (por id, sí: se abre la que se pide).
+  const deMadrid = id ? '' : await sedeFicha.deMadrid('c');
 
   const sqlLista = `
     WITH ref AS (SELECT COALESCE($1::date, CURRENT_DATE) AS dia)
@@ -294,7 +298,7 @@ async function listar({ id, momento, soloVigentes = false, tipo, situacion, turn
     LEFT JOIN LATERAL (
       SELECT array_agg(f.etiqueta ORDER BY f.etiqueta) AS faltan
         FROM v_documento_falta f WHERE f.conductor_id = c.id) docs ON TRUE
-    WHERE NOT c.es_centinela
+    WHERE NOT c.es_centinela${deMadrid}
       ${donde.length ? 'AND ' + donde.join(' AND ') : ''}
     -- POR LA FECHA QUE LA LISTA ENSEÑA, DE LA MÁS RECIENTE A LA MÁS ANTIGUA.
     --
@@ -548,7 +552,8 @@ async function ficha(id, { momento } = {}) {
 
 /** Contadores de la cabecera. Una consulta, no una por tarjeta. */
 async function resumen({ momento } = {}) {
-  const sinP = await pruebas.fuera('c');
+  // Sin la ficha de pruebas ni las de Barcelona (db/319).
+  const sinP = (await pruebas.fuera('c')) + (await sedeFicha.deMadrid('c'));
   const [porSituacion, porTipo, huecos] = await Promise.all([
     // Cuenta a TODO el mundo, incluidos los que ya no están: es lo que llena
     // los filtros de la pantalla, y un filtro que no ofrece "baja en la
@@ -1451,19 +1456,24 @@ async function comprobarChoques(d) {
   // situación está, para que la pantalla pueda ofrecer el paso siguiente en vez
   // de dejar a alguien delante de un mensaje sin salida.
   const choque = (fila, campo) => {
+    // Una ficha de Barcelona (db/319): su contrato se lleva allí, no se le da de alta en Madrid.
+    const otraSede = fila.sede && fila.sede !== 'madrid' ? fila.sede : null;
     const e = new Error(
       `Ese ${campo} ya es de ${fila.quien}` +
-      (fila.empleo_vigente
-        ? ', que está de alta ahora mismo.'
-        : ', que está de baja. Lo que toca es volver a darle de alta, no crear otra ficha.'));
-    e.conflicto = { id: fila.id, quien: fila.quien, empleoVigente: fila.empleo_vigente, campo };
+      (otraSede
+        ? `, de la plantilla de ${otraSede.charAt(0).toUpperCase() + otraSede.slice(1)}. Su contrato se lleva allí.`
+        : fila.empleo_vigente
+          ? ', que está de alta ahora mismo.'
+          : ', que está de baja. Lo que toca es volver a darle de alta, no crear otra ficha.'));
+    e.conflicto = { id: fila.id, quien: fila.quien, empleoVigente: fila.empleo_vigente, campo, ...(otraSede ? { sede: otraSede } : {}) };
     return e;
   };
+  const colSede = await sedeFicha.columna('c');
 
   const dni = String(d.dni_nie || '').trim().toUpperCase() || null;
   if (dni) {
     const ya = (await db.consulta(
-      `SELECT c.id, ${NOMBRE} AS quien, c.empleo_vigente FROM conductor c
+      `SELECT c.id, ${NOMBRE} AS quien, c.empleo_vigente, ${colSede} FROM conductor c
         WHERE upper(btrim(c.dni_nie)) = $1`, [dni])).rows[0];
     if (ya) throw choque(ya, 'DNI');
   }
@@ -1473,7 +1483,7 @@ async function comprobarChoques(d) {
   const tel = String(d.telefono || '').replace(/[^0-9+]/g, '');
   if (tel) {
     const duenio = (await db.consulta(
-      `SELECT c.id, ${NOMBRE} AS quien, c.empleo_vigente
+      `SELECT c.id, ${NOMBRE} AS quien, c.empleo_vigente, ${colSede}
          FROM conductor_telefono t
          JOIN conductor c ON c.id = t.conductor_id
         WHERE t.vigente_hasta IS NULL
@@ -2385,7 +2395,7 @@ async function buscarPersona({ nombreBolt, dni, telefono } = {}) {
                                               AND t.sufijo9 = $2) THEN 2
                  ELSE 3 END AS por
        FROM conductor c
-      WHERE NOT c.es_centinela
+      WHERE NOT c.es_centinela${await sedeFicha.deMadrid('c')}
         AND ( ($1 <> '' AND upper(regexp_replace(COALESCE(c.dni_nie, ''), '[^A-Za-z0-9]', '', 'g')) = $1)
            OR ($2 <> '' AND EXISTS (SELECT 1 FROM conductor_telefono t
                                      WHERE t.conductor_id = c.id AND t.vigente_hasta IS NULL
@@ -2455,7 +2465,7 @@ async function personasParaLegajos() {
             c.empleo_vigente, e.tipo AS empleo_tipo
        FROM conductor c
        LEFT JOIN conductor_periodo_empleo e ON e.conductor_id = c.id AND e.baja IS NULL
-      WHERE NOT c.es_centinela AND c.dni_nie IS NOT NULL AND btrim(c.dni_nie) <> ''${await pruebas.fuera('c')}`);
+      WHERE NOT c.es_centinela AND c.dni_nie IS NOT NULL AND btrim(c.dni_nie) <> ''${await pruebas.fuera('c')}${await sedeFicha.deMadrid('c')}`);
   return r.rows;
 }
 

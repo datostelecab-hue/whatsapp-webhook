@@ -35,6 +35,7 @@
 //     hoyIdx, inicio, avisos: { sinFicha } }
 
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 // El corte de la jornada operativa (05:00). Sale de rutas.TURNOS para que el día
 // que se mueva no se quede esta pantalla sola diciendo otra cosa.
 // La hora a la que empieza la jornada operativa. Del nucleo: pedirsela a
@@ -410,7 +411,8 @@ async function leerBitacora() {
               nombre, bolt_nombre, telefono, tipo_contrato, zona, turno,
               empleo_vigente, alta::text AS alta, baja::text AS baja,
               estado_etiqueta, ausente
-         FROM bi_dim_conductor`),
+         FROM bi_dim_conductor
+        WHERE TRUE${await sedeFicha.idDeMadrid('conductor_id')}`),
     db.consulta(
       `SELECT h.conductor_id, ce.marca_bitacora AS marca, ce.etiqueta,
               to_char(GREATEST(h.desde, $1::date), 'YYYY-MM-DD')                    AS desde,

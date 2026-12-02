@@ -5,6 +5,7 @@
 
 const db = require('../../services/db');
 const pruebas = require('../../services/repo/fichaDePruebas');
+const sedeFicha = require('../../services/repo/sedeFicha');   // sin las fichas de Barcelona (db/319)
 
 const q = (cli, sql, p) => (cli ? cli.query(sql, p) : db.consulta(sql, p));
 const fecha = c => `to_char(${c}, 'YYYY-MM-DD')`;
@@ -64,7 +65,7 @@ async function fichasPorDni(cli = null) {
             -- Si ya no está en la empresa, el último día de su contrato: una baja no sigue después.
             CASE WHEN c.empleo_vigente THEN NULL
                  ELSE (SELECT to_char(max(p.baja), 'YYYY-MM-DD') FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id) END AS fin_contrato
-       FROM conductor c WHERE NOT c.es_centinela AND NULLIF(btrim(c.dni_nie), '') IS NOT NULL${await pruebas.fuera('c')}`);
+       FROM conductor c WHERE NOT c.es_centinela AND NULLIF(btrim(c.dni_nie), '') IS NOT NULL${await pruebas.fuera('c')}${await sedeFicha.deMadrid('c')}`);
   return r.rows;
 }
 

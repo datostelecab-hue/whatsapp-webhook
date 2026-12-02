@@ -1,0 +1,372 @@
+// ============================================================
+// LA PLANTILLA DE BARCELONA — los datos (02/12/2026, db/319)
+// ============================================================
+// Solo SQL: lo que se puede y lo que no, en plantilla.service.js.
+//
+// Quién sale aquí: las fichas de Barcelona (`conductor.sede`), más las de
+// Madrid que tienen un contrato o una cuenta de BOLT de Barcelona (gente que
+// pasó de una sede a otra). Su contrato está en `sede_contrato`, su cuenta de
+// BOLT en `sede_conductor_bolt`, y su plaza en el planificador de Barcelona
+// (`sede_asignacion` y `sede_cuadrante_ct`, por driver_uuid).
+//
+// «De alta hoy» = un contrato con alta <= hoy y (baja NULL o baja >= hoy). La
+// baja es el ÚLTIMO día de contrato, como en Madrid.
+'use strict';
+
+const db = require('../../services/db');
+
+const SEDE = 'barcelona';
+const HOY = `(now() AT TIME ZONE 'Europe/Madrid')::date`;
+// El nombre que se ve: el de BOLT si lo hay (como en Madrid: «el nombre no
+// identifica»), y si no, «Apellidos, Nombre».
+const NOMBRE = `btrim(COALESCE(NULLIF(btrim(c.nombre_bolt), ''), COALESCE(c.apellidos || ', ', '') || c.nombre))`;
+const NOMBRE_LEGAL = `NULLIF(btrim(COALESCE(c.apellidos || ', ', '') || COALESCE(c.nombre, '')), '')`;
+const FECHA = col => `to_char(${col}, 'YYYY-MM-DD')`;
+const TURNO = col => `CASE ${col} WHEN 'dia' THEN 'día' WHEN 'noche' THEN 'noche' WHEN 'todoturno' THEN 'todo turno' ELSE ${col} END`;
+
+/** ¿Está db/319? Sin ella la pantalla dice que falta la migración, no un error de PostgreSQL. */
+async function hayTablas() {
+  const r = await db.consulta(`SELECT to_regclass('sede_contrato') IS NOT NULL AND to_regclass('sede_conductor_bolt') IS NOT NULL AS hay`);
+  return !!r.rows[0].hay;
+}
+
+// Las personas de la sede: su ficha es de allí, o tienen allí contrato o cuenta.
+const GENTE = `
+  SELECT c.id FROM conductor c WHERE c.sede = $1 AND NOT c.es_centinela
+  UNION SELECT conductor_id FROM sede_contrato WHERE sede = $1
+  UNION SELECT conductor_id FROM sede_conductor_bolt WHERE sede = $1`;
+
+// El contrato que manda de cada persona: el de hoy; si no, el que empieza más
+// adelante; si no, el último.
+const CONTRATO_QUE_MANDA = `
+  SELECT DISTINCT ON (s.conductor_id) s.*
+    FROM sede_contrato s
+   WHERE s.sede = $1
+   ORDER BY s.conductor_id,
+            (s.alta <= ${HOY} AND (s.baja IS NULL OR s.baja >= ${HOY})) DESC,
+            (s.alta > ${HOY}) DESC, s.alta DESC`;
+
+// Las plazas del planificador de cada cuenta que siguen o empiezan: un fijo
+// (coche y turno) o una casilla de CT de un cuadrante (día, noche o todo turno).
+const PLAZAS = `
+  SELECT a.driver_uuid, 'fijo' AS clase, a.matricula, ${TURNO('a.turno')} AS turno, NULL::varchar AS cuadrante, a.desde, a.hasta
+    FROM sede_asignacion a WHERE a.sede = $1 AND a.rol = 'fijo'
+  UNION ALL
+  SELECT t.driver_uuid, 'ct', NULL, ${TURNO('t.jornada')}, COALESCE(q.nombre, 'cuadrante ' || q.numero::text), t.desde, t.hasta
+    FROM sede_cuadrante_ct t LEFT JOIN sede_cuadrante q ON q.id = t.cuadrante_id
+   WHERE t.sede = $1 AND t.driver_uuid IS NOT NULL`;
+
+/**
+ * La lista: una fila por persona, con su contrato que manda, su cuenta de BOLT,
+ * su plaza de hoy (o la próxima) y su teléfono.
+ */
+async function lista(sede = SEDE) {
+  const r = await db.consulta(
+    `WITH gente AS (${GENTE}),
+          con AS (${CONTRATO_QUE_MANDA}),
+          ncon AS (SELECT conductor_id, count(*)::int AS n FROM sede_contrato WHERE sede = $1 GROUP BY 1),
+          cuentas AS (
+            SELECT l.conductor_id, l.driver_uuid, ce.externo_nombre, ce.estado_externo,
+                   (SELECT max(x.ocurrido_at) FROM sede_bolt_state_log x WHERE x.driver_uuid = l.driver_uuid) AS ultimo
+              FROM sede_conductor_bolt l
+              LEFT JOIN conductor_externo ce ON ce.sistema = 'bolt' AND ce.externo_id = l.driver_uuid
+             WHERE l.sede = $1),
+          cuenta AS (
+            SELECT DISTINCT ON (conductor_id) conductor_id, driver_uuid, externo_nombre, estado_externo, ultimo,
+                   count(*) OVER (PARTITION BY conductor_id)::int AS n
+              FROM cuentas ORDER BY conductor_id, ultimo DESC NULLS LAST),
+          plaza AS (
+            SELECT DISTINCT ON (l.conductor_id) l.conductor_id, p.clase, p.matricula, p.turno, p.cuadrante, p.desde
+              FROM (${PLAZAS}) p JOIN sede_conductor_bolt l ON l.driver_uuid = p.driver_uuid AND l.sede = $1
+             WHERE p.hasta IS NULL OR p.hasta >= ${HOY}
+             ORDER BY l.conductor_id, (p.desde <= ${HOY}) DESC, p.desde)
+     SELECT c.id, ${NOMBRE} AS nombre, ${NOMBRE_LEGAL} AS nombre_legal, c.sede AS sede_ficha, c.dni_nie,
+            t.e164 AS telefono,
+            k.id AS contrato_id, k.tipo, k.ett_nombre, ${FECHA('k.alta')} AS alta, ${FECHA('k.baja')} AS baja,
+            k.causa_baja, k.motivo_baja, k.jornada_horas::float AS jornada_horas, COALESCE(k.fechas_de_bolt, false) AS fechas_de_bolt,
+            COALESCE(nc.n, 0) AS contratos,
+            CASE WHEN k.id IS NULL THEN 'sin_contrato'
+                 WHEN k.alta > ${HOY} THEN 'por_empezar'
+                 WHEN k.baja IS NOT NULL AND k.baja < ${HOY} THEN 'baja'
+                 ELSE 'alta' END AS situacion,
+            (k.baja IS NOT NULL AND k.baja >= ${HOY}) AS baja_programada,
+            cu.driver_uuid, cu.externo_nombre AS bolt_nombre, cu.estado_externo AS bolt_estado,
+            to_char(cu.ultimo AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') AS bolt_ultimo, COALESCE(cu.n, 0) AS cuentas,
+            p.clase AS plaza_clase, p.matricula AS plaza_matricula, p.turno AS plaza_turno, p.cuadrante AS plaza_cuadrante,
+            ${FECHA('p.desde')} AS plaza_desde
+       FROM gente g
+       JOIN conductor c ON c.id = g.id
+       LEFT JOIN con k ON k.conductor_id = c.id
+       LEFT JOIN ncon nc ON nc.conductor_id = c.id
+       LEFT JOIN cuenta cu ON cu.conductor_id = c.id
+       LEFT JOIN plaza p ON p.conductor_id = c.id
+       LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
+      ORDER BY (k.id IS NOT NULL AND (k.baja IS NULL OR k.baja >= ${HOY})) DESC, ${NOMBRE}`, [sede]);
+  return r.rows;
+}
+
+/** La ficha de una persona (con todas las columnas de `conductor`), o null si no es de la sede. */
+async function persona(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT c.*, ${NOMBRE} AS nombre_completo, ${NOMBRE_LEGAL} AS nombre_legal,
+            ${FECHA('c.fecha_nacimiento')} AS fecha_nacimiento,
+            t.e164 AS telefono,
+            EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id) AS tuvo_madrid
+       FROM conductor c
+       LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
+      WHERE c.id = $2 AND NOT c.es_centinela AND c.id IN (${GENTE})`, [sede, Number(id)]);
+  return r.rows[0] || null;
+}
+
+/** Sus contratos en la sede, del más nuevo al más viejo. */
+async function contratos(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT s.id, s.tipo, s.ett_nombre, ${FECHA('s.alta')} AS alta, ${FECHA('s.baja')} AS baja, s.causa_baja, s.motivo_baja,
+            s.jornada_horas::float AS jornada_horas, s.fechas_de_bolt, s.origen,
+            to_char(s.creado_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS creado,
+            btrim(COALESCE(uc.nombre, '') || ' ' || COALESCE(uc.apellidos, '')) AS creado_por_nombre,
+            to_char(s.actualizado_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS actualizado,
+            btrim(COALESCE(ua.nombre, '') || ' ' || COALESCE(ua.apellidos, '')) AS actualizado_por_nombre,
+            (s.alta <= ${HOY} AND (s.baja IS NULL OR s.baja >= ${HOY})) AS vigente
+       FROM sede_contrato s
+       LEFT JOIN usuario uc ON uc.id = s.creado_por
+       LEFT JOIN usuario ua ON ua.id = s.actualizado_por
+      WHERE s.sede = $1 AND s.conductor_id = $2
+      ORDER BY s.alta DESC`, [sede, Number(id)]);
+  return r.rows;
+}
+
+/** Un contrato de la sede (para corregirlo). */
+async function contrato(contratoId, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT s.id, s.conductor_id, s.tipo, s.ett_nombre, ${FECHA('s.alta')} AS alta, ${FECHA('s.baja')} AS baja,
+            s.causa_baja, s.motivo_baja, s.jornada_horas::float AS jornada_horas, s.fechas_de_bolt
+       FROM sede_contrato s WHERE s.id = $2 AND s.sede = $1`, [sede, Number(contratoId)]);
+  return r.rows[0] || null;
+}
+
+/** El contrato que sigue abierto (sin baja, o con baja que aún no ha llegado), o null. */
+async function contratoAbierto(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT s.id, ${FECHA('s.alta')} AS alta, ${FECHA('s.baja')} AS baja, s.tipo
+       FROM sede_contrato s
+      WHERE s.sede = $1 AND s.conductor_id = $2 AND (s.baja IS NULL OR s.baja >= ${HOY})
+      ORDER BY s.alta DESC LIMIT 1`, [sede, Number(id)]);
+  return r.rows[0] || null;
+}
+
+/** Sus contratos de Madrid, para enseñarlos (de quien pasó de una sede a otra). */
+async function periodosMadrid(id) {
+  const r = await db.consulta(
+    `SELECT p.tipo, p.ett_nombre, ${FECHA('p.alta')} AS alta, ${FECHA('p.baja')} AS baja, p.causa_baja
+       FROM conductor_periodo_empleo p WHERE p.conductor_id = $1 ORDER BY p.alta DESC`, [Number(id)]);
+  return r.rows;
+}
+
+/** Sus cuentas de BOLT de la sede, con su estado y la última vez que se la vio. */
+async function cuentasDe(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT l.driver_uuid, l.origen, ce.externo_nombre AS nombre, ce.estado_externo AS estado, ce.externo_telefono AS telefono,
+            to_char(l.creado_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS enlazada,
+            (SELECT to_char(min(x.ocurrido_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') FROM sede_bolt_state_log x WHERE x.driver_uuid = l.driver_uuid) AS primero,
+            (SELECT to_char(max(x.ocurrido_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') FROM sede_bolt_state_log x WHERE x.driver_uuid = l.driver_uuid) AS ultimo
+       FROM sede_conductor_bolt l
+       LEFT JOIN conductor_externo ce ON ce.sistema = 'bolt' AND ce.externo_id = l.driver_uuid
+      WHERE l.sede = $1 AND l.conductor_id = $2
+      ORDER BY l.creado_at`, [sede, Number(id)]);
+  return r.rows;
+}
+
+/** Sus plazas del planificador que siguen o empiezan. */
+async function plazasDe(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT p.clase, p.matricula, p.turno, p.cuadrante, ${FECHA('p.desde')} AS desde, ${FECHA('p.hasta')} AS hasta
+       FROM (${PLAZAS}) p JOIN sede_conductor_bolt l ON l.driver_uuid = p.driver_uuid AND l.sede = $1
+      WHERE l.conductor_id = $2 AND (p.hasta IS NULL OR p.hasta >= ${HOY})
+      ORDER BY p.desde`, [sede, Number(id)]);
+  return r.rows;
+}
+
+/**
+ * Las cuentas de BOLT de la sede sin ficha, para enlazar. Con `q`, las que
+ * casan por nombre o teléfono.
+ */
+async function cuentasLibres(q, sede = SEDE) {
+  const texto = String(q || '').trim();
+  const r = await db.consulta(
+    `SELECT ce.externo_id AS driver_uuid, ce.externo_nombre AS nombre, ce.estado_externo AS estado, ce.externo_telefono AS telefono,
+            (SELECT to_char(max(x.ocurrido_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') FROM sede_bolt_state_log x WHERE x.driver_uuid = ce.externo_id) AS ultimo
+       FROM conductor_externo ce
+       JOIN flota f ON f.company_id = ce.bolt_company_id AND f.sede = $1
+      WHERE ce.sistema = 'bolt'
+        AND NOT EXISTS (SELECT 1 FROM sede_conductor_bolt l WHERE l.driver_uuid = ce.externo_id)
+        AND ($2 = '' OR ce.externo_nombre ILIKE '%' || $2 || '%'
+             OR right(regexp_replace(COALESCE(ce.externo_telefono, ''), '[^0-9]', '', 'g'), 9) LIKE '%' || regexp_replace($2, '[^0-9]', '', 'g') || '%' AND regexp_replace($2, '[^0-9]', '', 'g') <> '')
+      ORDER BY ce.estado_externo = 'active' DESC, ce.externo_nombre
+      LIMIT 60`, [sede, texto]);
+  return r.rows;
+}
+
+/** Una cuenta de BOLT de la sede (exista o no su enlace). */
+async function cuentaDeLaSede(driverUuid, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT ce.externo_id AS driver_uuid, ce.externo_nombre AS nombre, ce.externo_telefono AS telefono,
+            l.conductor_id
+       FROM conductor_externo ce
+       JOIN flota f ON f.company_id = ce.bolt_company_id AND f.sede = $1
+       LEFT JOIN sede_conductor_bolt l ON l.driver_uuid = ce.externo_id
+      WHERE ce.sistema = 'bolt' AND ce.externo_id = $2`, [sede, String(driverUuid || '')]);
+  return r.rows[0] || null;
+}
+
+/**
+ * Quién tiene ya ese DNI o ese teléfono (en cualquier sede), para decirlo con
+ * nombre en vez del error de PostgreSQL. `excluir`: la propia ficha.
+ */
+async function choques({ dni, telefono }, excluir = null) {
+  const out = [];
+  const dniLimpio = String(dni || '').replace(/[\s.-]/g, '').toUpperCase();
+  if (dniLimpio) {
+    const r = await db.consulta(
+      `SELECT c.id, ${NOMBRE} AS nombre, c.sede FROM conductor c
+        WHERE NOT c.es_centinela AND upper(regexp_replace(COALESCE(c.dni_nie, ''), '[\\s.-]', '', 'g')) = $1
+          AND ($2::bigint IS NULL OR c.id <> $2) LIMIT 1`, [dniLimpio, excluir]);
+    if (r.rows[0]) out.push({ campo: 'DNI', ...r.rows[0] });
+  }
+  const t9 = String(telefono || '').replace(/\D/g, '').slice(-9);
+  if (t9.length === 9) {
+    const r = await db.consulta(
+      `SELECT c.id, ${NOMBRE} AS nombre, c.sede FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id
+        WHERE t.vigente_hasta IS NULL AND t.sufijo9 = $1 AND ($2::bigint IS NULL OR c.id <> $2) LIMIT 1`, [t9, excluir]);
+    if (r.rows[0]) out.push({ campo: 'teléfono', ...r.rows[0] });
+  }
+  return out;
+}
+
+// ── ESCRITURA ──────────────────────────────────────────────────────────────
+// Todas en una transacción: el libro de auditoría (los disparadores de
+// sede_contrato y sede_conductor_bolt) firma con quien hace la petición.
+
+/** Crea la ficha de Barcelona (con su teléfono, si viene) y devuelve su id. */
+async function crearFicha(cli, { nombre, apellidos, dni, telefono, nombreBolt }, sede = SEDE) {
+  const id = Number((await cli.query(
+    `INSERT INTO conductor (nombre, apellidos, dni_nie, nombre_bolt, sede)
+     VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), NULLIF($4, ''), $5) RETURNING id`,
+    [String(nombre).slice(0, 80), String(apellidos || '').slice(0, 120), String(dni || '').replace(/\s+/g, '').toUpperCase(),
+     String(nombreBolt || '').slice(0, 120), sede])).rows[0].id);
+  const tel = String(telefono || '').replace(/[^0-9+]/g, '');
+  if (tel.replace(/\D/g, '').length >= 9) {
+    await cli.query(
+      `INSERT INTO conductor_telefono (conductor_id, e164, origen, principal, vigente_desde)
+       VALUES ($1, $2, 'manual', true, ${HOY})`, [id, tel]);
+  }
+  return id;
+}
+
+/** Abre un contrato. */
+async function abrirContrato(cli, id, d, { usuarioId, origen = 'manual' } = {}, sede = SEDE) {
+  const r = await cli.query(
+    `INSERT INTO sede_contrato (sede, conductor_id, tipo, ett_nombre, alta, baja, causa_baja, motivo_baja, jornada_horas, origen, creado_por)
+     VALUES ($1, $2, $3, $4, $5::date, $6::date, $7, $8, $9, $10, $11) RETURNING id`,
+    [sede, Number(id), d.tipo, d.tipo === 'ett' ? d.ettNombre : null, d.alta, d.baja || null,
+     d.baja ? d.causa : null, d.baja ? (d.motivo || null) : null, d.jornadaHoras || null, origen, usuarioId || null]);
+  return Number(r.rows[0].id);
+}
+
+/**
+ * Cambia un contrato. Con `confirma` (quien lo corrige a mano, o un Excel que
+ * trae la fecha de alta), sus fechas dejan de ser «de BOLT».
+ */
+async function cambiarContrato(cli, contratoId, d, { usuarioId, confirma = true } = {}) {
+  await cli.query(
+    `UPDATE sede_contrato
+        SET tipo = $2, ett_nombre = $3, alta = $4::date, baja = $5::date, causa_baja = $6, motivo_baja = $7,
+            jornada_horas = $8, fechas_de_bolt = fechas_de_bolt AND NOT $10, actualizado_por = $9, actualizado_at = now()
+      WHERE id = $1`,
+    [Number(contratoId), d.tipo, d.tipo === 'ett' ? d.ettNombre : null, d.alta, d.baja || null,
+     d.baja ? d.causa : null, d.baja ? (d.motivo || null) : null, d.jornadaHoras || null, usuarioId || null, !!confirma]);
+}
+
+/** Le pone la baja a un contrato. */
+async function cerrarContrato(cli, contratoId, { fecha, causa, motivo }, { usuarioId } = {}) {
+  await cli.query(
+    `UPDATE sede_contrato SET baja = $2::date, causa_baja = $3, motivo_baja = $4, actualizado_por = $5, actualizado_at = now()
+      WHERE id = $1`, [Number(contratoId), fecha, causa, motivo || null, usuarioId || null]);
+}
+
+/** Le quita la baja a un contrato (una baja programada que no va). */
+async function reabrirContrato(cli, contratoId, { usuarioId } = {}) {
+  await cli.query(
+    `UPDATE sede_contrato SET baja = NULL, causa_baja = NULL, motivo_baja = NULL, actualizado_por = $2, actualizado_at = now()
+      WHERE id = $1`, [Number(contratoId), usuarioId || null]);
+}
+
+/** Enlaza una cuenta de BOLT de la sede a una ficha. */
+async function enlazar(cli, id, driverUuid, { usuarioId, origen = 'manual' } = {}, sede = SEDE) {
+  await cli.query(
+    `INSERT INTO sede_conductor_bolt (driver_uuid, sede, conductor_id, origen, creado_por) VALUES ($1, $2, $3, $4, $5)`,
+    [String(driverUuid), sede, Number(id), origen, usuarioId || null]);
+}
+
+/** La suelta. */
+async function soltar(cli, id, driverUuid, sede = SEDE) {
+  const r = await cli.query(
+    `DELETE FROM sede_conductor_bolt WHERE driver_uuid = $1 AND conductor_id = $2 AND sede = $3`,
+    [String(driverUuid), Number(id), sede]);
+  return r.rowCount;
+}
+
+/**
+ * Todo lo que hace falta para casar las filas de un Excel con las fichas: cada
+ * persona de la sede con su DNI y su teléfono, y cada cuenta de BOLT de la sede
+ * con su nombre, su teléfono y su ficha.
+ */
+async function paraCasar(sede = SEDE) {
+  const [gente, cuentas] = await Promise.all([
+    db.consulta(
+      `WITH gente AS (${GENTE}), con AS (${CONTRATO_QUE_MANDA})
+       SELECT c.id, ${NOMBRE} AS nombre, ${NOMBRE_LEGAL} AS nombre_legal, c.nombre AS nombre_pila, c.apellidos, c.nombre_bolt,
+              c.sede, c.dni_nie, t.sufijo9::text AS tel9, t.e164 AS telefono,
+              k.id AS contrato_id, k.tipo, k.ett_nombre, ${FECHA('k.alta')} AS alta, ${FECHA('k.baja')} AS baja,
+              k.causa_baja, k.jornada_horas::float AS jornada_horas, k.fechas_de_bolt
+         FROM gente g JOIN conductor c ON c.id = g.id
+         LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
+         LEFT JOIN con k ON k.conductor_id = c.id`, [sede]),
+    db.consulta(
+      `SELECT ce.externo_id AS driver_uuid, ce.externo_nombre AS nombre, ce.externo_sufijo9::text AS tel9, l.conductor_id
+         FROM conductor_externo ce
+         JOIN flota f ON f.company_id = ce.bolt_company_id AND f.sede = $1
+         LEFT JOIN sede_conductor_bolt l ON l.driver_uuid = ce.externo_id
+        WHERE ce.sistema = 'bolt'`, [sede]),
+  ]);
+  return { gente: gente.rows, cuentas: cuentas.rows };
+}
+
+/** Las fichas enteras de unos ids (para comparar lo que trae un Excel con lo que hay). */
+async function fichas(ids) {
+  if (!ids || !ids.length) return [];
+  const r = await db.consulta(
+    `SELECT c.*, ${FECHA('c.fecha_nacimiento')} AS fecha_nacimiento, ${NOMBRE} AS nombre_completo, t.e164 AS telefono
+       FROM conductor c
+       LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
+      WHERE c.id = ANY($1::bigint[])`, [ids.map(Number)]);
+  return r.rows;
+}
+
+/** Los teléfonos y DNI de TODAS las fichas (de cualquier sede), para no repetirlos al crear. */
+async function todosLosChoques() {
+  const [dnis, tels] = await Promise.all([
+    db.consulta(`SELECT c.id, ${NOMBRE} AS nombre, c.sede, upper(regexp_replace(c.dni_nie, '[\\s.-]', '', 'g')) AS dni
+                   FROM conductor c WHERE NOT c.es_centinela AND COALESCE(btrim(c.dni_nie), '') <> ''`),
+    db.consulta(`SELECT c.id, ${NOMBRE} AS nombre, c.sede, t.sufijo9::text AS tel9
+                   FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id WHERE t.vigente_hasta IS NULL`),
+  ]);
+  return { dnis: dnis.rows, tels: tels.rows };
+}
+
+module.exports = {
+  SEDE, hayTablas,
+  lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
+  cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,
+  crearFicha, abrirContrato, cambiarContrato, cerrarContrato, reabrirContrato, enlazar, soltar,
+};

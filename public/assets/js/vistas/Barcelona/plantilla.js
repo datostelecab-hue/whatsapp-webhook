@@ -1,0 +1,409 @@
+// modules/Barcelona/vistas/barcelona-plantilla.ejs — la Plantilla de Barcelona (db/319, 02/12/2026).
+//
+// Sus fichas y sus contratos, aparte de los de Madrid. Las fechas que salieron
+// de BOLT y del planificador al crear las fichas están «por confirmar» hasta
+// que se corrigen aquí o llega el Excel de altas de RR. HH. Lo contractual y lo
+// personal es de RR. HH.: Tráfico lo ve y no lo toca.
+
+(function () {
+  const { rol: ROL } = Casa.datos();
+  const RRHH = ROL !== 'trafico';
+  const { esc, etiqueta } = Listado.fmt;
+  const BASE = '/barcelona/plantilla';
+  let CAUSAS = {};
+  let ETT = 'GiGroup';
+  let HOY = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' });
+
+  const dmy = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+  const dmyh = s => (s ? `${dmy(s.slice(0, 10))} ${s.slice(11, 16)}` : '');
+  const SITUACION = {
+    alta: { texto: 'De alta', tono: 'green' },
+    por_empezar: { texto: 'Por empezar', tono: 'gold' },
+    baja: { texto: 'De baja', tono: 'muted' },
+    sin_contrato: { texto: 'Sin contrato', tono: 'warn' },
+  };
+  const sit = f => SITUACION[f.situacion] || { texto: f.situacion, tono: 'muted' };
+  const contrato = f => (!f.tipo ? '' : f.tipo === 'ett' ? `ETT ${f.ett_nombre || ''}`.trim() : 'Propia');
+  const activa = f => f.situacion === 'alta' || f.situacion === 'por_empezar';
+  const plaza = f => (!f.plaza_clase ? ''
+    : f.plaza_clase === 'fijo' ? `${f.plaza_matricula} · ${f.plaza_turno}` : `CT ${f.plaza_turno} · ${f.plaza_cuadrante || ''}`);
+  const BOLT_ESTADO = { active: 'Activa', blocked: 'Bloqueada', suspended: 'Suspendida', deactivated: 'Desactivada', inactive: 'Inactiva' };
+  const boltEstado = e => BOLT_ESTADO[e] || e || '';
+
+  async function api(url, metodo, datos, aviso) {
+    return Api.pedir(url, { metodo, datos, aviso: aviso || 'No se ha podido hacer', bloquea: true });
+  }
+
+  const LST = Listado.montar({
+    raiz: '#modulo',
+    titulo: 'Plantilla de Barcelona',
+    icono: 'fa-users',
+    clave: 'id',
+    origen: `${BASE}/api/lista`,
+    vacio: 'No hay nadie que coincida.',
+    filtrosIniciales: { situacion: 'activos' },
+    buscar: { texto: 'Buscar nombre, teléfono, DNI, cuenta de BOLT o coche…',
+      campos: ['nombre', 'nombre_legal', 'telefono', 'dni_nie', 'bolt_nombre', 'plaza_matricula'] },
+
+    subtitulo: (v, t) => (v.length === t.length ? `${t.length} personas` : `${v.length} de ${t.length} personas`),
+
+    cifras: (filas, extra) => {
+      if (extra && extra.causas) CAUSAS = extra.causas;
+      if (extra && extra.ett) ETT = extra.ett;
+      if (extra && extra.hoy) HOY = extra.hoy;
+      const alta = filas.filter(f => f.situacion === 'alta');
+      const porConfirmar = filas.filter(f => f.fechas_de_bolt).length;
+      const sinBolt = alta.filter(f => !f.driver_uuid).length;
+      return [
+        { valor: alta.length, etiqueta: 'de alta', tono: 'gold', filtro: { id: 'situacion', valor: 'alta' } },
+        { valor: alta.filter(f => f.tipo === 'propia').length, etiqueta: 'plantilla propia', filtro: { id: 'contrato', valor: 'propia' } },
+        { valor: alta.filter(f => f.tipo === 'ett').length, etiqueta: `por ETT (${ETT})`, filtro: { id: 'contrato', valor: 'ett' } },
+        { valor: filas.filter(f => f.situacion === 'por_empezar').length, etiqueta: 'por empezar', filtro: { id: 'situacion', valor: 'por_empezar' } },
+        { valor: filas.filter(f => f.situacion === 'baja').length, etiqueta: 'de baja', filtro: { id: 'situacion', valor: 'baja' } },
+        { valor: porConfirmar, etiqueta: 'con fechas por confirmar', tono: porConfirmar ? 'warn' : undefined, filtro: { id: 'fechas', valor: 'bolt' } },
+        ...(sinBolt ? [{ valor: sinBolt, etiqueta: 'de alta sin cuenta de BOLT', tono: 'warn', filtro: { id: 'bolt', valor: 'sin' } }] : []),
+      ];
+    },
+
+    nota: (filas, extra) => [
+      ...(extra && extra.sinTabla ? [{ tono: 'aviso', icono: 'fa-database', texto: 'Falta aplicar la migración db/319 en Migraciones.' }] : []),
+      ...(filas.some(f => f.fechas_de_bolt) ? [{ icono: 'fa-circle-info',
+        texto: 'Las fechas marcadas «por confirmar» salieron de BOLT y del planificador al crear las fichas, no de un contrato. Se confirman al subir el Excel de altas o en la ficha de cada uno.' }] : []),
+    ],
+
+    filtros: [
+      { id: 'situacion', etiqueta: 'Situación', textoTodos: 'Cualquier situación',
+        opciones: () => [{ valor: 'activos', texto: 'De alta o por empezar' },
+          ...Object.entries(SITUACION).map(([valor, s]) => ({ valor, texto: s.texto }))],
+        pasa: (f, v) => (v === 'activos' ? activa(f) : f.situacion === v) },
+      { id: 'contrato', etiqueta: 'Contrato', textoTodos: 'Cualquier contrato',
+        opciones: () => [{ valor: 'propia', texto: 'Plantilla propia' }, { valor: 'ett', texto: 'ETT' }],
+        pasa: (f, v) => f.tipo === v },
+      { id: 'fechas', etiqueta: 'Fechas', textoTodos: 'Todas',
+        opciones: () => [{ valor: 'bolt', texto: 'Por confirmar' }, { valor: 'ok', texto: 'Confirmadas' }],
+        pasa: (f, v) => (v === 'bolt' ? !!f.fechas_de_bolt : !f.fechas_de_bolt && !!f.contrato_id) },
+      { id: 'bolt', etiqueta: 'BOLT', textoTodos: 'Con o sin cuenta',
+        opciones: () => [{ valor: 'con', texto: 'Con cuenta de BOLT' }, { valor: 'sin', texto: 'Sin cuenta de BOLT' }],
+        pasa: (f, v) => (v === 'sin' ? !f.driver_uuid : !!f.driver_uuid) },
+      { id: 'plaza', etiqueta: 'Planificador', textoTodos: 'Con o sin plaza',
+        opciones: () => [{ valor: 'con', texto: 'Con plaza' }, { valor: 'sin', texto: 'Sin plaza' }],
+        pasa: (f, v) => (v === 'sin' ? !f.plaza_clase : !!f.plaza_clase) },
+    ],
+
+    acciones: RRHH ? [
+      { texto: 'Persona nueva', icono: 'fa-user-plus', onClick: lst => nueva(lst) },
+      { texto: 'Importar Excel de altas', icono: 'fa-file-import', onClick: lst => importar(lst) },
+      { texto: 'Plantilla del Excel', icono: 'fa-file-excel', onClick: () => { window.location.href = `${BASE}/api/excel/modelo`; } },
+    ] : [],
+
+    columnas: [
+      { titulo: 'Persona', campo: 'nombre', clase: 'font-semibold',
+        pinta: (v, f) => `${esc(v)}${f.nombre_legal && f.nombre_legal !== v ? `<span class="block text-xs font-normal text-telecab-muted">${esc(f.nombre_legal)}</span>` : ''}`
+          + (f.sede_ficha && f.sede_ficha !== 'barcelona' ? ` ${etiqueta('Ficha de Madrid', 'muted')}` : '') },
+      { titulo: 'Teléfono', campo: 'telefono', clase: 'whitespace-nowrap tabular-nums text-xs' },
+      { titulo: 'Contrato', valor: f => contrato(f), pinta: (v, f) => (f.tipo === 'ett' ? etiqueta(v, 'gold') : esc(v)) },
+      { titulo: 'Situación', valor: f => sit(f).texto,
+        pinta: (v, f) => etiqueta(v, sit(f).tono) + (f.baja_programada ? ` ${etiqueta(`Baja el ${dmy(f.baja)}`, 'warn')}` : '') },
+      { titulo: 'Alta', campo: 'alta', clase: 'whitespace-nowrap tabular-nums',
+        pinta: (v, f) => esc(dmy(v)) + (f.fechas_de_bolt ? `<span class="block text-[11px] text-telecab-warn" title="Salió de BOLT y del planificador: por confirmar">por confirmar</span>` : '') },
+      { titulo: 'Baja', campo: 'baja', clase: 'whitespace-nowrap tabular-nums',
+        pinta: (v, f) => (v ? `${esc(dmy(v))}<span class="block text-[11px] text-telecab-muted">${esc(CAUSAS[f.causa_baja] || f.causa_baja || '')}</span>` : '') },
+      { titulo: 'Plaza', valor: f => plaza(f), clase: 'whitespace-nowrap text-xs',
+        pinta: (v, f) => (v ? esc(v) + (f.plaza_desde && f.plaza_desde > HOY ? `<span class="block text-telecab-muted">desde el ${esc(dmy(f.plaza_desde))}</span>` : '') : '') },
+      { titulo: 'BOLT', valor: f => f.bolt_nombre || '', clase: 'text-xs',
+        pinta: (v, f) => (f.driver_uuid
+          ? `${esc(boltEstado(f.bolt_estado))}${f.bolt_ultimo ? `<span class="block text-telecab-muted tabular-nums">visto el ${esc(dmy(f.bolt_ultimo))}</span>` : ''}${f.cuentas > 1 ? `<span class="block text-telecab-muted">${f.cuentas} cuentas</span>` : ''}`
+          : `<span class="text-telecab-muted">Sin cuenta</span>`) },
+    ],
+
+    detalle: {
+      origen: id => `${BASE}/api/ficha/${encodeURIComponent(id)}`,
+      titulo: d => d.nombre_completo,
+      subtitulo: d => [d.nombre_legal !== d.nombre_completo ? d.nombre_legal : '', d.telefono].filter(Boolean).join(' · '),
+      acciones: [
+        { texto: 'Dar de baja', icono: 'fa-user-minus', visible: d => d.puede.rrhh && !!d.contrato && (d.situacion === 'alta' || d.situacion === 'por_empezar') && !d.baja_programada,
+          onClick: (d, l) => baja(d, l) },
+        { texto: 'Cancelar la baja', icono: 'fa-rotate-left', visible: d => d.puede.rrhh && d.baja_programada, onClick: (d, l) => cancelarBaja(d, l) },
+        { texto: 'Dar de alta', icono: 'fa-user-check', principal: true, visible: d => d.puede.rrhh && (d.situacion === 'baja' || d.situacion === 'sin_contrato'),
+          onClick: (d, l) => alta(d, l) },
+        { texto: 'Datos personales', icono: 'fa-pen', visible: d => d.puede.datos, onClick: (d, l) => datos(d, l) },
+        { texto: 'Teléfono', icono: 'fa-phone', visible: d => d.puede.datos, onClick: (d, l) => telefono(d, l) },
+        { texto: 'Enlazar cuenta de BOLT', icono: 'fa-link', visible: d => d.puede.rrhh, onClick: (d, l) => enlazar(d, l) },
+      ],
+      bloques: [
+        { titulo: 'Su contrato en Barcelona', icono: 'fa-file-signature', campos: [
+          { etiqueta: 'Situación', html: true, valor: d => etiqueta(sit(d).texto, sit(d).tono)
+            + (d.baja_programada ? ` ${etiqueta(`Baja programada el ${dmy(d.contrato.baja)}`, 'warn')}` : '') },
+          { etiqueta: 'Contrato', visible: d => !!d.contrato, valor: d => contrato(d.contrato) },
+          { etiqueta: 'Alta', visible: d => !!d.contrato, html: true,
+            valor: d => esc(dmy(d.contrato.alta)) + (d.contrato.fechas_de_bolt ? ` ${etiqueta('Por confirmar', 'warn')}` : ''),
+            ayuda: 'El primer día de contrato.' },
+          { etiqueta: 'Baja', visible: d => !!(d.contrato && d.contrato.baja),
+            valor: d => `${dmy(d.contrato.baja)} · ${CAUSAS[d.contrato.causa_baja] || d.contrato.causa_baja || ''}`,
+            ayuda: 'El último día de contrato.' },
+          { etiqueta: 'Motivo', visible: d => !!(d.contrato && d.contrato.motivo_baja && d.contrato.motivo_baja !== CAUSAS[d.contrato.causa_baja]),
+            valor: d => d.contrato.motivo_baja, ancho: 'sm:col-span-2' },
+          { etiqueta: 'Jornada', visible: d => !!(d.contrato && d.contrato.jornada_horas), valor: d => `${d.contrato.jornada_horas} h a la semana` },
+          { etiqueta: 'Por qué «por confirmar»', visible: d => !!(d.contrato && d.contrato.fechas_de_bolt), ancho: 'sm:col-span-2',
+            valor: () => 'Estas fechas las sacó el ERP de BOLT y del planificador al crear las fichas, no de un contrato. Corrígelas o confírmalas en «Sus contratos», o sube el Excel de altas.' },
+        ] },
+        { titulo: 'Sus contratos', icono: 'fa-clock-rotate-left', visible: d => d.contratos.length > 0, pinta: (d, hueco) => {
+          hueco.className = 'p-5 text-sm';
+          hueco.innerHTML = `<ul class="space-y-3">${d.contratos.map(c => `
+            <li class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-telecab-border last:border-0 last:pb-0">
+              <div class="min-w-0">
+                <p class="font-semibold">${esc(contrato(c))} · ${esc(dmy(c.alta))} → ${c.baja ? esc(dmy(c.baja)) : 'sigue'}
+                  ${c.vigente ? etiqueta('Vigente', 'green') : ''} ${c.fechas_de_bolt ? etiqueta('Fechas por confirmar', 'warn') : ''}</p>
+                ${c.baja ? `<p class="text-xs text-telecab-muted">${esc(CAUSAS[c.causa_baja] || c.causa_baja || '')}${c.motivo_baja && c.motivo_baja !== CAUSAS[c.causa_baja] ? ` · ${esc(c.motivo_baja)}` : ''}</p>` : ''}
+                <p class="text-xs text-telecab-muted">${c.origen === 'migracion' ? 'Creado al pasar a fichas (db/319)' : c.origen === 'excel' ? 'Del Excel de altas' : 'A mano'}${c.creado_por_nombre ? ` · ${esc(c.creado_por_nombre)}` : ''}${c.actualizado ? ` · corregido el ${esc(dmyh(c.actualizado))}${c.actualizado_por_nombre ? ` por ${esc(c.actualizado_por_nombre)}` : ''}` : ''}</p>
+              </div>
+              ${d.puede.rrhh ? `<div class="flex gap-2 shrink-0">
+                ${c.fechas_de_bolt ? `<button data-confirmar="${esc(c.id)}" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-telecab-gold text-telecab-bg">Confirmar fechas</button>` : ''}
+                <button data-corregir="${esc(c.id)}" class="px-3 py-1.5 rounded-xl text-xs bg-telecab-card2 border border-telecab-border">Corregir</button>
+              </div>` : ''}
+            </li>`).join('')}</ul>`;
+          hueco.querySelectorAll('[data-corregir]').forEach(b => b.addEventListener('click', () =>
+            corregir(d, d.contratos.find(c => String(c.id) === b.dataset.corregir))));
+          hueco.querySelectorAll('[data-confirmar]').forEach(b => b.addEventListener('click', () =>
+            confirmar(d, d.contratos.find(c => String(c.id) === b.dataset.confirmar))));
+        } },
+        { titulo: 'BOLT y planificador', icono: 'fa-car', pinta: (d, hueco) => {
+          hueco.className = 'p-5 text-sm space-y-4';
+          const cuentas = d.cuentas.length
+            ? `<ul class="space-y-2">${d.cuentas.map(c => `
+                <li class="flex flex-wrap items-start justify-between gap-2">
+                  <div class="min-w-0"><p class="font-semibold">${esc(c.nombre || c.driver_uuid)} ${etiqueta(boltEstado(c.estado), c.estado === 'active' ? 'green' : 'muted')}</p>
+                    <p class="text-xs text-telecab-muted tabular-nums">${c.primero ? `En BOLT del ${esc(dmy(c.primero))} al ${esc(dmy(c.ultimo))}` : 'Sin actividad en BOLT'}${c.telefono ? ` · ${esc(c.telefono)}` : ''}</p></div>
+                  ${d.puede.rrhh ? `<button data-soltar="${esc(c.driver_uuid)}" class="px-3 py-1.5 rounded-xl text-xs bg-telecab-card2 border border-telecab-border shrink-0">Soltar</button>` : ''}
+                </li>`).join('')}</ul>`
+            : '<p class="text-telecab-muted">Sin cuenta de BOLT. Cuando la tenga, enlázala: el planificador y los reportes van por ella.</p>';
+          const plazas = d.plazas.length
+            ? `<ul class="space-y-1">${d.plazas.map(p => `<li>${p.clase === 'fijo' ? `Fijo en ${esc(p.matricula)}, turno de ${esc(p.turno)}` : `CT de ${esc(p.turno)} en ${esc(p.cuadrante || 'su cuadrante')}`}
+                <span class="text-telecab-muted tabular-nums">· desde el ${esc(dmy(p.desde))}${p.hasta ? ` hasta el ${esc(dmy(p.hasta))}` : ''}</span></li>`).join('')}</ul>`
+            : '<p class="text-telecab-muted">Sin plaza en el planificador de Barcelona.</p>';
+          hueco.innerHTML = `<div><h4 class="text-xs font-semibold text-telecab-muted mb-1.5">Cuentas de BOLT</h4>${cuentas}</div>
+            <div><h4 class="text-xs font-semibold text-telecab-muted mb-1.5">Plaza en el planificador</h4>${plazas}</div>`;
+          hueco.querySelectorAll('[data-soltar]').forEach(b => b.addEventListener('click', () => soltar(d, b.dataset.soltar)));
+        } },
+        { titulo: 'Datos personales', icono: 'fa-id-card', campos: [
+          { etiqueta: 'Nombre legal', valor: d => d.nombre_legal },
+          { etiqueta: 'Nombre en BOLT', valor: d => d.nombre_bolt },
+          { etiqueta: 'Documento', valor: d => [d.dni_tipo, d.dni_nie].filter(Boolean).join(' ') },
+          { etiqueta: 'Fecha de nacimiento', valor: d => dmy(d.fecha_nacimiento) },
+          { etiqueta: 'Sexo', valor: d => d.sexo },
+          { etiqueta: 'Nacionalidad', valor: d => d.nacionalidad },
+          { etiqueta: 'Nº de la Seguridad Social', valor: d => d.naf },
+          { etiqueta: 'Correo', valor: d => d.email },
+          { etiqueta: 'Dirección', valor: d => [d.direccion || d.via_nombre, d.codigo_postal, d.localidad].filter(Boolean).join(', '), ancho: 'sm:col-span-2' },
+          { etiqueta: 'IBAN', valor: d => d.iban_guardado || '' },
+          { etiqueta: 'Teléfono de emergencia', valor: d => d.tel_emergencia },
+          { etiqueta: 'Observaciones', visible: d => !!d.observaciones, valor: d => d.observaciones, ancho: 'sm:col-span-2' },
+          { etiqueta: 'Dónde se cambian', visible: d => d.de_madrid, ancho: 'sm:col-span-2', html: true,
+            valor: d => `Es una ficha de Madrid: sus datos se cambian en la <a class="underline" href="/plantilla#${encodeURIComponent(d.id)}">Plantilla de Madrid</a>.` },
+        ] },
+        { titulo: 'En Madrid', icono: 'fa-building', visible: d => d.madrid.length > 0, pinta: (d, hueco) => {
+          hueco.className = 'p-5 text-sm';
+          hueco.innerHTML = `<ul class="space-y-1">${d.madrid.map(p => `<li>${esc(p.tipo === 'ett' ? `ETT ${p.ett_nombre || ''}` : 'Propia')} · ${esc(dmy(p.alta))} → ${p.baja ? esc(dmy(p.baja)) : 'sigue'}${p.causa_baja ? ` · ${esc(CAUSAS[p.causa_baja] || p.causa_baja)}` : ''}</li>`).join('')}</ul>`;
+        } },
+      ],
+    },
+  });
+
+  // ── Los formularios ──────────────────────────────────────────────────────
+
+  const CAMPOS_CONTRATO = (c = {}) => [
+    { id: 'tipo', etiqueta: 'Contrato', tipo: 'lista', obligatorio: true, valor: c.tipo || 'propia',
+      opciones: [{ valor: 'propia', texto: 'Plantilla propia' }, { valor: 'ett', texto: 'ETT' }] },
+    { id: 'ettNombre', etiqueta: 'Nombre de la ETT', tipo: 'texto', max: 120, valor: c.ett_nombre || ETT,
+      ayuda: 'Solo si es por ETT.' },
+    { id: 'alta', etiqueta: 'Fecha de alta', tipo: 'fecha', obligatorio: true, valor: dmy(c.alta) || dmy(HOY), ayuda: 'El primer día de contrato.' },
+    { id: 'jornadaHoras', etiqueta: 'Jornada (horas a la semana)', tipo: 'texto', valor: c.jornada_horas ? String(c.jornada_horas) : '', marcador: '40' },
+  ];
+  const OPCIONES_CAUSA = () => Object.entries(CAUSAS).map(([valor, texto]) => ({ valor, texto }));
+
+  async function nueva(lst) {
+    const v = await Dialogo.formulario('Persona nueva en Barcelona', [
+      { id: 'nombre', etiqueta: 'Nombre', tipo: 'texto', obligatorio: true, max: 80, grupo: 'Quién es' },
+      { id: 'apellidos', etiqueta: 'Apellidos', tipo: 'texto', max: 120, grupo: 'Quién es' },
+      { id: 'telefono', etiqueta: 'Teléfono', tipo: 'texto', marcador: '+34 600 000 000', grupo: 'Quién es',
+        ayuda: 'Es lo que la identifica en el bot y en BOLT.' },
+      { id: 'dni', etiqueta: 'DNI o NIE', tipo: 'texto', max: 20, grupo: 'Quién es' },
+      ...CAMPOS_CONTRATO().map(c => ({ ...c, grupo: 'Contrato' })),
+    ], { textoBoton: 'Dar de alta', ancho: 'max-w-2xl', columnas: 2,
+      nota: 'Si el teléfono o el DNI ya son de alguien, se dice de quién en vez de crear otra ficha. La cuenta de BOLT se enlaza después, en su ficha.' });
+    if (!v) return;
+    const r = await api(`${BASE}/api/conductor`, 'POST', { ...v, ettNombre: v.tipo === 'ett' ? v.ettNombre : null }, 'No se ha podido dar de alta');
+    if (!r) return;
+    Dialogo.hecho('Dada de alta');
+    await lst.recargar();
+    lst.abrir(r.id);
+  }
+
+  async function alta(d, lst) {
+    const v = await Dialogo.formulario(`Dar de alta a ${d.nombre_completo}`, CAMPOS_CONTRATO({ tipo: d.contrato && d.contrato.tipo, ett_nombre: d.contrato && d.contrato.ett_nombre }),
+      { textoBoton: 'Dar de alta', nota: 'Abre un contrato nuevo en Barcelona. Los anteriores quedan en su historial.' });
+    if (!v) return;
+    if (await api(`${BASE}/api/conductor/${d.id}/alta`, 'POST', { ...v, ettNombre: v.tipo === 'ett' ? v.ettNombre : null })) {
+      Dialogo.hecho('Dada de alta'); await lst.recargar(); lst.abrir(d.id);
+    }
+  }
+
+  async function baja(d, lst) {
+    const v = await Dialogo.formulario(`Dar de baja a ${d.nombre_completo}`, [
+      { id: 'fecha', etiqueta: 'Último día de contrato', tipo: 'fecha', obligatorio: true, valor: dmy(HOY),
+        ayuda: 'Con una fecha futura queda programada: sigue de alta hasta ese día.' },
+      { id: 'causa', etiqueta: 'Causa', tipo: 'lista', obligatorio: true, opciones: OPCIONES_CAUSA() },
+      { id: 'motivo', etiqueta: 'Motivo (opcional)', tipo: 'texto-largo', max: 255 },
+    ], { textoBoton: 'Dar de baja', nota: 'Su plaza en el planificador no se toca: se quita allí.' });
+    if (!v) return;
+    const r = await api(`${BASE}/api/conductor/${d.id}/baja`, 'POST', v, 'No se ha podido dar de baja');
+    if (r) { Dialogo.hecho(r.programada && r.fecha > HOY ? `Baja programada el ${dmy(r.fecha)}` : 'Dada de baja'); await lst.recargar(); lst.abrir(d.id); }
+  }
+
+  async function cancelarBaja(d, lst) {
+    const ok = await Dialogo.confirmar({ titulo: 'Cancelar la baja', texto: `Su baja del ${dmy(d.contrato.baja)} se quita y sigue de alta.`, si: 'Cancelar la baja', no: 'Volver' });
+    if (ok && await api(`${BASE}/api/conductor/${d.id}/cancelar-baja`, 'POST', {})) { Dialogo.hecho('Baja cancelada'); await lst.recargar(); lst.abrir(d.id); }
+  }
+
+  async function corregir(d, c) {
+    if (!c) return;
+    const v = await Dialogo.formulario('Corregir el contrato', [
+      ...CAMPOS_CONTRATO(c),
+      { id: 'baja', etiqueta: 'Fecha de baja', tipo: 'fecha', valor: dmy(c.baja), ayuda: 'El último día de contrato. Vacía: sigue de alta.' },
+      { id: 'causa', etiqueta: 'Causa de la baja', tipo: 'lista', valor: c.causa_baja || '', opciones: OPCIONES_CAUSA() },
+      { id: 'motivo', etiqueta: 'Motivo (opcional)', tipo: 'texto-largo', max: 255, valor: c.motivo_baja && c.motivo_baja !== CAUSAS[c.causa_baja] ? c.motivo_baja : '' },
+    ], { textoBoton: 'Guardar', ancho: 'max-w-xl', columnas: 2, nota: 'Queda en el libro quién lo cambió y de qué a qué. Al guardar, sus fechas quedan confirmadas.' });
+    if (!v) return;
+    const cuerpo = { ...v, baja: v.baja || null, ettNombre: v.tipo === 'ett' ? v.ettNombre : null, motivo: v.motivo || null };
+    if (await api(`${BASE}/api/contrato/${c.id}`, 'POST', cuerpo, 'No se ha podido corregir')) {
+      Dialogo.hecho('Contrato corregido'); await LST.recargar(); LST.abrir(d.id);
+    }
+  }
+
+  async function confirmar(d, c) {
+    if (!c) return;
+    const ok = await Dialogo.confirmar({ titulo: 'Confirmar las fechas',
+      texto: `Alta el ${dmy(c.alta)}${c.baja ? ` y baja el ${dmy(c.baja)}` : ''}: quedan como fechas de su contrato. Si alguna no es, usa «Corregir».`,
+      si: 'Confirmar', no: 'Volver' });
+    if (ok && await api(`${BASE}/api/contrato/${c.id}`, 'POST', {}, 'No se han podido confirmar')) {
+      Dialogo.hecho('Fechas confirmadas'); await LST.recargar(); LST.abrir(d.id);
+    }
+  }
+
+  let CAMPOS_FICHA = null;
+  async function datos(d, lst) {
+    try { CAMPOS_FICHA = CAMPOS_FICHA || await Api.get(`${BASE}/api/campos`); }
+    catch (e) { return Dialogo.aviso({ titulo: 'No se pudo cargar', texto: e.message, tono: 'error' }); }
+    const editables = new Set(CAMPOS_FICHA.editables || []);
+    const campos = Object.entries(CAMPOS_FICHA.campos || {})
+      .filter(([k]) => editables.has(k))
+      .map(([k, def]) => ({
+        id: k, etiqueta: def.etiqueta || k, grupo: def.grupo, tipo: def.tipo || 'texto', opciones: def.opciones, max: def.max,
+        ayuda: k === 'iban' ? (d.iban_guardado ? `Guardado: ${d.iban_guardado}. Escribe otro solo si cambia; vacío, no se toca.` : 'No tiene ninguno guardado. Se guarda cifrado.') : def.ayuda,
+        valor: k === 'iban' ? '' : def.tipo === 'fecha' ? dmy(d[k]) : (d[k] == null ? '' : String(d[k])),
+      }));
+    const v = await Dialogo.formulario(`Datos de ${d.nombre_completo}`, campos, {
+      ancho: 'max-w-3xl', columnas: 2, nota: 'Cada campo que cambie queda registrado con tu nombre y la hora. El teléfono se cambia en su propio botón: lleva historial.' });
+    if (!v) return;
+    const cambios = {};
+    campos.forEach(c => {
+      const antes = c.tipo === 'fecha' ? (Dialogo.aISO(c.valor) || '') : (c.valor || '');
+      const ahora = v[c.id] == null ? '' : String(v[c.id]);
+      if (ahora !== antes && !(ahora === '' && antes === '')) cambios[c.id] = v[c.id];
+    });
+    if (cambios.iban === '') delete cambios.iban;
+    if (!Object.keys(cambios).length) return;
+    if (await api(`${BASE}/api/conductor/${d.id}`, 'PUT', cambios, 'No se han podido guardar')) {
+      Dialogo.hecho('Datos guardados'); await lst.recargar(); lst.abrir(d.id);
+    }
+  }
+
+  async function telefono(d, lst) {
+    const v = await Dialogo.formulario('Su teléfono', [
+      { id: 'telefono', etiqueta: 'Teléfono principal', tipo: 'texto', obligatorio: true, valor: d.telefono || '', marcador: '+34 600 000 000' },
+    ], { textoBoton: 'Guardar', nota: 'El anterior queda en su historial. Si ya es de otra persona, se dice de quién.' });
+    if (v && await api(`${BASE}/api/conductor/${d.id}/telefono`, 'POST', v, 'No se ha podido cambiar')) {
+      Dialogo.hecho('Teléfono cambiado'); await lst.recargar(); lst.abrir(d.id);
+    }
+  }
+
+  async function enlazar(d, lst) {
+    let r;
+    try { r = await Api.get(`${BASE}/api/bolt-libres`); }
+    catch (e) { return Dialogo.aviso({ titulo: 'No se pudo cargar', texto: e.message, tono: 'error' }); }
+    if (!r.cuentas.length) return Dialogo.aviso({ titulo: 'No hay cuentas libres', texto: 'Todas las cuentas de BOLT de Barcelona ya tienen ficha. Una cuenta nueva sale aquí cuando BOLT la da de alta.' });
+    const v = await Dialogo.formulario('Enlazar una cuenta de BOLT', [
+      { id: 'driverUuid', etiqueta: 'La cuenta', tipo: 'lista', obligatorio: true, buscador: { marcador: 'Buscar nombre o teléfono…', tope: 12 },
+        opciones: r.cuentas.map(c => ({ valor: c.driver_uuid, texto: `${c.nombre || c.driver_uuid} · ${boltEstado(c.estado)}${c.telefono ? ` · ${c.telefono}` : ''}${c.ultimo ? ` · visto el ${dmy(c.ultimo)}` : ''}` })) },
+    ], { textoBoton: 'Enlazar', ancho: 'max-w-xl', nota: 'Solo las cuentas de Barcelona que aún no son de nadie.' });
+    if (v && await api(`${BASE}/api/conductor/${d.id}/bolt`, 'POST', v, 'No se ha podido enlazar')) {
+      Dialogo.hecho('Cuenta enlazada'); await lst.recargar(); lst.abrir(d.id);
+    }
+  }
+
+  async function soltar(d, uuid) {
+    const ok = await Dialogo.confirmar({ titulo: 'Soltar la cuenta de BOLT', texto: 'La cuenta queda sin ficha y se puede enlazar a otra persona.', si: 'Soltar', no: 'Volver', tono: 'aviso' });
+    if (ok && await api(`${BASE}/api/conductor/${d.id}/bolt/${encodeURIComponent(uuid)}`, 'DELETE', undefined, 'No se ha podido soltar')) {
+      Dialogo.hecho('Cuenta soltada'); await LST.recargar(); LST.abrir(d.id);
+    }
+  }
+
+  // ── El Excel de altas ────────────────────────────────────────────────────
+
+  const ACCION = { nueva: ['Nueva', 'gold'], cambia: ['Cambia', 'green'], igual: ['Igual', 'muted'], error: ['No se toca', 'red'] };
+
+  function tablaFilas(filas) {
+    return `<div class="max-h-[55vh] overflow-y-auto border border-telecab-border rounded-xl">
+      <table class="w-full text-xs"><thead class="text-telecab-muted sticky top-0 bg-telecab-card"><tr>
+        <th class="text-left px-2 py-1.5">Fila</th><th class="text-left px-2 py-1.5">Persona</th><th class="text-left px-2 py-1.5">Qué pasa</th></tr></thead>
+      <tbody>${filas.map(f => `<tr class="border-t border-telecab-border/60 align-top">
+        <td class="px-2 py-1.5 whitespace-nowrap text-telecab-muted">${esc(f.donde)}</td>
+        <td class="px-2 py-1.5"><b>${esc(f.nombre)}</b>${f.ficha ? `<span class="block text-telecab-muted">Ficha ${esc(f.ficha.id)}${f.como ? `, por ${esc(f.como)}` : ''}</span>` : ''}
+          <span class="block mt-1">${etiqueta(...(ACCION[f.accion] || [f.accion, 'muted']))}</span></td>
+        <td class="px-2 py-1.5">
+          ${f.cambios.length ? `<ul class="space-y-0.5">${f.cambios.map(c => `<li><span class="text-telecab-muted">${esc(c.campo)}:</span> ${c.antes ? `<s class="text-telecab-muted">${esc(c.antes)}</s> → ` : ''}${esc(c.ahora)}</li>`).join('')}</ul>` : ''}
+          ${f.errores.length ? `<ul class="text-telecab-red space-y-0.5 mt-1">${f.errores.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+          ${f.avisos.length ? `<ul class="text-telecab-warn space-y-0.5 mt-1">${f.avisos.map(e => `<li>${esc(e)}</li>`).join('')}</ul>` : ''}
+          ${!f.cambios.length && !f.errores.length && !f.avisos.length ? '<span class="text-telecab-muted">Ya estaba todo así</span>' : ''}
+        </td></tr>`).join('')}</tbody></table></div>`;
+  }
+
+  async function importar(lst) {
+    const v = await Dialogo.formulario('Importar el Excel de altas', [
+      { id: 'fichero', etiqueta: 'El Excel', tipo: 'ficheros', multiple: false, obligatorio: true,
+        accept: '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ayuda: 'El de altas de RR. HH. tal cual, o la plantilla que se descarga en «Plantilla del Excel». Se leen todas sus hojas.' },
+    ], { textoBoton: 'Revisar', nota: 'Primero se enseña, fila a fila, a quién casa y qué cambia. No se toca nada hasta que lo confirmes.' });
+    if (!v || !v.fichero || !v.fichero[0]) return;
+    const file = v.fichero[0];
+    let base64;
+    try {
+      base64 = await new Promise((ok, ko) => {
+        const fr = new FileReader();
+        fr.onload = () => ok(String(fr.result).split(',')[1]);
+        fr.onerror = () => ko(new Error('No se pudo leer el fichero'));
+        fr.readAsDataURL(file);
+      });
+    } catch (e) { return Dialogo.aviso({ titulo: 'No se pudo leer', texto: e.message, tono: 'error' }); }
+    const previa = await api(`${BASE}/api/excel/previa`, 'POST', { base64, nombre: file.name }, 'No se ha podido leer el Excel');
+    if (!previa) return;
+    const r = previa.resumen;
+    const cab = `<p class="text-sm">${previa.hojas.map(h => `Hoja «${esc(h.hoja)}»`).join(', ')}: ${r.leidas} filas.</p>
+      <ul class="text-sm mt-2 mb-3 flex flex-wrap gap-x-4 gap-y-1">
+        <li><b>${r.nuevas}</b> personas nuevas</li><li><b>${r.cambian}</b> con cambios</li>
+        <li><b>${r.iguales}</b> ya estaban así</li><li class="${r.errores ? 'text-telecab-red' : ''}"><b>${r.errores}</b> no se tocan</li></ul>`;
+    const html = cab + tablaFilas(previa.filas);
+    const aPoner = r.nuevas + r.cambian;
+    if (!aPoner) return Dialogo.aviso({ titulo: 'No hay nada que poner', html, ancho: 'max-w-4xl', tono: r.errores ? 'aviso' : 'info' });
+    const ok = await Dialogo.confirmar({ titulo: `Poner ${aPoner} ${aPoner === 1 ? 'fila' : 'filas'}`, html, ancho: 'max-w-4xl',
+      si: `Poner ${aPoner} ${aPoner === 1 ? 'fila' : 'filas'}`, no: 'Cancelar' });
+    if (!ok) return;
+    const hecho = await api(`${BASE}/api/excel/aplicar`, 'POST', { base64, nombre: file.name }, 'No se ha podido poner');
+    if (!hecho) return;
+    await lst.recargar();
+    const fallidas = hecho.filas.filter(f => f.accion === 'error' && f.errores.some(e => /^No se pudo poner/.test(e)));
+    if (fallidas.length) {
+      await Dialogo.aviso({ titulo: `Puestas ${hecho.resumen.hechas}; ${fallidas.length} fallaron`, html: tablaFilas(fallidas), ancho: 'max-w-4xl', tono: 'aviso' });
+    } else Dialogo.hecho(`Puestas ${hecho.resumen.hechas} filas`);
+  }
+})();

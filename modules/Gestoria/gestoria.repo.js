@@ -5,6 +5,7 @@
 
 const db = require('../../services/db');
 const pruebas = require('../../services/repo/fichaDePruebas');
+const sedeFicha = require('../../services/repo/sedeFicha');   // sin las fichas de Barcelona (db/319)
 
 const q = (cli, sql, p) => (cli ? cli.query(sql, p) : db.consulta(sql, p));
 
@@ -20,7 +21,7 @@ async function personas(cli = null) {
        FROM conductor c
        LEFT JOIN LATERAL (SELECT tipo, alta, baja, jornada_horas FROM conductor_periodo_empleo pe
                            WHERE pe.conductor_id = c.id ORDER BY (pe.baja IS NULL) DESC, pe.alta DESC LIMIT 1) e ON TRUE
-      WHERE NOT c.es_centinela${await pruebas.fuera('c')}`);
+      WHERE NOT c.es_centinela${await pruebas.fuera('c')}${await sedeFicha.deMadrid('c')}`);
   return r.rows;
 }
 

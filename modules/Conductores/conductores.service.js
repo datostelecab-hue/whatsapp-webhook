@@ -39,6 +39,11 @@ async function realizarAlta(datos, quien = {}) {
     e.situacion = s;
     throw e;
   }
+  if (s.caso === 'otra_sede') {
+    const e = new Error(`${s.ficha.quien} es de la plantilla de Barcelona: su contrato se lleva allí, no en Madrid.`);
+    e.situacion = s;
+    throw e;
+  }
 
   // Los campos de la ficha son los declarados en CAMPOS; el resto (alta, tipo,
   // jornada…) son del contrato y van por otro camino. Separarlos aquí evita que

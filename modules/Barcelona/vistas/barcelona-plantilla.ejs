@@ -1,0 +1,12 @@
+<%#
+  LA PLANTILLA DE BARCELONA (db/319, 02/12/2026): sus fichas y sus contratos,
+  aparte de los de Madrid. Alta, baja con su causa, corregir o confirmar las
+  fechas que salieron de BOLT, sus cuentas de BOLT, sus datos personales y el
+  Excel de altas de RR. HH.
+  El JavaScript, en /assets/js/vistas/Barcelona/plantilla.js.
+%>
+
+<div id="modulo"></div>
+
+<script type="application/json" id="datos-servidor"><%- json({ rol: rol || '' }) %></script>
+<script src="<%= est('/assets/js/vistas/Barcelona/plantilla.js') %>"></script>

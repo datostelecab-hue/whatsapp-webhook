@@ -23,6 +23,7 @@ const db = require('../../services/db');
 const alta = require('../../services/repo/alta');
 const audit = require('../../services/repo/auditoria');
 const largos = require('../../services/repo/largos');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 // Las columnas del embudo que se pueden escribir desde la pantalla. Lo que no
 // esté aquí, o es de la persona o no se toca.
@@ -636,7 +637,7 @@ function parsearMatriz(texto) {
 async function personaPorDni(dni) {
   if (!dni) return null;
   const r = await db.consulta(
-    `SELECT c.id, c.empleo_vigente,
+    `SELECT c.id, c.empleo_vigente, ${await sedeFicha.columna('c')},
             btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS quien,
             (SELECT e164 FROM conductor_telefono
               WHERE conductor_id = c.id AND vigente_hasta IS NULL

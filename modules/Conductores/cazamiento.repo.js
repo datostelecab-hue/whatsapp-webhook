@@ -13,6 +13,7 @@
 
 const db = require('../../services/db');
 const { cuentaDeLaSedeVigilada } = require('../../services/nucleo');
+const sedeFicha = require('../../services/repo/sedeFicha');   // sin las fichas de Barcelona (db/319)
 
 /**
  * Sincroniza el inventario con lo que devuelve BOLT. NO enlaza a nadie.
@@ -166,7 +167,7 @@ async function libres(q, limite = 3000) {
 async function pendientes({ soloEmpleados = true } = {}) {
   return (await db.consulta(
     `SELECT * FROM v_conductor_sin_bolt
-      WHERE ($1 = FALSE OR empleo_vigente)
+      WHERE ($1 = FALSE OR empleo_vigente)${await sedeFicha.idDeMadrid('conductor_id')}
       ORDER BY es_ett DESC, quien`, [soloEmpleados])).rows;
 }
 
@@ -228,7 +229,8 @@ async function autoEnlazar({ soloEmpleados = true, usuarioId } = {}) {
   // enlazar su primera cuenta, esta pasada ya le ve las hermanas.
   //
   // Las cuentas de otra sede (Barcelona, db/174) no entran: no son de Madrid
-  // aunque el teléfono sea el de alguien de aquí.
+  // aunque el teléfono sea el de alguien de aquí. Ni las fichas de Barcelona (db/319).
+  const deMadrid = await sedeFicha.deMadrid('c');
   const sqlHermanas = filtroSede =>
     `SELECT ce.id AS cuenta_id, ce.externo_nombre AS nombre_en_bolt,
             ce.estado_externo, ct.conductor_id,
@@ -245,7 +247,7 @@ async function autoEnlazar({ soloEmpleados = true, usuarioId } = {}) {
        JOIN conductor_telefono ct
          ON ct.vigente_hasta IS NULL
         AND ct.sufijo9 = right(regexp_replace(ce.externo_telefono, '[^0-9]', '', 'g'), 9)
-       JOIN conductor c ON c.id = ct.conductor_id AND NOT c.es_centinela
+       JOIN conductor c ON c.id = ct.conductor_id AND NOT c.es_centinela${deMadrid}
       WHERE ce.sistema = 'bolt' AND ce.conductor_id IS NULL
         AND ce.externo_telefono IS NOT NULL
         AND length(regexp_replace(ce.externo_telefono, '[^0-9]', '', 'g')) >= 9
@@ -294,7 +296,7 @@ async function desenlazar({ cuentaId, usuarioId }) {
 async function sugerencias({ soloEmpleados = true } = {}) {
   return (await db.consulta(
     `SELECT * FROM v_bolt_sugerencia
-      WHERE ($1 = FALSE OR empleo_vigente)
+      WHERE ($1 = FALSE OR empleo_vigente)${await sedeFicha.idDeMadrid('conductor_id')}
       ORDER BY coincide_nombre DESC, quien`, [soloEmpleados])).rows;
 }
 
@@ -306,7 +308,7 @@ async function sugerencias({ soloEmpleados = true } = {}) {
 async function altaEnBolt({ soloEmpleados = true, situacion } = {}) {
   return (await db.consulta(
     `SELECT * FROM v_conductor_alta_bolt
-      WHERE ($1 = FALSE OR empleo_vigente)
+      WHERE ($1 = FALSE OR empleo_vigente)${await sedeFicha.idDeMadrid('conductor_id')}
         AND ($2::text IS NULL OR situacion_bolt = $2)
       ORDER BY situacion_bolt, quien`, [soloEmpleados, situacion || null])).rows;
 }

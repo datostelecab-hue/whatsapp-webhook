@@ -374,6 +374,10 @@ const ALIAS = { '/planificador-v2': '/planificador' };
 // el catálogo, o sea, abiertas a cualquiera que tenga sesión.
 const RUTA_A_CLAVE = [
   ['/flota-viva',                 '/control'],
+  // LA PLANTILLA DE BARCELONA (db/319, 02/12/2026): con la llave de la de
+  // Madrid. Sin esta línea, '/barcelona' no tiene clave y la vería cualquiera
+  // que entre en la sede. Lo contractual y lo personal, además, solo RR. HH.
+  ['/barcelona/plantilla',        '/plantilla'],
   // Los tickets de Tráfico cuelgan de /planificador pero NO son planificar:
   // cerrarlos o comentarlos son POST, y sin esta línea el reparto por método
   // les exigiría el permiso de editar el tablero. Quien abre la bandeja puede

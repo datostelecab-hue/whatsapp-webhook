@@ -5,6 +5,7 @@
 
 const db = require('../../services/db');
 const pruebas = require('../../services/repo/fichaDePruebas');
+const sedeFicha = require('../../services/repo/sedeFicha');   // sin las fichas de Barcelona (db/319)
 
 const q = (cli, sql, p) => (cli ? cli.query(sql, p) : db.consulta(sql, p));
 
@@ -26,7 +27,7 @@ async function personasDelMes(desde, hasta) {
           FROM conductor_estado_hist s WHERE s.conductor_id = c.id AND s.estado IN ('baja_medica', 'suspendido', 'suspension_permiso')
            AND s.desde <= $2::date AND COALESCE(s.hasta, $2::date) >= $1::date), '[]') AS situaciones
      FROM conductor c
-    WHERE NOT c.es_centinela${await pruebas.fuera('c')}
+    WHERE NOT c.es_centinela${await pruebas.fuera('c')}${await sedeFicha.deMadrid('c')}
       AND (c.legajo IS NOT NULL OR EXISTS (SELECT 1 FROM conductor_periodo_empleo e WHERE e.conductor_id = c.id
             AND e.alta <= $2::date AND (e.baja IS NULL OR e.baja >= $1::date - 90)))`, [desde, hasta]);
   return r.rows;

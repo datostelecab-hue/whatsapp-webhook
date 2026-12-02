@@ -124,6 +124,10 @@ async function rellenarHuecos(conductorId, datos, quien) {
  */
 async function abrir(telefono, datos = {}, quien = {}) {
   const { situacion, candidatura } = await repo.porTelefono(telefono);
+  // Una ficha de Barcelona (db/319): no se le abre un proceso de Madrid.
+  if (situacion.caso === 'otra_sede') {
+    throw new Error(`Ese teléfono es de ${situacion.ficha.quien}, de la plantilla de Barcelona: no se le abre un proceso de Madrid`);
+  }
 
   // Ya hay un proceso vivo con ese número. No se abre otro, pero SÍ se aprovecha
   // lo que venga: la agencia manda una fila más completa a la semana siguiente, y
@@ -541,6 +545,14 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota }) {
   // ¿Conocemos a esta persona? Por el DNI, aunque venga con otro número.
   const porElDni = situacion.ficha ? null : await repo.personaPorDni(f.dni);
   const conocida = situacion.ficha || porElDni;
+
+  // ── Es de la plantilla de Barcelona (db/319) ──
+  // No se le abre un proceso de Madrid: se avisa como «ya trabaja», con el porqué.
+  const sedeDe = situacion.caso === 'otra_sede' ? 'barcelona' : porElDni && porElDni.sede !== 'madrid' ? porElDni.sede : null;
+  if (conocida && sedeDe) {
+    anota(f, 'ya_trabaja', `${conocida.quien} es de la plantilla de Barcelona: no se le abre un proceso de Madrid`);
+    return;
+  }
 
   // ── Ya trabaja aquí ──
   // Es el aviso que importa. La agencia lo manda como candidato nuevo y

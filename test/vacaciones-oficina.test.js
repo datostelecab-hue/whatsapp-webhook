@@ -188,7 +188,8 @@ test('«Vacaciones por meses» de la oficina: quién se va y cuándo, solo para 
   const p = await oficina(h);
   await usuarios.fijarFechaAlta(p.ana.id, '2026-01-01', p.firma);
   const hoy = calendario.hoy();
-  const a = calendario.sumarDias(hoy, 3), b = calendario.sumarDias(hoy, 5);
+  // Una semana entera: con tres días, un fin de semana y un festivo (05-07/12/2026) no gastan nada.
+  const a = calendario.sumarDias(hoy, 3), b = calendario.sumarDias(hoy, 9);
   const r = await vac.pedir(p.ana, { desde: a, hasta: b, libra: [6, 7] });
   await assert.rejects(vac.calendarioOficina(p.ana), e => e.status === 403, 'solo quien aprueba');
   const c = await vac.calendarioOficina(p.jefe);

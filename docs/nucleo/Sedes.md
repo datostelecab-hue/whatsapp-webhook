@@ -24,7 +24,7 @@ Una sola constante dice cuál es la sede que se vigila: `SEDE_FLOTA = 'madrid'` 
 | Las **zonas y los cuadrantes** | `sede_zona`, `sede_cuadrante` y el cuadrante de cada matrícula: el de hoy en `sede_coche` y, con fechas, en `sede_coche_cuadrante` (db/237: lo que coge una casilla un día sale de los coches que estaban en su cuadrante ese día; sacar o mover un coche no reescribe el pasado) | db/234, 06/11/2026; db/237, 10/11/2026 | Planificador, reporte, semana y Visibilidad de Barcelona |
 | Las **libranzas** | `sede_descanso`: lo que libra el fijo de cada plaza (`turno` 'dia' o 'noche'; el común del coche, `turno` NULL, es historial desde db/236) | db/234, 06/11/2026 | Planificador, reporte, semana y Visibilidad de Barcelona |
 | Los **correturnos** | `sede_cuadrante_ct`: las **casillas de CT del cuadrante** (día, noche o todoturno), una fila por casilla, persona y periodo; sin casilla, el cuadrante no lleva CT, que es lo de por defecto. `sede_coche_ct` (el CT por coche de db/234 y db/235) queda como historial | db/236, 06/11/2026 | Planificador, reporte, semana y Visibilidad de Barcelona |
-| Las **fichas** de las personas | — | no hay ni hacen falta: Barcelona trabaja con el nombre y el teléfono de BOLT | — |
+| Las **fichas** de las personas | `conductor.sede = 'barcelona'`, con su contrato en `sede_contrato` y su cuenta en `sede_conductor_bolt` (no en `conductor_periodo_empleo` ni en `conductor_externo.conductor_id`: lo de Madrid no las ve) | db/319, 02/12/2026 | La Plantilla de Barcelona (`/barcelona/plantilla`) |
 
 ## Barcelona en el ERP (07/10/2026)
 
@@ -105,3 +105,12 @@ Comprobado ese día (`Scripts de análisis/verificar-174-barcelona.js`):
 3. sus coches en Vehículos con esa sede.
 
 Ver [[Fichaje]], [[WhatsApp]], [[BOLT]], [[Vehiculos]].
+
+## Las fichas de Barcelona (db/319, 02/12/2026)
+
+Desde db/319 Barcelona tiene fichas, con el **contrato aparte** del de Madrid (Camilo eligió «Contrato aparte»). La regla es la misma que con las horas: **lo de Madrid no las ve**.
+- Lo que cuenta «los de alta» lee `conductor_periodo_empleo`, y un contrato de Barcelona no está ahí.
+- Lo que lista o busca fichas sin mirar el contrato añade `deMadrid('c')` (`services/repo/sedeFicha.js`).
+- La cuenta de BOLT de una ficha de Barcelona va en `sede_conductor_bolt`, no en `conductor_externo.conductor_id`.
+
+El detalle está en [[Barcelona]], «La Plantilla».

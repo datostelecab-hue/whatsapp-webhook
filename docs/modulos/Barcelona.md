@@ -1,5 +1,5 @@
 ---
-tags: [modulo, barcelona, sedes, planificador, horas, taller]
+tags: [modulo, barcelona, sedes, planificador, horas, taller, plantilla]
 ruta: /barcelona
 codigo: modules/Barcelona
 fecha: 2026-10-07
@@ -7,7 +7,7 @@ fecha: 2026-10-07
 
 # Barcelona
 
-Camilo, 07/10/2026: «en el login ahora va a aparecer Barcelona o Madrid». Barcelona **no necesita fichas ni altas**: sus conductores son sus **cuentas de BOLT** (nombre y teléfono) y sus matrículas, los **coches de su empresa de BOLT**. Lo que necesita es:
+Camilo, 07/10/2026: «en el login ahora va a aparecer Barcelona o Madrid». Barcelona **no necesitaba fichas ni altas**: sus conductores eran sus **cuentas de BOLT** (nombre y teléfono) y sus matrículas, los **coches de su empresa de BOLT**. Desde el 02/12/2026 (db/319) tiene **fichas y contratos**: su **Plantilla** (abajo, «La Plantilla»). Lo que necesita es:
 
 - un **planificador**: cada conductor en una matrícula, de día o de noche; desde el 06/11/2026 (db/234), **el de Madrid**, con zonas, cuadrantes, libranzas de la plaza, correturnos como casillas del cuadrante (db/236: ninguna por defecto) y el promedio de horas de cada uno, sin letra; se exporta a Excel;
 - un **reporte de horas** con la misma regla que Madrid, «No salió» cuando le tocaba y no hizo horas, y «Libra» el día que libra;
@@ -21,7 +21,7 @@ Las piezas de datos (de dónde salen sus horas y sus coches, y por qué van en t
 El login tiene un selector **Madrid / Barcelona** (se recuerda el último en ese navegador). La sede viaja en la cookie de sesión como el tema (`services/sesion.js`, `SEDES` y `sedeValida`), y se conserva al re-emitirla (cambiar el tema o la contraseña). Ver [[Usuarios y permisos]].
 
 - **Madrid** es el ERP de siempre.
-- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad y Mantenimientos.
+- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**.
 - En las dos, arriba del menú, **«Ir a Madrid» / «Ir a Barcelona»** cambia de sede sin volver a entrar (`POST /sede`).
 - **Cualquier usuario** puede elegir Barcelona (Camilo). Por eso `/barcelona` no tiene clave en el catálogo de permisos: lo que no está en el catálogo es libre para quien está dentro.
 
@@ -380,6 +380,110 @@ Camilo: *«los conductores en Barcelona solo puedan fichar en el coche que tiene
 - Si la matrícula no está, `motivo: 'no-es-su-coche'` y el bot contesta: *«El X no es el coche que tienes asignado para hoy. Tu coche de hoy es el Y (turno de día). Si tienes que llevar otro, comunícate con Tráfico»*. Sin coche en el plan: *«Hoy no tienes ningún coche asignado en el planificador»*. El portal dice lo mismo (`textoNoEsSuCoche`).
 - **Si el plan no se puede leer, se deja vincular** (y queda en el registro): un fallo de la base no deja a nadie en la calle.
 - La cuenta sale del teléfono (`cuentaDeOtraSede`, que ahora trae `externo_id` como `uuid`). Prueba: `test/barcelona-coche-planificado.test.js`.
+
+## La Plantilla (`/barcelona/plantilla`, db/319, 02/12/2026)
+
+Camilo, 02/12/2026: *«Vamos a crear el módulo de selección para Barcelona. Que sea igual al de Madrid, allá también hay ETT, la cual es Ggroup (…) El resto están dados de alta como propia en Barcelona. Los que no están planificados están despedidos. Entonces, esos son los de baja empresa.»*
+
+Va por fases. **Esta (la 1)**: fichas y contratos, que Madrid no las vea, la pantalla Plantilla y el importador del Excel de altas. **La 2**: Selección y ETT de Barcelona. Fuera, por ahora: nóminas, gestoría y portal de Barcelona.
+
+### Lo que decidió al preguntarle
+
+- **Contrato aparte** del de Madrid (`sede_contrato`), no en `conductor_periodo_empleo`. Todo lo que en Madrid cuenta «los de alta» (nóminas, gestoría, portal, vacaciones, el bot) lee esa tabla, y así sigue siendo solo de Madrid. `conductor.empleo_vigente` también sigue siendo de Madrid.
+- **Los no planificados, de baja** con causa «otra» y el motivo «sin plaza al pasar a fichas». También los 6 que seguían activos en BOLT sin plaza: «Sí, baja como los demás».
+- **La ETT es la misma Gi Group** de Madrid: se guarda como `GiGroup`.
+- **Quien no tiene plaza ahora pero entra**: de alta, a la espera de plaza.
+- **Dos personas del Excel de altas no llegaron a entrar**: alta y baja el mismo día con causa `no_incorpora` («dados de baja, no entraron»).
+
+### La base (db/319)
+
+- **`conductor.sede`**: de qué sede es la ficha. Las de siempre son `'madrid'`.
+- **`sede_contrato`**: el contrato en Barcelona. Lleva tipo (propia o ETT y cuál), alta, baja (el **último día** de contrato), causa con las causas de Madrid (db/297), motivo, jornada y `fechas_de_bolt`.
+- **`sede_conductor_bolt`**: qué cuenta de BOLT de Barcelona es de qué ficha. Va aparte de `conductor_externo.conductor_id` a propósito: lo que Madrid hace con las cuentas enlazadas (horas, bitácora, alertas, velocidad, multas) no debe ver las de Barcelona.
+
+**La base lo garantiza**, con exclusiones y disparadores:
+- una ficha de Barcelona no tiene contrato de Madrid;
+- dos contratos de Barcelona de la misma persona no se pisan, ni uno de Madrid con uno de Barcelona;
+- una ficha con contratos de Madrid no pasa a ser de Barcelona.
+
+Una ficha de Madrid sí puede tener además un contrato de Barcelona (quien pasó de una sede a otra): sigue siendo de Madrid.
+
+**La carga.** Una ficha por cuenta de BOLT de Barcelona:
+- La **planificada** (fijo en `sede_asignacion` o casilla de CT en `sede_cuadrante_ct`, vigente o que empieza más adelante): **de alta**, plantilla propia, desde su primer día en BOLT o en el planificador.
+- La **no planificada**: **de baja** el último día que se la vio.
+- Sin rastro en ninguno de los dos: alta y baja el 30/09/2026, que es cuando empiezan los datos de Barcelona.
+
+Esas fechas salen de BOLT, no de un contrato, así que van con **`fechas_de_bolt`**: «por confirmar» hasta que RR. HH. las corrige o las confirma. La cuenta que ya era de una ficha de Madrid solo se enlaza.
+
+Ensayada el 02/12/2026 contra una copia local de los datos reales de Barcelona (leídos de producción en solo lectura):
+- 87 cuentas: 83 fichas nuevas y 4 enlaces;
+- 31 de alta y 54 de baja;
+- repetida, no hace nada.
+
+### Madrid no las ve
+
+`services/repo/sedeFicha.js` da `deMadrid('c')`, el filtro que añaden las consultas que listan o buscan fichas **sin mirar el contrato**:
+- la Plantilla de Madrid y su búsqueda;
+- el alta por teléfono o DNI (`services/repo/alta.js`): ahí una ficha de Barcelona es el caso **`otra_sede`**, que avisa y no ofrece «volver a darle de alta»;
+- Selección (no se le abre un proceso de Madrid), la gestoría, la proforma y el FIE;
+- combustible, cobertura, bitácora, recaudación y el cazamiento de cuentas.
+
+**Sin db/319 no se cae nada**: el código mira si la columna existe y, si no, no filtra. Se vuelve a mirar cada minuto.
+
+### La pantalla
+
+Usa la llave de la Plantilla de Madrid (`/plantilla`, por `RUTA_A_CLAVE`). Los cambios de contrato y de datos personales piden un rol que no sea Tráfico.
+
+- **Cifras**: de alta, propia, ETT, por empezar, de baja, por confirmar y sin BOLT.
+- **Filtros**: situación (por defecto, los activos), contrato, fechas, BOLT y plaza.
+- **La ficha**:
+  - el contrato que manda: el vigente; si no hay, el que empieza más adelante; si tampoco, el último;
+  - todos sus contratos, con «Corregir» y «Confirmar fechas»;
+  - su cuenta de BOLT, con lo que se vio de ella, y su plaza en el planificador;
+  - sus datos personales: el IBAN cifrado y enmascarado, como en Madrid;
+  - si tuvo contrato en Madrid.
+- **Acciones**:
+  - persona nueva: un teléfono o DNI que ya es de alguien dice de quién;
+  - dar de baja, con causa: con fecha futura, queda **programada** y se puede cancelar;
+  - dar de alta de nuevo;
+  - datos personales, teléfono, y enlazar o soltar la cuenta de BOLT. Los datos de una ficha de Madrid no se cambian desde aquí.
+
+### El importador del Excel de altas
+
+«Importar Excel de altas» enseña primero una **previa**: qué fila casa con qué ficha y por qué, qué cambia (antes → ahora), los errores y los avisos. Después lo **aplica**, fila a fila, y quien lo hace queda en el libro. Lee:
+- el Excel de altas de RR. HH. tal cual, con cualquier hoja y la cabecera donde esté;
+- la plantilla propia del importador («Plantilla del Excel»).
+
+- **Casa** por la cuenta de BOLT (uuid o nombre); si no, por el teléfono; si no, por el DNI; si no, por el nombre: al menos dos palabras en común y todas las de uno dentro del otro, con aviso. Lo que no casa es **persona nueva**.
+- **Formatos**:
+  - las fechas, en número de serie de Excel, objeto Date o texto;
+  - el código postal, a 5 cifras;
+  - el NSS de 11 cifras, con su 0 delante y partido 2/8/2;
+  - el IBAN, con su dígito de control (sin espacios, guiones ni puntos);
+  - los teléfonos, a +34.
+
+  Lo que no se entiende **no se pone y se dice**.
+- **Una celda vacía nunca borra nada.** El nombre y los apellidos se pisan solo si en la ficha estaba el nombre de BOLT.
+- **El contrato.** Si no hay ninguno, o la persona vuelve después de una baja confirmada, se abre uno nuevo. Si no, **se corrige el que hay**, también el que salió de BOLT: así, a quien no se incorporó no le queda al lado el 30/09 → 30/09 de la carga.
+  - Queda **confirmado** si el fichero trae el alta y, cuando hay baja, también la baja.
+  - Si solo trae el alta de alguien con baja de BOLT, la baja sigue «por confirmar».
+- **Errores**: no se toca a quien está **de alta en Madrid** si la fila trae datos de contrato. Los datos personales de una ficha de Madrid salen como aviso.
+- Repetido, sale todo «igual».
+
+El Excel de esta tanda (las fichas en Word y el Excel de RR. HH. del zip «Altas Barcelona», juntos en uno con la cuenta de BOLT de cada uno) está **fuera del repositorio**, en `Scripts de análisis/altas-barcelona/`, con datos personales. Ensayado en la copia local: 11 filas cambian, ninguna da error y, repetido, todas salen «igual». Quedan:
+- 79 contratos por confirmar;
+- 31 de alta: 30 de plantilla propia y 1 de ETT.
+
+### Las piezas de la Plantilla
+
+```
+plantilla.controller.js   las rutas (/barcelona/plantilla y su /api)
+plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones y el importador del Excel
+plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuentas), plazas, choques
+vistas/barcelona-plantilla.ejs · public/assets/js/vistas/Barcelona/plantilla.js
+services/repo/sedeFicha.js   deMadrid(): el filtro de Madrid
+test/barcelona-plantilla.test.js
+```
 
 ## Las piezas
 

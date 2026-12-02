@@ -834,6 +834,8 @@
       // se resuelve — volviéndole a dar de alta o corrigiendo el dato.
       const c = e.conflicto;
       if (!c) return Dialogo.aviso({ titulo: 'No se pudo dar de alta', texto: e.message, tono: 'error' });
+      // De otra sede (db/319): su contrato se lleva allí; aquí no hay nada que ofrecer.
+      if (c.sede) return Dialogo.aviso({ titulo: `Ese ${c.campo} es de otra sede`, texto: e.message, tono: 'aviso' });
 
       // Dos situaciones distintas, dos diálogos distintos. Ofrecer "volver a
       // darle de alta" a alguien que está trabajando seria un disparate.

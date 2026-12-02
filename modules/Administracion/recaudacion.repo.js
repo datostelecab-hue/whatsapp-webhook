@@ -25,6 +25,7 @@
 // recalcula cuando alguien lo pide, y se ve que cambió.
 
 const dbModulo = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 // Los billetes y monedas del recibo, de mayor a menor. En CÉNTIMOS: con euros
 // en coma flotante, 0.1 + 0.2 no da 0.3 y el recibo no cuadraría con su total.
@@ -1099,7 +1100,8 @@ function crear(cfg) {
     // fichas (Barcelona) no hay a quién parecerse: la de Madrid sacaría como
     // «sospechosa» a cualquier cuenta de Barcelona con un nombre igual.
     const conductores = SOLO_CUENTAS ? [] : (await db.consulta(
-      `SELECT id, COALESCE(NULLIF(btrim(nombre_bolt), ''), trim(nombre || ' ' || COALESCE(apellidos, ''))) AS n FROM conductor`)).rows;
+      `SELECT id, COALESCE(NULLIF(btrim(nombre_bolt), ''), trim(nombre || ' ' || COALESCE(apellidos, ''))) AS n
+         FROM conductor WHERE TRUE${await sedeFicha.deMadrid('conductor')}`)).rows;
     const nombres = new Map(conductores.map(x => [String(x.id), x.n]));
 
     // RED DE SEGURIDAD. Una cuenta sin enlazar cuyo nombre es EL MISMO que el de
@@ -1437,7 +1439,7 @@ function crear(cfg) {
 
     const padron = (await db.consulta(
       `SELECT c.id, COALESCE(NULLIF(btrim(c.nombre_bolt), ''), trim(c.nombre || ' ' || COALESCE(c.apellidos, ''))) AS nombre
-         FROM conductor c WHERE NOT c.es_centinela`)).rows;
+         FROM conductor c WHERE NOT c.es_centinela${await sedeFicha.deMadrid('c')}`)).rows;
     // Se compara sin tildes, sin dobles espacios y en minúsculas: el cierre de
     // BOLT escribe los nombres a su manera y así casan igual.
     const llave = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
