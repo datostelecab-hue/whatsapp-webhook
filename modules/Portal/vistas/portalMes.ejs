@@ -1,0 +1,71 @@
+<%
+  /* TU MES, DEL 26 AL 25 (02/12/2026). Camilo: «las variables se van a pagar a mes en curso, entonces
+     ellos tienen que ver cuánto llevan en su facturación del 26 al 25 y además las propinas y peajes.
+     También su plus de nocturnidad. Las horas justificadas con su respectiva revisión».
+     Los números son los de su fila de la nómina, hasta hoy (portal.service.mes). */
+  const m = mes, p = m.periodo, j = m.justificadas, n = m.nocturnas;
+  const ESTADO = {
+    aprobada: { texto: 'Aprobada', clase: 'j-ok' },
+    pendiente: { texto: 'En revisión', clase: 'j-espera' },
+    rechazada: { texto: 'No aprobada', clase: 'j-no' },
+  };
+%>
+<div>
+  <h1>Tu mes</h1>
+  <p class="suave" style="margin-top:.25rem">Del <%= f.corta(p.desde) %> al <%= f.corta(p.hasta) %>, lo que llevas hasta hoy. Va a mes en curso: se cobra en la nómina de <%= p.cobro %>.</p>
+</div>
+
+<% if (!m.ett && m.objetivo) { %>
+<section class="caja" aria-labelledby="t-fact">
+  <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-fact">Tu facturación</h2></div>
+  <div class="caja-in dinero">
+  <%- include('portalBarraMes', { m, f }) %>
+    <p class="suave peq">Tu facturación neta en BOLT del <%= f.corta(p.desde) %> a hoy. El objetivo es el de tu jornada.</p>
+  </div>
+</section>
+<% } %>
+
+<section class="caja" aria-labelledby="t-extras">
+  <div class="caja-tit"><h2 id="t-extras">Propinas, peajes y nocturnidad</h2></div>
+  <div class="caja-in dinero">
+    <dl class="extras">
+      <div><dt>Propinas</dt><dd><%= f.euros(m.propinas) %></dd></div>
+      <div><dt>Peajes</dt><dd><%= f.euros(m.peajes) %></dd></div>
+      <div><dt>Nocturnidad</dt><dd><%= m.ett ? f.horas(n.horas) : f.euros(n.euros) %></dd></div>
+    </dl>
+    <p class="suave peq">La nocturnidad es lo que trabajas entre las 22:00 y las 06:00<%= m.ett ? '' : ': llevas ' + f.horas(n.horas) %>.<%= m.ett ? ' Tu plus de nocturnidad te lo paga la agencia.' : '' %></p>
+  <% if (n.quitadas > 0) { %>
+    <p class="peq">No cuentan <b><%= f.horas(n.quitadas) %></b> nocturnas de espera: en el periodo tu viaje no llega al <%= n.exigida %> % de tu tiempo en BOLT, y la espera que sobra no cuenta (como en Mis horas).</p>
+  <% } %>
+  </div>
+</section>
+
+<section class="caja" aria-labelledby="t-just">
+  <div class="caja-tit"><h2 id="t-just">Horas justificadas</h2></div>
+<% if (!j.lista.length) { %>
+  <p class="vacio">No tienes horas justificadas en este periodo.</p>
+<% } else { %>
+  <div class="caja-in">
+    <p>Cuentan <b><%= f.horas(j.horasQueCuentan) %></b><span class="suave"> · las aprobadas</span></p>
+  </div>
+  <ul class="j-lista">
+  <% j.lista.forEach(function (x) { const e = ESTADO[x.estado] || ESTADO.pendiente; const nocuenta = x.estado === 'aprobada' && x.marca; %>
+    <li>
+      <div>
+        <b><%= f.fecha(x.dia) %></b><% if (x.area) { %> <span class="suave peq">· <%= x.area %></span><% } %>
+        <% if (nocuenta) { %><p class="suave peq">No cuenta: ese día tenías <%= String(x.marca).toLowerCase() %>.</p><% } %>
+        <% if (x.estado === 'rechazada' && x.motivo) { %><p class="suave peq">Motivo: <%= x.motivo %></p><% } %>
+      </div>
+      <div class="j-der">
+        <span class="j-horas"><%= f.horas(x.horas) %></span>
+        <span class="j-estado <%= nocuenta ? 'j-espera' : e.clase %>"><%= nocuenta ? 'No cuenta' : e.texto %></span>
+      </div>
+    </li>
+  <% }) %>
+  </ul>
+  <div class="caja-in">
+    <p class="suave peq">Una J en revisión cuenta cuando se aprueba. Si una no se aprobó y no estás de acuerdo, habla con Tráfico.</p>
+    <% if (j.rechazadas) { %><%- include('portalLlamar') %><% } %>
+  </div>
+<% } %>
+</section>

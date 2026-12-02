@@ -39,13 +39,39 @@ El correo sale por el «Correo para procesos» de siempre ([[Correo]]). El asunt
 
 **Inicio**: su próximo turno (cuándo, día o noche, el coche, de quién lo recibe y a quién se lo entrega, con el teléfono para llamar) y su última nota, con cuánto ha cambiado respecto a la semana anterior.
 
-**El dinero del mes**, en la portada (19/10/2026). Camilo: *«una barra de progreso de la facturación que lleva, dependiendo si es 32 o 40 horas»*, y después: *«los de la ETT exclúyeles esta función ya que ellos no tienen tal cosa. Las propinas y peajes ponlas también, pero recuerda que es a mes vencido esto de los extras. Las propinas y peajes sí deben de poder verlos los de la ETT»*.
+**Tu mes, del 26 al 25 y a mes en curso** (02/12/2026; antes, del 1 al último y a mes vencido). Camilo: *«tenemos que editar la fecha de facturación, que no sea del 1 al 30, sino del 26 al 25. De ahora en adelante, las variables se van a pagar a mes en curso, entonces ellos tienen que ver cuánto llevan en su facturación del 26 al 25 y además las propinas y peajes. También su plus de nocturnidad. Las horas justificadas con su respectiva revisión»*.
 
-- **La barra**: su facturación neta del mes, del día 1 a hoy, contra **el umbral del MBO FAS de su jornada**. Es el mismo número que la nómina (`nominas.umbralFASDe`): **40 h → 4.750 €, 32 h → 3.750 €**, y las demás jornadas, el de 40 h, como en la nómina. Se cambia en la configuración de [[Nominas]] y el portal lo sigue solo. Debajo dice cuánto le falta, o cuánto lo ha pasado.
-- **Propinas y peajes** del mes.
-- **A mes vencido**: se dice que lo del mes se cobra en la nómina del mes siguiente. Y se enseña el mes pasado, que es lo que entra en la nómina de este mes.
-- **La ETT no ve la barra**, porque el MBO es solo de plantilla propia, pero **sí sus propinas y peajes**.
-- El dinero es el de la nómina: `v_ordenes_conductor` por **día natural** (`nominas.dineroDe`), no por jornada operativa.
+- **El periodo** es el de la nómina base: del 26 del mes anterior al 25 del mes de pago, y se cobra en la nómina de ese mes. El día 26 empieza el siguiente (`nominas.periodoDeVariables`). Hoy, 02/12/2026: del 26/11 al 25/12, en la nómina de diciembre.
+- **Los números son la fila de la nómina, no otra copia**: `calcular` con la ventana del periodo, hasta hoy, y **solo esa persona** (`nominas.variablesDe`; `calcular` acepta `conductorId` y filtra las mismas consultas). Probado: su fila es idéntica a la de la nómina de todos.
+- **En la portada**, la tarjeta «Tu facturación del 26/11 al 25/12» (la ETT, «Tus propinas y peajes…») lleva a **`/mes`**. Enseña:
+  - la barra: la facturación neta contra **el umbral del MBO FAS de su jornada** (`nominas.umbralFASDe`: 40 h → 4.750 €, 32 h → 3.750 €; se cambia en [[Nominas]]);
+  - propinas, peajes y nocturnidad;
+  - las horas justificadas que cuentan y cuántas J hay en revisión;
+  - «Va a mes en curso: se cobra en la nómina de diciembre».
+- **`/mes`, «Tu mes»**:
+  - **Facturación**, con la barra.
+  - **Propinas, peajes y nocturnidad.** La nocturnidad (22:00–06:00) va en euros y en horas, con **el recorte del 75 %** de la nómina. Si se le quitan horas nocturnas de espera, se dice cuántas y por qué.
+  - **Horas justificadas, con su revisión** (`portal.repo.justificantesDe`): una J por día, la viva o, si no hay, la última rechazada. Cada una lleva su área (Tráfico, RR. HH., BOLT, Taller, Por un compañero), sus horas y su estado:
+    - **Aprobada**;
+    - **En revisión**: cuenta cuando se aprueba;
+    - **No aprobada**, con el motivo del rechazo y «Llamar a Tráfico»;
+    - **No cuenta** si ese día tenía vacaciones, permiso o baja, como en la nómina.
+
+    Arriba, las horas que cuentan (las de su fila). La observación de la J no sale: es de la oficina.
+- **La ETT** no ve la barra (el MBO es solo de plantilla propia), y la nocturnidad la ve en horas: su plus se lo paga la agencia, con su tarifa. Sí ve propinas, peajes y sus J.
+- Ya no se enseña el mes anterior: con el pago a mes en curso, el periodo anterior ya se cobró.
+- Rendimiento, en producción (solo lectura): cada consulta de una persona tarda de 30 a 100 ms desde fuera de Render.
+
+**Tus vacaciones** (`/vacaciones`, 02/12/2026). Camilo: *«Las vacaciones con el simulador de vacaciones y el número de días que llevan generadas desde su fecha de alta»*. La tarjeta «Tus vacaciones» de la portada lleva aquí (`portal.service.vacacionesPagina`, sobre `vacaciones.service.ficha` y `simular`, los de [[Vacaciones]]):
+
+- **Te quedan N días**, con lo generado, lo de festivos y lo disfrutado, y lo programado si lo hay. Lo generado se cuenta desde su alta, o desde el 01/01/2026 si entró antes, y se dice con la regla en palabras.
+- **El simulador**, sin JavaScript (un formulario normal):
+  - pone el primer y el último día (desde hoy) y **los dos días que libra**, como en la ficha del ERP (db/233), con los de su cuadrante ya marcados;
+  - sale lo que gastaría, lo que le quedaría y el calendario mes a mes: gasta, libra, festivo, ya puesto.
+  - Solo simula: no pide nada.
+- **Lo que ha pedido**, con su estado y el motivo si no se aprobó.
+- **La ETT**: «Tus vacaciones te las da la agencia».
+- La Ayuda tiene un apartado nuevo, «Tu mes y tus vacaciones». Pruebas: `test/portal-mes.test.js`; comprobador, `scripts/comprobar-portal.js`.
 
 **Efectivo** (19/10/2026): lo que tiene por entregar, en la portada, y una pestaña con todo su histórico desde junio, quincena a quincena. Cada quincena enseña lo que traía de antes, lo que cobró en efectivo según BOLT, cada entrega con su fecha y lo que le quedó. Arriba, lo cobrado, lo entregado y el cambio o las devoluciones que se le dieron, que con lo de antes suman el pendiente. Sale de la ficha de Recaudación tal cual (`recaudacion.extractoDe`), sin notas internas ni anulados; ver [[Administracion#Lo que ve el conductor en su portal (19/10/2026)]]. La ETT también lo ve: el efectivo es de todos.
 
@@ -121,7 +147,7 @@ Camilo: *«que el inicio sea un resumen de lo que hay, al darle tap o click a la
 - **«Tu coche»** (`vistas/portalInicioCoche.ejs`): **la primera** si tiene un coche vinculado (es lo que va a usar), y después del próximo turno si no. Si pulsó «Entregar coche», lo dice en ámbar («sigue a tu nombre hasta que tu compañero lo vincule»). Sale de `portal.coche.estado`; si falla, el inicio sale sin ella.
 - **«Vinculado desde»**, igual en el inicio y en Coche (24/11/2026): de hoy, «desde las 06:02»; de otro día, «desde el 22/11 a las 23:40» (`portal.coche.momento`).
 - **El toque en iPhone**: un escuchador de toques vacío para que Safari aplique `:active` (la tarjeta se hunde un poco al pulsarla). Desde el 24/11 vive en `public/assets/js/portal/comun.js` (antes `toque.js`), con lo demás de todas las páginas.
-- La de la facturación no lleva a ningún sitio (no hay página): lleva icono, pero no pulsa.
+- La de la facturación lleva a «Tu mes» (`/mes`) y la de las vacaciones a «Tus vacaciones» (`/vacaciones`), desde el 02/12/2026. Antes la de la facturación no pulsaba.
 - Revisado por un agente el 23/11 y aplicado lo suyo. Probado en local a 320 × 568, 375 y 390 px: sin desbordes ni errores. Prueba: `test/portal-inicio.test.js`.
 
 ## Mis horas: lo que lleva en su turno (24/11/2026; por turno desde el 01/12/2026)

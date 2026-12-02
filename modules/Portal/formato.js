@@ -103,4 +103,10 @@ function nombrePropio(s) {
     : w.replace(/(^|[-'])(\p{L})/gu, (m, a, b) => a + b.toUpperCase()))).join(' ');
 }
 
-module.exports = { fecha, nombreDia, semana, semanaLarga, corta, pieRacha, telefono, telHref, total, euros, sinNota, claseLetra, nombrePropio };
+/** 6.25 → «6,3 h»: las horas de la nómina (justificadas, nocturnas), con un decimal. */
+function horas(h) {
+  const v = Math.round((Number(h) || 0) * 10) / 10;
+  return `${String(v).replace('.', ',')} h`;
+}
+
+module.exports = { horas, fecha, nombreDia, semana, semanaLarga, corta, pieRacha, telefono, telHref, total, euros, sinNota, claseLetra, nombrePropio };

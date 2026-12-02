@@ -132,27 +132,38 @@ const codigoDe = m => m.subject.match(/(\d{6})$/)[1];
   igual('…y las demás jornadas, el de 40 h, como en la nómina', [U(20), U(null)], [4750, 4750]);
   igual('El dinero se escribe con el punto de los miles, y el € pegado a la cifra', [f.euros(4750, 0), f.euros(2340.5)], ['4.750\u00a0€', '2.340,50\u00a0€']);
 
+  // DEL 26 AL 25, A MES EN CURSO (02/12/2026): la fila de la nómina de esa ventana, hasta hoy.
   const pedidos = [];
-  nominas.dineroDe = async (id, desde, hasta) => {
-    pedidos.push([desde, hasta]);
-    return desde.endsWith('-10-01') ? { neto: 2340.5, propinas: 12, peajes: 7.5 } : { neto: 5100, propinas: 30, peajes: 0 };
+  nominas.variablesDe = async (id, { hoy }) => {
+    pedidos.push(hoy);
+    return { fila: { neto: 2340.5, propinas: 12, peajes: 7.5, nocturnas: 4.1, nocturnasHoras: 41.4, nocturnasHorasQuitadas: 2, horasJustificadas: 6 },
+      config: { utilExigida: 0.75 } };
   };
   nominas.umbralFASDe = async j => U(j);
   repo.contrato = async () => ({ tipo: 'propia', jornada: 32 });
-  let d = await svc.dinero({ id: '7' }, '2026-10-19');
-  igual('Del día 1 a hoy, y el mes pasado entero (por día natural, como la nómina)', pedidos, [['2026-10-01', '2026-10-19'], ['2026-09-01', '2026-09-30']]);
-  igual('Plantilla propia de 32 h: su facturación contra 3.750', [d.ett, d.objetivo, d.mes.neto], [false, 3750, 2340.5]);
-  igual('A mes vencido: lo de octubre, en la nómina de noviembre; lo de septiembre, en la de octubre',
-    [d.mes.nombre, d.mes.cobro, d.anterior.nombre, d.anterior.cobro], ['octubre', 'noviembre', 'septiembre', 'octubre']);
+  const jPedidas = [];
+  repo.justificantesDe = async (id, desde, hasta) => { jPedidas.push([desde, hasta]); return [
+    { dia: '2026-11-27', tipo: 'trafico', horas: 6, estado: 'aprobada', motivo: null, marca: null },
+    { dia: '2026-11-29', tipo: 'rrhh', horas: 8, estado: 'aprobada', motivo: null, marca: 'Vacaciones' },
+    { dia: '2026-12-01', tipo: 'bolt', horas: 3, estado: 'pendiente', motivo: null, marca: null }]; };
+  let d = await svc.mes({ id: '7' }, '2026-12-02');
+  igual('El periodo del 26/11 al 25/12, que se cobra en la nómina de diciembre; las J, del 26/11 a hoy',
+    [d.periodo.desde, d.periodo.hasta, d.periodo.cobro, jPedidas[0]], ['2026-11-26', '2026-12-25', 'diciembre', ['2026-11-26', '2026-12-02']]);
+  igual('Plantilla propia de 32 h: su facturación contra 3.750, y la nocturnidad en euros', [d.ett, d.objetivo, d.neto, d.nocturnas.euros, d.nocturnas.exigida], [false, 3750, 2340.5, 4.1, 75]);
+  igual('Las J, lo más nuevo arriba, con su área; cuentan las horas de la fila; la del día de vacaciones no es «aprobada»',
+    [d.justificadas.lista.map(j => j.area), d.justificadas.horasQueCuentan, d.justificadas.aprobadas, d.justificadas.pendientes], [['BOLT', 'RR. HH.', 'Tráfico'], 6, 1, 1]);
 
   repo.contrato = async () => ({ tipo: 'ett', jornada: 40 });
-  d = await svc.dinero({ id: '8' }, '2026-10-19');
-  igual('La ETT no tiene objetivo (no ve la barra), pero sí sus propinas y peajes', [d.ett, d.objetivo, d.mes.propinas, d.mes.peajes], [true, null, 12, 7.5]);
+  d = await svc.mes({ id: '8' }, '2026-12-26');
+  igual('La ETT: sin objetivo ni nocturnidad en euros (se la paga la agencia), con sus propinas y peajes',
+    [d.ett, d.objetivo, d.nocturnas.euros, d.propinas, d.peajes], [true, null, null, 12, 7.5]);
+  igual('Desde el 26, el periodo siguiente: se cobra en la nómina de enero', [d.periodo.desde, d.periodo.cobro], ['2026-12-26', 'enero']);
 
-  nominas.dineroDe = async () => ({ neto: 0, propinas: 0, peajes: 0 });
+  nominas.variablesDe = async () => ({ fila: null, config: null });
   repo.contrato = async () => ({ tipo: 'propia', jornada: 40 });
-  d = await svc.dinero({ id: '9' }, '2026-01-10');
-  igual('En enero, lo de diciembre del año anterior; y sin nada el mes pasado, no se enseña', [d.mes.cobro, d.anterior, d.objetivo], ['febrero', null, 4750]);
+  repo.justificantesDe = async () => [];
+  d = await svc.mes({ id: '9' }, '2026-01-10');
+  igual('Sin nada en el periodo, todo a cero; en enero, del 26/12 al 25/01', [d.neto, d.justificadas.lista.length, d.periodo.desde, d.objetivo], [0, 0, '2025-12-26', 4750]);
 
   // ── 5. El efectivo (la ficha de Recaudación, recortada) ───────────────────
   const recRepo = require('../modules/Administracion/recaudacion.repo');
@@ -177,8 +188,9 @@ const codigoDe = m => m.subject.match(/(\d{6})$/)[1];
   igual('La quincena de hoy va marcada', ex.quincenas.map(q => q.enCurso), [true, false]);
   igual('Sin los anulados, y en orden de fecha', ex.quincenas[0].movimientos.map(m => m.fecha + ' ' + m.importe),
     ['2026-10-16 20', '2026-10-16 20', '2026-10-18 50']);
-  igual('Lo que ve de cada movimiento: fecha, qué, importe, si baja lo que debe y el ID de la transferencia; nada más',
-    ex.quincenas[0].movimientos.find(m => m.que === 'Transferencia'), { fecha: '2026-10-16', que: 'Transferencia', importe: 20, baja: true, referencia: 'ABC123' });
+  // Y si tiene comprobante (Caja, db/314): sin él, false.
+  igual('Lo que ve de cada movimiento: fecha, qué, importe, si baja lo que debe, el ID de la transferencia y si hay comprobante; nada más',
+    ex.quincenas[0].movimientos.find(m => m.que === 'Transferencia'), { comprobante: false, fecha: '2026-10-16', que: 'Transferencia', importe: 20, baja: true, referencia: 'ABC123' });
   const cambio = ex.quincenas[0].movimientos.find(m => m.que === 'Cambio que te dimos');
   igual('El cambio que se le da sube lo que debe', cambio && cambio.baja, false);
   igual('Cada quincena trae lo que llegaba de la anterior (la más vieja, el saldo de antes de junio)', ex.quincenas.map(q => q.arrastre), [0, 0]);

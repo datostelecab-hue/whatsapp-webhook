@@ -389,7 +389,7 @@ async function dineroDelMes(desdeIso, hastaIso) {
  * haya: la nómina avisa aparte de las fechas raras, pero no deja a nadie fuera
  * por un dato que falta.
  */
-async function fichasDelMes(hastaIso) {
+async function fichasDelMes(hastaIso, { conductorId = null } = {}) {
   const sinP = await pruebas.fuera('c');
   const r = await db.consulta(
     `SELECT c.id,
@@ -437,8 +437,10 @@ async function fichasDelMes(hastaIso) {
                    p.alta DESC
           LIMIT 1
        ) pe ON TRUE
-      WHERE NOT c.es_centinela${sinP}`,
-    [hastaIso]);
+      WHERE NOT c.es_centinela${sinP}
+        -- Una sola persona si se pide (el portal de conductores, 02/12/2026).
+        AND ($2::bigint IS NULL OR c.id = $2::bigint)`,
+    [hastaIso, conductorId == null ? null : Number(conductorId)]);
   return new Map(r.rows.map(x => [Number(x.id), {
     nombre: x.nombre || '',
     nombreBolt: x.nombre_bolt || '',

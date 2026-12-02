@@ -1,0 +1,105 @@
+<%
+  /* TUS VACACIONES (02/12/2026). Camilo: «Las vacaciones con el simulador de vacaciones y el número de
+     días que llevan generadas desde su fecha de alta». Lo mismo que la ficha de /vacaciones del ERP y su
+     simulador (portal.service.vacacionesPagina). El simulador es un formulario normal: sin JavaScript. */
+  const v = vac, s = v.saldo, sim = v.simulador;
+  const num = x => String(Math.round((Number(x) || 0) * 100) / 100).replace('.', ',');
+  const DIAS_CORTOS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
+  const NOMBRES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+  const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const dmy = iso => (iso ? iso.split('-').reverse().join('/') : '');
+%>
+<div>
+  <h1>Tus vacaciones</h1>
+</div>
+
+<% if (!s) { %>
+<section class="caja">
+  <p class="vacio"><%= v.ett ? 'Tus vacaciones te las da la agencia (ETT): pregúntales a ellos.' : 'Todavía no llevas saldo de vacaciones. Si crees que es un error, habla con RR. HH.' %></p>
+</section>
+<% } else { %>
+<section class="caja" aria-labelledby="t-saldo">
+  <div class="caja-in vac-resumen">
+    <p class="efe-etq" id="t-saldo">Te quedan</p>
+    <p class="vac-total"><%= num(s.saldo) %> <span>días</span></p>
+    <% if (s.programadas > 0) { %><p class="peq">Tienes <%= num(s.programadas) %> días ya puestos más adelante: después te quedarán <b><%= num(s.saldoTras) %></b>.</p><% } %>
+    <% if (s.saldo < 0) { %><p class="peq">Has disfrutado más días de los que llevas generados.</p><% } %>
+    <dl class="extras">
+      <div><dt>Generadas</dt><dd><%= num(s.generadas) %></dd></div>
+      <% if (s.festivos) { %><div><dt>Por festivos trabajados</dt><dd><%= num(s.festivos) %></dd></div><% } %>
+      <div><dt>Disfrutadas</dt><dd><%= num(s.disfrutadas) %></dd></div>
+    </dl>
+    <p class="suave peq"><%= s.desdeElAlta ? 'Desde tu alta, el ' + dmy(s.inicio) : 'Desde el ' + dmy(s.inicio) + ' (tu alta es de antes: se cuenta desde ese día)' %>, llevas <%= num(s.generadas) %> días generados: cada día que trabajas más de 4 horas, o con una J aprobada, una baja o un permiso, suma un poco (como mucho 1,85 días al mes). Un festivo en el que trabajas más de 6 horas suma un día entero.</p>
+  </div>
+</section>
+
+<section class="caja" aria-labelledby="t-sim">
+  <div class="caja-tit"><h2 id="t-sim">Simula tus vacaciones</h2></div>
+  <form class="caja-in vac-form" method="get" action="/vacaciones">
+    <p class="suave peq">Pon las fechas y los dos días que libras en ellas: te decimos cuántos días gastarías y cuántos te quedarían. Solo es una simulación: no pide nada.</p>
+    <div class="vac-fechas">
+      <div class="campo"><label for="sim-desde">Primer día</label><input id="sim-desde" type="date" name="desde" value="<%= sim.desde %>" min="<%= v.hoy %>" required></div>
+      <div class="campo"><label for="sim-hasta">Último día</label><input id="sim-hasta" type="date" name="hasta" value="<%= sim.hasta %>" min="<%= v.hoy %>" required></div>
+    </div>
+    <fieldset class="vac-libra">
+      <legend>Los dos días que libras</legend>
+      <p class="suave peq"><%= sim.cuadrante %></p>
+      <div class="vac-dias">
+      <% NOMBRES.forEach(function (nom, i) { const d = i + 1; %>
+        <label><input type="checkbox" name="libra" value="<%= d %>"<%= sim.marcados.includes(d) ? ' checked' : '' %>><span><%= DIAS_CORTOS[i] %></span><span class="oculto"> <%= nom %></span></label>
+      <% }) %>
+      </div>
+    </fieldset>
+    <button class="boton" type="submit">Simular</button>
+  </form>
+<% if (sim.error) { %>
+  <div class="caja-in"><p class="resultado resultado-aviso"><%= sim.error %></p></div>
+<% } %>
+<% if (sim.resultado) { const r = sim.resultado; %>
+  <div class="caja-in vac-res" aria-live="polite">
+    <p>Del <b><%= dmy(r.desde) %></b> al <b><%= dmy(r.hasta) %></b>, librando <%= r.diasQueLibra %>:</p>
+    <dl class="extras">
+      <div><dt>Días naturales</dt><dd><%= r.naturales %></dd></div>
+      <div><dt>Libras (no gastan)</dt><dd><%= r.libranzas %></dd></div>
+      <div><dt>Gastarías</dt><dd><%= r.nuevos %></dd></div>
+      <div><dt>Te quedarían</dt><dd class="<%= r.quedaria < 0 ? 'vac-neg' : '' %>"><%= num(r.quedaria) %></dd></div>
+    </dl>
+    <% if (r.yaDeVacaciones) { %><p class="suave peq"><%= r.yaDeVacaciones %> de esos días ya son vacaciones tuyas: no se cuentan dos veces.</p><% } %>
+    <% if (r.otraAusencia) { %><p class="suave peq"><%= r.otraAusencia %> de esos días ya tienes otra cosa puesta (una baja, un permiso…).</p><% } %>
+    <% if (r.quedaria < 0) { %><p class="peq">Con esas fechas te pasarías de los días que llevas generados.</p><% } %>
+    <%
+      // El calendario, mes a mes y de lunes a domingo.
+      const meses = [];
+      r.dias.forEach(function (d) { const k = d.dia.slice(0, 7); if (!meses.length || meses[meses.length - 1].k !== k) meses.push({ k, dias: [] }); meses[meses.length - 1].dias.push(d); });
+    %>
+    <div class="cal">
+    <% meses.forEach(function (mm) { const y = Number(mm.k.slice(0, 4)), mo = Number(mm.k.slice(5, 7)); %>
+      <div class="cal-mes">
+        <p class="cal-tit"><%= MESES[mo - 1] %> <%= y %></p>
+        <div class="cal-rejilla" role="list">
+          <% DIAS_CORTOS.forEach(function (c) { %><span class="cal-cab" aria-hidden="true"><%= c %></span><% }) %>
+          <% for (let i = 1; i < mm.dias[0].dow; i++) { %><span></span><% } %>
+          <% mm.dias.forEach(function (d) { const txt = Number(d.dia.slice(8)) + ' ' + (d.cuenta ? (d.ya === 'vacaciones' ? 'ya de vacaciones' : 'gasta') : 'libras') + (d.festivo ? ', festivo' : ''); %>
+          <span role="listitem" class="cal-dia<%= d.cuenta ? ' cal-cuenta' : ' cal-libra' %><%= d.ya ? ' cal-ya' : '' %>" title="<%= txt %>" aria-label="<%= txt %>"><%= Number(d.dia.slice(8)) %><% if (d.festivo) { %><small>F</small><% } %></span>
+          <% }) %>
+        </div>
+      </div>
+    <% }) %>
+    </div>
+    <p class="suave peq cal-ley"><span class="cal-dia cal-cuenta">1</span> gasta · <span class="cal-dia cal-libra">1</span> libras · F festivo · con punto, ya tienes algo puesto</p>
+  </div>
+<% } %>
+</section>
+<% } %>
+
+<% if (v.solicitudes && v.solicitudes.length) { %>
+<section class="caja" aria-labelledby="t-sol">
+  <div class="caja-tit"><h2 id="t-sol">Lo que has pedido</h2></div>
+  <ul class="movs">
+  <% v.solicitudes.forEach(function (u) { const tramo = u.desde ? 'Del ' + f.corta(u.desde) + (u.hasta && u.hasta !== u.desde ? ' al ' + f.corta(u.hasta) : '') : 'Solicitud'; %>
+    <li><span><%= tramo %></span><b class="<%= u.estado === 'aprobada' ? 'cambio-mas' : '' %>"><%= u.estado === 'aprobada' ? 'Aprobadas' : u.estado === 'rechazada' ? 'No aprobadas' : u.estado === 'pendiente' ? 'Pendiente' : 'Cerrada' %></b>
+      <% if (u.estado === 'rechazada' && u.motivo) { %><span class="suave peq" style="grid-column:1/-1">Motivo: <%= u.motivo %></span><% } %></li>
+  <% }) %>
+  </ul>
+</section>
+<% } %>

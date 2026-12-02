@@ -1,0 +1,14 @@
+<%# LA BARRA DE LA FACTURACIÓN (19/10/2026; del 26 al 25 desde el 02/12/2026): su facturación neta del
+    periodo contra el umbral del MBO FAS de su jornada (40 h → 4.750, 32 h → 3.750). La ETT no la ve: el MBO
+    es solo de plantilla propia. Uso: include('portalBarraMes', { m, f }), con m = portal.service.mes. %>
+<% if (!m.ett && m.objetivo) {
+     const pct = Math.max(0, Math.min(100, m.neto / m.objetivo * 100));
+     const falta = Math.round((m.objetivo - m.neto) * 100) / 100; %>
+  <p class="dinero-cifra"><b><%= f.euros(m.neto) %></b> <span class="suave">de <%= f.euros(m.objetivo, 0) %></span></p>
+  <div class="progreso<%= falta <= 0 ? ' progreso-lleno' : '' %>" role="progressbar" aria-label="Facturación neta del 26 al 25"
+       aria-valuemin="0" aria-valuemax="<%= m.objetivo %>" aria-valuenow="<%= Math.round(m.neto) %>"
+       aria-valuetext="<%= f.euros(m.neto) %> de <%= f.euros(m.objetivo, 0) %>"><i style="width:<%= pct.toFixed(1) %>%"></i></div>
+  <p class="peq <%= falta <= 0 ? 'cambio-mas' : 'suave' %>"><%= falta <= 0
+    ? (falta === 0 ? 'Has llegado justo al objetivo.' : 'Has pasado el objetivo en ' + f.euros(-falta) + '.')
+    : 'Te faltan ' + f.euros(falta) + ' para el objetivo.' %></p>
+<% } %>

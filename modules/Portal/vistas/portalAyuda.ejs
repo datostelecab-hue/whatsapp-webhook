@@ -21,6 +21,11 @@
       pregunta('¿Cuándo vuelven a cero mis horas?', ['El turno de día cuenta de 00:00 a 23:59; el de noche, de las 12:00 a las 12:00 del día siguiente. Al acabar, vuelven a cero.', 'Tu turno sale de tu cuadrante. Si ese día no lo tienes, va por la hora a la que empiezas a trabajar: antes de las 12:00, día; desde las 12:00, noche.']),
       pregunta('Las tarjetas de viaje, espera y descanso', ['Toca cada tarjeta para ver sus detalles.', 'En viaje: tus viajes y los km que da BOLT, con el cliente y yendo a recogerle.', 'En espera, en la M-30 y fuera de la M-30: el tiempo, los km y los viajes que rechazaste o no contestaste.', 'Descanso / desconectado: los km que hiciste en descanso, y con el coche vinculado sin estar en BOLT.']),
     ] },
+    { titulo: 'Tu mes y tus vacaciones', items: [
+      pregunta('¿De qué fechas es lo de «Tu mes»?', ['Del día 26 de un mes al 25 del siguiente. Va a mes en curso: lo del 26 de noviembre al 25 de diciembre se cobra en la nómina de diciembre.', 'Ves tu facturación (con tu objetivo), tus propinas, tus peajes, tu nocturnidad y tus horas justificadas, hasta hoy.'], { href: '/mes', texto: 'Ir a Tu mes' }),
+      pregunta('Mis horas justificadas', ['Cada J sale con su día, sus horas y cómo va: «Aprobada» (cuenta), «En revisión» (contará cuando se apruebe) o «No aprobada».', 'Una J de un día que tenías vacaciones, permiso o baja no cuenta: ese día ya cuenta por eso.']),
+      pregunta('¿Cómo se generan mis vacaciones?', ['Cada día que trabajas más de 4 horas, o con una J aprobada, una baja o un permiso, suma un poco, como mucho 1,85 días al mes. Un festivo en el que trabajas más de 6 horas suma un día entero.', 'Con el simulador pones unas fechas y los dos días que libras, y te dice cuántos días gastarías y cuántos te quedarían. No pide nada.'], { href: '/vacaciones', texto: 'Ir a Tus vacaciones' }),
+    ] },
     { titulo: 'Turnos, nota y efectivo', items: [
       pregunta('Mis turnos', ['Tus turnos de hoy a 7 días, con el coche y de quién lo recibes y a quién se lo entregas.'], { href: '/turnos', texto: 'Ir a Mis turnos' }),
       pregunta('Mi puntuación', ['Tu nota de cada semana. Sale los lunes, con la de la semana anterior.'], { href: '/puntuacion', texto: 'Ir a Mi puntuación' }),

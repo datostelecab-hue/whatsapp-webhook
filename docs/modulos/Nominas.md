@@ -68,6 +68,17 @@ Camilo: *«Dame solo las variables como las hacemos ahora, pero del 26 de octubr
 - En el Excel, «Desde día» es el día de la ventana (el 1 es el 26/10).
 - No hay pantalla: lo saca `Scripts de análisis/variables-ventana/variables.js` (fuera del repositorio), con el Excel de siempre sin la pestaña de la base.
 
+### Una sola persona, y el periodo que corre (02/12/2026)
+
+Para el [[Portal de conductores]] («Tu mes»), con las variables ya **a mes en curso, del 26 al 25** (Camilo, 02/12/2026):
+- **`calcular(mes, año, { ventana, conductorId })`** hace la MISMA cuenta para una sola persona. Filtra por ella las consultas de horas, dinero, fichas, J, ausencias y contratos, y no pregunta por la bitácora.
+- **`periodoDeVariables(hoy)`**: del 26 del mes anterior al 25 del mes de pago. El 26 empieza el siguiente.
+- **`variablesDe(conductorId, { hoy })`**: su fila del periodo en curso, hasta hoy.
+
+Probado en `test/portal-mes.test.js`: la fila de una persona es idéntica a la suya en la nómina de todos.
+
+**El panel `/nominas` sigue a mes vencido** (del 1 al último del mes anterior) hasta que se decida cambiarlo. Esto solo es lo que ve el conductor.
+
 ## A mes vencido, y el prorrateo desde la fecha de alta
 
 La nómina de un mes se calcula con los datos del mes **anterior**: la de julio paga el trabajo de junio; la de enero, el de diciembre del año pasado. El mes que se elige en la pantalla es el del **pago**, y la cabecera dice siempre de qué mes son los datos (`mesVencido` en `nominas.service.js`).

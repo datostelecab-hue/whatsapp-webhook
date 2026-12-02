@@ -610,13 +610,22 @@ async function calcular(mesNom, anoNom, opciones = {}) {
   const ventana = v ? { desde, hasta, indice } : null;
   const diaDe = v ? indice : iso => Number(String(iso).slice(8, 10));
 
+  // `opciones.conductorId` (02/12/2026): la MISMA cuenta para una sola persona,
+  // con las mismas consultas filtradas por ella. Es lo que ve en su portal lo
+  // que lleva del periodo: su fila sale igual que en la nómina de todos.
+  const cid = opciones.conductorId != null ? Number(opciones.conductorId) : null;
+  const dineroDeUno = async () => {
+    const t = { neto: 0, propinas: 0, peajes: 0 };
+    (await repo.dineroPorDia(cid, desde, hasta)).forEach(d => { t.neto += d.neto; t.propinas += d.propinas; t.peajes += d.peajes; });
+    return new Map([[cid, t]]);
+  };
   const [horas, dinero, fichas, justificantes, ausencias, periodos] = await Promise.all([
-    repo.horasDelMes(desde, hasta, { enVentana: !!v }),
-    repo.dineroDelMes(desde, hasta),
-    repo.fichasDelMes(hasta),
-    repo.justificantesDelMes(desde, hasta, { enVentana: !!v }),
-    repo.ausenciasDelPeriodo(desde, hasta),
-    repo.periodosDelMes(desde, hasta),
+    repo.horasDelMes(desde, hasta, { enVentana: !!v, conductorId: cid }),
+    cid != null ? dineroDeUno() : repo.dineroDelMes(desde, hasta),
+    repo.fichasDelMes(hasta, { conductorId: cid }),
+    repo.justificantesDelMes(desde, hasta, { enVentana: !!v, conductorId: cid }),
+    repo.ausenciasDelPeriodo(desde, hasta, { conductorId: cid }),
+    repo.periodosDelMes(desde, hasta, { conductorId: cid }),
   ]);
 
   // Entra quien TRABAJÓ ese mes, y también quien no rodó nada pero tiene J
@@ -630,9 +639,10 @@ async function calcular(mesNom, anoNom, opciones = {}) {
   // horas»). El dinero sin horas ni contrato sigue sin hacer nómina: son
   // pedidos de una cuenta sin enlazar, y meterlo daría un objetivo contra cero.
   const ids = new Set(horas.keys());
-  justificantes.forEach((j, cid) => { if (j.aprobados.length) ids.add(cid); });
-  ausencias.forEach((a, cid) => ids.add(cid));
-  periodos.forEach((p, cid) => ids.add(cid));
+  justificantes.forEach((j, id) => { if (j.aprobados.length) ids.add(id); });
+  ausencias.forEach((a, id) => ids.add(id));
+  periodos.forEach((p, id) => ids.add(id));
+  if (cid != null) [...ids].forEach(id => { if (id !== cid) ids.delete(id); });
 
   // Quien pasó de la ETT a plantilla propia (o al revés) dentro del mes va DOS
   // veces: cada parte con sus días (ver `partesDelMes`). Su dinero se reparte
@@ -722,7 +732,8 @@ async function calcular(mesNom, anoNom, opciones = {}) {
   // Solo se pregunta por quien RODO. A quien tiene el mes entero justificado y
   // cero horas de BOLT la bitacora tampoco lo tiene, y con razon: no trabajo.
   // Meterlo aqui seria acusarla de perder a alguien que nunca estuvo.
-  const sinSellar = await repo.sinSellarEnBitacora(desde, hasta,
+  // (De una sola persona no se pregunta: es para el panel de la nómina.)
+  const sinSellar = cid != null ? [] : await repo.sinSellarEnBitacora(desde, hasta,
     filas.filter(f => f.conductorId && f.horas > 0).map(f => f.conductorId));
 
   return {
@@ -1306,6 +1317,37 @@ async function horasDelDia(dia) {
 }
 
 /**
+ * EL PERIODO DE LAS VARIABLES QUE CORRE HOY (02/12/2026). Camilo: «De ahora en
+ * adelante, las variables se van a pagar a mes en curso, entonces ellos tienen
+ * que ver cuánto llevan en su facturación del 26 al 25». Como la nómina base:
+ * del 26 del mes anterior al 25 del mes de PAGO. Del 26 en adelante ya corre el
+ * de la nómina siguiente. Puro: { desde, hasta, pago: { mes, ano } }.
+ */
+function periodoDeVariables(hoyIso) {
+  const [y, m, d] = String(hoyIso).split('-').map(Number);
+  const pago = d >= DIA_CORTE ? mesSiguiente(m, y) : { mes: m, ano: y };
+  const antes = mesVencido(pago.mes, pago.ano);
+  return { desde: `${antes.ano}-${pad(antes.mes)}-${pad(DIA_CORTE)}`, hasta: `${pago.ano}-${pad(pago.mes)}-${pad(DIA_CORTE - 1)}`, pago };
+}
+
+/**
+ * LO QUE LLEVA UNA PERSONA DEL PERIODO EN CURSO, para su portal (02/12/2026):
+ * su fila de la nómina (`calcular` con la ventana del 26 al 25, hasta hoy, y
+ * solo ella): facturación, propinas, peajes, nocturnas con el recorte del 75 %,
+ * horas justificadas… La misma cuenta que la nómina, no otra copia. Quien pasó
+ * de la ETT a propia en el periodo, sus dos partes juntas (`unirFilas`). Sin
+ * nada en el periodo, `fila` es null.
+ */
+async function variablesDe(conductorId, { hoy = hoyMadrid() } = {}) {
+  const cid = Number(conductorId);
+  const p = periodoDeVariables(hoy);
+  const hasta = hoy < p.hasta ? hoy : p.hasta;
+  const r = await calcular(p.pago.mes, p.pago.ano, { ventana: { desde: p.desde, hasta }, conductorId: cid });
+  const fila = unirFilas([...(r.filas || []), ...(r.filasETT || [])].filter(f => Number(f.conductorId) === cid));
+  return { periodo: { ...p, hastaHoy: hasta }, fila, config: r.config };
+}
+
+/**
  * PARA EL PORTAL DE CONDUCTORES (19/10/2026): el dinero de UNA persona en un
  * tramo de días naturales —facturación neta, propinas y peajes—, de la misma
  * vista y con la misma ventana que la nómina. Devuelve { neto, propinas, peajes }.
@@ -1325,6 +1367,7 @@ async function umbralFASDe(jornada) {
 module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
+  periodoDeVariables, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
   leerConfig, guardarConfig,
   esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)
   calcular, cargar, congelar, descongelar, mesesCongelados, paraETT, finiquito, extras, mesesDeExtras,

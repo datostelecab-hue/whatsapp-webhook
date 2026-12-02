@@ -136,6 +136,16 @@ router.get('/', pagina('portalInicio', 'Inicio', portal.inicio));
 router.get('/turnos', pagina('portalTurnos', 'Mis turnos', portal.turnos));
 router.get('/puntuacion', pagina('portalPuntuacion', 'Mi puntuación', portal.semanas));
 router.get('/efectivo', pagina('portalEfectivo', 'Mi efectivo', async p => ({ efectivo: await portal.efectivo(p) })));
+// Tu mes (02/12/2026): facturación, propinas, peajes, nocturnidad y tus J, del 26 al 25.
+router.get('/mes', pagina('portalMes', 'Tu mes', async p => ({ mes: await portal.mes(p) })));
+// Tus vacaciones (02/12/2026): lo generado desde tu alta, el saldo y el simulador
+// (formulario normal: ?desde=&hasta=&libra=).
+router.get('/vacaciones', async (req, res, next) => {
+  try {
+    vista(res, 'portalVacaciones', { titulo: 'Tus vacaciones', pagina: 'portalVacaciones', conductor: req.conductor,
+      vac: await portal.vacacionesPagina(req.conductor, req.query || {}) });
+  } catch (e) { next(e); }
+});
 
 // ── Los comunicados de la empresa (módulos 6 y 9 de RR. HH., db/305) ───────
 // Cada uno se lee y se confirma con «Lo he leído», que deja el día, la hora,

@@ -62,6 +62,39 @@ async function contrato(conductorId) {
   return r.rows[0] ? { tipo: r.rows[0].tipo, jornada: r.rows[0].jornada_horas } : null;
 }
 
+/**
+ * SUS J DEL PERIODO, CON SU REVISIÓN (02/12/2026, Camilo: «las horas
+ * justificadas con su respectiva revisión»). Una por día: la viva (aprobada o
+ * en revisión) y, si no hay, la última rechazada. Los estados son los de db/73:
+ * aprobada (aprobado_at), pendiente (ni aprobada ni anulada) y rechazada
+ * (anulada). `marca`: el día tenía vacaciones, permiso o baja, y la J no cuenta
+ * (como en la nómina y la bitácora). La observación de la J no sale: es de la
+ * oficina; el motivo de un rechazo, sí.
+ */
+async function justificantesDe(conductorId, desdeIso, hastaIso) {
+  const r = await db.consulta(
+    `SELECT DISTINCT ON (j.dia_operativo)
+            to_char(j.dia_operativo, 'YYYY-MM-DD') AS dia, j.tipo,
+            COALESCE(j.horas_seg_momento, 0)::int AS seg,
+            CASE WHEN j.anulado_at IS NOT NULL THEN 'rechazada'
+                 WHEN j.aprobado_at IS NOT NULL THEN 'aprobada'
+                 ELSE 'pendiente' END AS estado,
+            CASE WHEN j.anulado_at IS NOT NULL THEN NULLIF(btrim(j.anulado_motivo), '') END AS motivo,
+            m.etiqueta AS marca
+       FROM justificante j
+       LEFT JOIN LATERAL (
+         SELECT e.etiqueta
+           FROM conductor_estado_hist h
+           JOIN cat_estado_conductor e ON e.codigo = h.estado AND e.marca_bitacora IS NOT NULL
+          WHERE h.conductor_id = j.conductor_id
+            AND h.desde <= j.dia_operativo AND (h.hasta IS NULL OR h.hasta >= j.dia_operativo)
+          ORDER BY h.desde DESC LIMIT 1) m ON TRUE
+      WHERE j.conductor_id = $1 AND j.dia_operativo BETWEEN $2::date AND $3::date
+      ORDER BY j.dia_operativo, (j.anulado_at IS NULL) DESC, j.creado_at DESC, j.id DESC`,
+    [Number(conductorId), desdeIso, hastaIso]);
+  return r.rows.map(x => ({ dia: x.dia, tipo: x.tipo, horas: Number(x.seg) / 3600, estado: x.estado, motivo: x.motivo || null, marca: x.marca || null }));
+}
+
 // ── Códigos ─────────────────────────────────────────────────────────────────
 
 /** Cuántos códigos se han pedido para esta persona, o desde esta IP, en los últimos `minutos`. */
@@ -181,6 +214,6 @@ async function cuentasBolt(conductorId) {
 }
 
 module.exports = {
-  porDni, porId, contrato, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
+  porDni, porId, contrato, justificantesDe, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
   nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt,
 };

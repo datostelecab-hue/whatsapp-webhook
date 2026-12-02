@@ -536,3 +536,45 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .com-acuse { display: grid; gap: .6rem; }
 .com-hecho { color: rgb(var(--verde)); font-weight: 600; }
 .com-pendientes { margin: 0; padding: 0 1.1rem 1rem; display: grid; gap: .3rem; }
+
+/* ── Tu mes: las J con su revisión (02/12/2026) ───────────────────────────── */
+.j-lista { list-style: none; margin: 0; padding: 0 1.1rem; display: flex; flex-direction: column; }
+.j-lista li { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; padding: .65rem 0; border-top: 1px solid rgb(var(--linea)); }
+.j-lista li > div:first-child { min-width: 0; }
+.j-der { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; flex: none; }
+.j-horas { font-weight: 600; font-variant-numeric: tabular-nums; }
+.j-estado { font-size: .75rem; font-weight: 600; padding: .1rem .5rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.j-ok { color: rgb(var(--verde)); }
+.j-espera { color: rgb(var(--aviso)); }
+.j-no { color: rgb(var(--rojo)); }
+
+/* ── Tus vacaciones y el simulador (02/12/2026) ──────────────────────────── */
+.vac-resumen { display: flex; flex-direction: column; gap: .5rem; }
+.vac-total { font-size: 2.5rem; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.vac-total span { font-size: 1rem; font-weight: 600; color: rgb(var(--suave)); letter-spacing: 0; }
+.vac-neg { color: rgb(var(--rojo)); }
+.vac-form { display: flex; flex-direction: column; gap: .9rem; }
+.vac-fechas { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; }
+.vac-fechas input { font: inherit; font-size: 1rem; padding: .7rem .8rem; border: 1px solid rgb(var(--linea)); border-radius: 12px;
+  background: rgb(var(--sup)); color: rgb(var(--texto)); min-height: 48px; width: 100%; }
+.vac-libra { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .4rem; }
+.vac-libra legend { font-size: .875rem; font-weight: 500; padding: 0; margin-bottom: .2rem; }
+.vac-dias { display: grid; grid-template-columns: repeat(7, 1fr); gap: .35rem; }
+.vac-dias label { position: relative; }
+.vac-dias input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.vac-dias label > span:first-of-type { display: grid; place-items: center; min-height: 44px; border-radius: 10px; font-weight: 700;
+  border: 1px solid rgb(var(--linea)); background: rgb(var(--sup)); color: rgb(var(--texto)); }
+.vac-dias input:checked + span { background: rgb(var(--acento)); border-color: rgb(var(--acento)); color: rgb(var(--sobre-acento)); }
+.vac-dias input:focus-visible + span { outline: 2px solid rgb(var(--acento)); outline-offset: 2px; }
+.vac-res { display: flex; flex-direction: column; gap: .6rem; border-top: 1px solid rgb(var(--linea)); }
+.cal { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+.cal-tit { font-weight: 700; font-size: .9375rem; margin-bottom: .35rem; }
+.cal-rejilla { display: grid; grid-template-columns: repeat(7, 1fr); gap: .2rem; }
+.cal-cab { text-align: center; font-size: .75rem; color: rgb(var(--suave)); font-weight: 600; }
+.cal-dia { position: relative; display: grid; place-items: center; min-height: 32px; border-radius: 8px; font-size: .8125rem;
+  font-variant-numeric: tabular-nums; }
+.cal-dia small { position: absolute; top: 1px; right: 3px; font-size: .5625rem; font-weight: 700; }
+.cal-cuenta { background: rgb(var(--acento)); color: rgb(var(--sobre-acento)); font-weight: 600; }
+.cal-libra { color: rgb(var(--suave)); text-decoration: line-through; background: rgb(var(--sup2)); }
+.cal-ya::after { content: ''; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
+.cal-ley .cal-dia { display: inline-grid; min-height: 0; width: 1.5rem; height: 1.25rem; vertical-align: middle; }

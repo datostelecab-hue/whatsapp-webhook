@@ -39,7 +39,7 @@ test('si el coche no se puede leer, la portada sale igual, sin su tarjeta', () =
 
 test('con coche vinculado, su tarjeta va la primera; sin él, después del próximo turno', async () => {
   const base = { hoy: '2026-11-24', hasta: '2026-12-01', proximo: null, hayPlan: false, evento: null, ultima: null, anterior: null,
-    dinero: null, efectivo: null };
+    mes: null, efectivo: null };
   const vinculado = await pintar({ ...base, coche: { puede: true, vinculado: true, matricula: '1234ABC', desde: 'desde las 06:02', entregando: null } });
   assert.deepEqual(orden(vinculado).slice(0, 2), ['t-coche', 't-proximo']);
   assert.match(vinculado, /Vinculado desde las 06:02/);

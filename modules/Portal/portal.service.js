@@ -244,48 +244,61 @@ async function semanas(persona) {
   };
 }
 
-// ── El dinero del mes ───────────────────────────────────────────────────────
+// ── Tu mes: del 26 al 25, a mes en curso (02/12/2026) ──────────────────────
 //
-// LA FACTURACIÓN, CON SU OBJETIVO (19/10/2026). Camilo: «una barra de progreso
-// de la facturación que lleva, dependiendo si es 32 o 40 horas … si tiene que
-// llegar a 4750 o 3750 euros», y luego: «los de la ETT exclúyeles esta función
-// ya que ellos no tienen tal cosa. Las propinas y peajes ponlas también, pero
-// recuerda que es a mes vencido esto de los extras. Las propinas y peajes sí
-// deben de poder verlos los de la ETT».
+// Camilo: «tenemos que editar la fecha de facturación, que no sea del 1 al 30,
+// sino del 26 al 25. De ahora en adelante, las variables se van a pagar a mes en
+// curso, entonces ellos tienen que ver cuánto llevan en su facturación del 26 al
+// 25 y además las propinas y peajes. También su plus de nocturnidad. Las horas
+// justificadas con su respectiva revisión».
 //
-//   · El objetivo es el UMBRAL DEL MBO FAS de su jornada, el mismo número que
-//     usa la nómina (nominas.umbralFASDe): 40 h → 4.750, 32 h → 3.750, y las
-//     demás jornadas, el de 40 h, como en la nómina. Se cambia en /nominas.
-//   · El dinero es el de la nómina: facturación neta, propinas y peajes por DÍA
-//     NATURAL (nominas.dineroDe), del día 1 a hoy.
-//   · LA ETT NO VE LA BARRA: el MBO es solo de plantilla propia. Sí ve sus
-//     propinas y peajes.
-//   · A MES VENCIDO: lo de este mes va en la nómina del mes que viene, y se
-//     dice. Por eso se enseña también el mes pasado, que es lo que entra en la
-//     nómina de este mes.
+//   · EL PERIODO es el de la nómina base: del 26 del mes anterior al 25 del de
+//     pago, y se cobra en la nómina de ese mes (nominas.periodoDeVariables).
+//   · LOS NÚMEROS SON LOS DE LA NÓMINA, no otra copia: su fila de `calcular`
+//     con esa ventana, hasta hoy, y solo él (nominas.variablesDe). Facturación,
+//     propinas y peajes por día natural; la nocturnidad con el recorte del 75 %;
+//     las horas justificadas que cuentan (aprobadas, sin las de días con marca).
+//   · LA BARRA, contra el umbral del MBO FAS de su jornada (como desde el
+//     19/10/2026: 40 h → 4.750, 32 h → 3.750). La ETT no la ve (el MBO es solo
+//     de plantilla propia) y la nocturnidad la ve en horas: su plus se lo paga
+//     la agencia, con su tarifa.
+//   · SUS J, día a día, con su revisión (portal.repo.justificantesDe).
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
   'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const hoyMadrid = () => new Intl.DateTimeFormat('en-CA',
   { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-const dos = n => String(n).padStart(2, '0');
+// Quién responde de cada J (db/73), dicho para el conductor.
+const AREA_J = { trafico: 'Tráfico', rrhh: 'RR. HH.', bolt: 'BOLT', taller: 'Taller', companero: 'Por un compañero' };
 
-async function dinero(persona, hoy = hoyMadrid()) {
-  const [y, m] = hoy.split('-').map(Number);
-  const ant = m === 1 ? { y: y - 1, m: 12 } : { y, m: m - 1 };
-  const finAnt = new Date(Date.UTC(ant.y, ant.m, 0)).getUTCDate();
-  const [c, actual, anterior] = await Promise.all([
+async function mes(persona, hoy = hoyMadrid()) {
+  const periodo = nominas.periodoDeVariables(hoy);
+  const hasta = hoy < periodo.hasta ? hoy : periodo.hasta;
+  const [c, v, js] = await Promise.all([
     repo.contrato(persona.id),
-    nominas.dineroDe(persona.id, `${y}-${dos(m)}-01`, hoy),
-    nominas.dineroDe(persona.id, `${ant.y}-${dos(ant.m)}-01`, `${ant.y}-${dos(ant.m)}-${dos(finAnt)}`),
+    nominas.variablesDe(persona.id, { hoy }),
+    repo.justificantesDe(persona.id, periodo.desde, hasta),
   ]);
   const ett = !c || c.tipo === 'ett';
-  const algo = d => d.neto > 0 || d.propinas > 0 || d.peajes > 0;
+  const f = v.fila || {};
+  const n = k => Number(f[k]) || 0;
+  const jus = js.map(j => ({ ...j, area: AREA_J[j.tipo] || '' })).reverse();   // lo más nuevo arriba
   return {
     ett, hoy,
+    periodo: { desde: periodo.desde, hasta: periodo.hasta, hastaHoy: hasta, cobro: MESES[periodo.pago.mes - 1] },
     objetivo: ett ? null : await nominas.umbralFASDe(c.jornada),
-    mes: { nombre: MESES[m - 1], cobro: MESES[m % 12], ...actual },
-    anterior: algo(anterior) ? { nombre: MESES[ant.m - 1], cobro: MESES[m - 1], ...anterior } : null,
+    neto: n('neto'), propinas: n('propinas'), peajes: n('peajes'),
+    nocturnas: { horas: n('nocturnasHoras'), quitadas: n('nocturnasHorasQuitadas'), euros: ett ? null : n('nocturnas'),
+      exigida: Math.round(((v.config && v.config.utilExigida) || nominas.DEFAULTS.utilExigida) * 100) },
+    justificadas: {
+      lista: jus,
+      // Las que cuentan para la nómina: aprobadas, desde su alta, sin las de un
+      // día de vacaciones, permiso o baja. Es el número de su fila.
+      horasQueCuentan: n('horasJustificadas'),
+      aprobadas: jus.filter(j => j.estado === 'aprobada' && !j.marca).length,
+      pendientes: jus.filter(j => j.estado === 'pendiente').length,
+      rechazadas: jus.filter(j => j.estado === 'rechazada').length,
+    },
   };
 }
 
@@ -335,6 +348,70 @@ async function efectivo(persona) {
   }
 }
 
+// ── Sus vacaciones, con el simulador (02/12/2026) ──────────────────────────
+// Camilo: «Las vacaciones con el simulador de vacaciones y el número de días
+// que llevan generadas desde su fecha de alta». Lo mismo que la ficha de
+// /vacaciones (vacaciones.service.ficha) y su simulador (`simular`), contado
+// para él. Solo plantilla propia: a la ETT se las da la agencia.
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const DIAS_SEMANA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const enLista = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} y ${xs[xs.length - 1]}`);
+
+async function vacacionesPagina(persona, consulta = {}, hoy = hoyMadrid()) {
+  const vac = require('../Vacaciones/vacaciones.service');
+  const [c, sol, ficha] = await Promise.all([
+    repo.contrato(persona.id),
+    require('../Ticketera/ticketera.service').vacacionesDelConductor(persona.id).catch(() => []),
+    vac.ficha(persona.id, { hoy }).catch(() => null),
+  ]);
+  const ett = !!c && c.tipo === 'ett';
+  const base = { hoy, ett, solicitudes: sol };
+  if (!ficha) return { ...base, saldo: null };
+
+  const saldo = {
+    inicio: ficha.inicio, desdeElAlta: !!ficha.desdeElAlta, alta: ficha.alta,
+    generadas: ficha.generadas, festivos: ficha.festivosSuman, disfrutadas: ficha.disfrutadas,
+    saldo: ficha.saldo, programadas: ficha.programadas, saldoTras: ficha.saldoTras,
+    diasQueGeneran: ficha.diasQueGeneran, deVacacionesHasta: ficha.deVacacionesHasta,
+  };
+
+  // EL SIMULADOR: el primer y el último día y los dos días que libra en ellas
+  // (siempre dos, como en la ficha: db/233). Se proponen los de su cuadrante.
+  const q = consulta || {};
+  const libra = [].concat(q.libra || []).map(Number).filter(x => Number.isInteger(x) && x >= 1 && x <= 7);
+  const desde = String(q.desde || ''), hasta = String(q.hasta || '');
+  let sim = null, error = null;
+  if (q.desde !== undefined || q.hasta !== undefined) {
+    if (!ISO.test(desde) || !ISO.test(hasta)) error = 'Pon el primer y el último día de tus vacaciones.';
+    else if (desde < hoy) error = 'Elige días desde hoy.';
+    else {
+      try { sim = await vac.simular(persona.id, { desde, hasta, libra: libra.join(',') }, { hoy }); }
+      catch (e) { error = /dos días/.test(e.message) ? 'Marca los dos días que libras durante las vacaciones.' : e.message; }
+    }
+  }
+  const sugeridas = await vac.libranzasSugeridas(persona.id, ISO.test(desde) ? desde : hoy, { hoy }).catch(() => null);
+  const segun = sugeridas ? sugeridas.segunPlanificador || [] : [];
+  const cuadrante = !sugeridas || sugeridas.sinPlan ? 'Tu cuadrante no dice qué días libras: marca los dos.'
+    : !segun.length ? 'Según tu cuadrante no libras ningún día esa semana: marca los dos.'
+      : segun.length === 1 ? `Según tu cuadrante libras el ${DIAS_SEMANA[segun[0] - 1]}: marca el segundo.`
+        : segun.length === 2 ? `Según tu cuadrante libras ${enLista(segun.map(d => DIAS_SEMANA[d - 1]))}.`
+          : `Según tu cuadrante libras ${segun.length} días a la semana: marca los dos de tus vacaciones.`;
+  return {
+    ...base, saldo,
+    simulador: {
+      desde, hasta, error, cuadrante,
+      marcados: libra.length ? libra : (sugeridas ? sugeridas.propuestos || [] : []),
+      resultado: sim && {
+        desde: sim.desde, hasta: sim.hasta, naturales: sim.naturales, cuentan: sim.cuentan, libranzas: sim.libranzas,
+        nuevos: sim.nuevos, yaDeVacaciones: sim.yaDeVacaciones, otraAusencia: sim.otraAusencia,
+        diasQueLibra: enLista(sim.diasQueLibra || []), saldoTras: sim.saldoTras, quedaria: sim.quedaria,
+        dias: sim.dias.map(d => ({ dia: d.dia, dow: d.dow, cuenta: !!d.cuenta, festivo: d.festivo || null, ya: d.ya || null })),
+      },
+    },
+  };
+}
+
 /**
  * SUS VACACIONES: la última solicitud (y las de antes, hasta cinco en 120 días)
  * con lo que se decidió, y su saldo de hoy (solo plantilla propia: a la ETT se
@@ -355,7 +432,7 @@ async function inicio(persona) {
   const fallo = que => e => { console.error(`❌ [Portal] ${que}:`, e.message); return null; };
   const [t, s, d, ef, co, hor] = await Promise.all([
     turnos(persona), puntuacion.semanasDe(persona.id),
-    dinero(persona).catch(fallo('dinero')),
+    mes(persona).catch(fallo('mes')),
     efectivo(persona).catch(fallo('efectivo')),
     // El coche vinculado, para el resumen (require aquí: portal.coche usa este módulo).
     require('./portal.coche').estado(persona).catch(fallo('coche')),
@@ -369,7 +446,7 @@ async function inicio(persona) {
   const com = await require('../RRHH/comunicados.service').delConductor(persona)
     .then(l => l.filter(c => !c.leido)).catch(fallo('comunicados'));
   return {
-    hoy: t.desde, hasta: t.hasta, dinero: d, efectivo: ef, coche: co, horas: hor, vacaciones: vac, comunicados: com || [],
+    hoy: t.desde, hasta: t.hasta, mes: d, efectivo: ef, coche: co, horas: hor, vacaciones: vac, comunicados: com || [],
     proximo: t.dias.find(d => d.trabaja) || null,
     hayPlan: t.dias.some(d => !d.sinPlan),
     evento: t.evento,
@@ -379,7 +456,7 @@ async function inicio(persona) {
 }
 
 module.exports = {
-  pedirCodigo, entrar, quienEs, salir, inicio, turnos, semanas, dinero, efectivo, vacacionesDe,
+  pedirCodigo, entrar, quienEs, salir, inicio, turnos, semanas, mes, efectivo, vacacionesDe, vacacionesPagina,
   SESION_DIAS, COOKIE_DIAS,
   // Para el comprobador.
   _normalizarDni: normalizarDni, _ocultarEmail: ocultarEmail, _pilaDe: pilaDe, _correoDelCodigo: correoDelCodigo, _enDosColumnas: enDosColumnas,
