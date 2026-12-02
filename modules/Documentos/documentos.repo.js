@@ -244,6 +244,39 @@ async function actualizar(id, { fechaEmision, fechaCaduca, notas }, { usuarioId 
   });
 }
 
+/**
+ * Cambia el TIPO de un documento ya subido (02/12/2026): el que se subió como
+ * «carné» y era el NIE. Si el documento está vigente y su dueño ya tenía otro
+ * vigente de ese tipo, aquel pasa al historial, como al subir uno nuevo: solo
+ * hay uno vigente por tipo (uq_doc_cond_tipo_vigente). Queda en la auditoría.
+ * Devuelve la fila nueva y el id del que se sustituyó, si lo hubo.
+ */
+async function cambiarTipo(id, tipo, { usuarioId } = {}) {
+  return db.transaccion(async cli => {
+    const antes = (await cli.query('SELECT * FROM documento WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!antes) throw new Error('Ese documento no existe');
+    if (antes.tipo === tipo) return { documento: antes, sustituido: null };
+    const col = antes.conductor_id ? 'conductor_id' : 'vehiculo_id';
+    let sustituido = null;
+    if (antes.vigente) {
+      const otro = (await cli.query(
+        `SELECT id FROM documento WHERE ${col} = $1 AND tipo = $2 AND vigente AND id <> $3`,
+        [antes[col], tipo, id])).rows[0];
+      if (otro) {
+        await cli.query('UPDATE documento SET vigente = FALSE WHERE id = $1', [otro.id]);
+        sustituido = Number(otro.id);
+      }
+    }
+    await cli.query('UPDATE documento SET tipo = $2 WHERE id = $1', [id, tipo]);
+    const ahora = (await cli.query('SELECT * FROM documento WHERE id = $1', [id])).rows[0];
+    await audit.registrar({
+      tabla: 'documento', id, antes, ahora, usuarioId, cli,
+      ignorar: ['subido_at', 'externo_id', 'enlace'],
+    });
+    return { documento: ahora, sustituido };
+  });
+}
+
 /** Trae los bytes para servirlos. La base dice dónde están; el almacén los da. */
 async function descargar(id) {
   const doc = (await db.consulta('SELECT * FROM documento WHERE id = $1', [id])).rows[0];
@@ -256,6 +289,6 @@ async function descargar(id) {
 
 module.exports = {
   tipos, listar, faltantes, faltantesDeVarios, porVencer,
-  subir, retirar, actualizar, descargar,
+  subir, retirar, actualizar, cambiarTipo, descargar,
   carpetaDe, ALMACEN,
 };

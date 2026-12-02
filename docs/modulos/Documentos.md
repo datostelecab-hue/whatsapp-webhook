@@ -44,6 +44,7 @@ Desde fuera se entra por `documentos.service`, nunca por `documentos.repo` — v
 |---|---|
 | Plantilla (`modules/Conductores/plantilla.service.js`) | los documentos de la ficha del conductor |
 | Selección (`modules/Seleccion/seleccion.service.js`) | los papeles del candidato y su ficha en PDF |
+| Plantilla de Barcelona (`modules/Barcelona/plantilla.service.js`) | los documentos de sus fichas, la foto, las fechas del carné y corregir qué es un documento |
 | su propio controlador | la API genérica |
 
 ## La API
@@ -75,6 +76,10 @@ Hoy **no las llama ninguna vista del proyecto**. Se dejan porque una ruta puede 
 Las credenciales viven **solo** en variables de entorno: `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_OAUTH_REFRESH_TOKEN` y, opcionalmente, `GOOGLE_OAUTH_REDIRECT` (si no está, la URI de redirección se deduce de la propia petición, respetando el protocolo que pone el proxy delante).
 
 `GET /documentos/api/estado` dice si la cuenta está conectada: lo pregunta la pantalla de ajustes para saber si puede ofrecer el botón de subir o hay que conectar antes.
+
+## Cambiar qué es un documento (02/12/2026)
+
+`cambiarTipo(id, tipo, quien)`: el que se subió como «carné» y era el NIE. Si está vigente y su dueño ya tenía otro vigente de ese tipo, aquel pasa al historial, como al subir uno nuevo (solo hay uno vigente por tipo, `uq_doc_cond_tipo_vigente`). Todo en una transacción, con su apunte en la auditoría. Lo usa la Plantilla de Barcelona («Corregir» en sus documentos); la API genérica sigue corrigiendo solo fechas y notas.
 
 ## Las fechas del carné (24/09/2026)
 

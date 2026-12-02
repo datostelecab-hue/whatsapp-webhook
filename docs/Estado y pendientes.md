@@ -29,6 +29,7 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
   - un teléfono distinto del de la ficha.
 - **Después, «Subir documentos»** con los 34 ficheros de `Scripts de análisis/altas-barcelona/documentos-para-subir/`. Casan por el DNI, así que va **después** del Excel ([[Barcelona]], «Los documentos de la ficha»).
 - **Las fechas por confirmar** (79 después del Excel) son de BOLT: las confirma o corrige RR. HH. desde la ficha. Lo mismo con los datos que faltan: de las 72 fichas que solo salieron de BOLT se tiene el nombre, el teléfono y el correo.
+- **Las fichas ya reciben datos como las de Madrid** (02/12/2026): qué le falta a cada una (columna, tarjeta y filtro; la regla de Madrid sin el legajo), las fechas del carné en «Datos personales», corregir un documento, la foto, la ficha de alta en PDF, «Pasar a propia», el historial de cambios y el Excel de la lista con los datos personales ([[Barcelona]], «Las fichas, como las de Madrid»). Siguen fuera: vacaciones, ausencias, nómina, gestoría (y con ella el legajo) y el expediente de RR. HH.
 - **Fase 2 hecha: Selección y ETT de Barcelona** (db/320, aplicada el 02/12/2026 a las 13:07). En /barcelona/seleccion y /barcelona/ett, con las llaves de Madrid ([[Barcelona]], «Selección y ETT»).
 - **Quien tuvo ficha en Madrid no entra por la Selección de Barcelona**: se le dice que es de Madrid. Darle un contrato de Barcelona a una ficha de Madrid todavía no tiene pantalla.
 - Fuera, por ahora: nóminas, gestoría y portal de Barcelona.

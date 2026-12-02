@@ -6,8 +6,13 @@
 // personal es de RR. HH.: Tráfico lo ve y no lo toca.
 //
 // Sus documentos (02/12/2026): el bloque «Documentos» de la ficha (ver, subir,
-// retirar) y, en la lista, «Subir documentos» para muchos de una vez: cada
-// fichero dice en su nombre el DNI o NIE de su dueño y qué es.
+// corregir, retirar) y, en la lista, «Subir documentos» para muchos de una vez:
+// cada fichero dice en su nombre el DNI o NIE de su dueño y qué es.
+//
+// Como las de Madrid (02/12/2026): qué le falta a cada ficha (la regla de
+// Madrid, con su tarjeta y su filtro), la foto, las fechas del carné en «Datos
+// personales», la ficha de alta en PDF, «Pasar a propia», el historial de
+// cambios y un Excel de la lista con los datos personales.
 
 (function () {
   const { rol: ROL } = Casa.datos();
@@ -58,6 +63,7 @@
       const alta = filas.filter(f => f.situacion === 'alta');
       const porConfirmar = filas.filter(f => f.fechas_de_bolt).length;
       const sinBolt = alta.filter(f => !f.driver_uuid).length;
+      const conHuecos = filas.filter(f => activa(f) && (f.faltan || []).length).length;
       return [
         { valor: alta.length, etiqueta: 'de alta', tono: 'gold', filtro: { id: 'situacion', valor: 'alta' } },
         { valor: alta.filter(f => f.tipo === 'propia').length, etiqueta: 'plantilla propia', filtro: { id: 'contrato', valor: 'propia' } },
@@ -66,6 +72,7 @@
         { valor: filas.filter(f => f.situacion === 'baja').length, etiqueta: 'de baja', filtro: { id: 'situacion', valor: 'baja' } },
         { valor: porConfirmar, etiqueta: 'con fechas por confirmar', tono: porConfirmar ? 'warn' : undefined, filtro: { id: 'fechas', valor: 'bolt' } },
         ...(sinBolt ? [{ valor: sinBolt, etiqueta: 'de alta sin cuenta de BOLT', tono: 'warn', filtro: { id: 'bolt', valor: 'sin' } }] : []),
+        ...(conHuecos ? [{ valor: conHuecos, etiqueta: 'fichas con huecos', tono: 'warn', filtro: { id: 'ficha', valor: 'incompleta' } }] : []),
       ];
     },
 
@@ -92,6 +99,10 @@
       { id: 'plaza', etiqueta: 'Planificador', textoTodos: 'Con o sin plaza',
         opciones: () => [{ valor: 'con', texto: 'Con plaza' }, { valor: 'sin', texto: 'Sin plaza' }],
         pasa: (f, v) => (v === 'sin' ? !f.plaza_clase : !!f.plaza_clase) },
+      // Lo que le falta (la regla de Madrid): solo a quien está de alta o por empezar.
+      { id: 'ficha', etiqueta: 'Ficha', textoTodos: 'Completa o no',
+        opciones: () => [{ valor: 'incompleta', texto: 'Con huecos' }, { valor: 'completa', texto: 'Completa' }],
+        pasa: (f, v) => (v === 'incompleta' ? (f.faltan || []).length > 0 : activa(f) && !(f.faltan || []).length) },
     ],
 
     acciones: RRHH ? [
@@ -119,12 +130,38 @@
         pinta: (v, f) => (f.driver_uuid
           ? `${esc(boltEstado(f.bolt_estado))}${f.bolt_ultimo ? `<span class="block text-telecab-muted tabular-nums">visto el ${esc(dmy(f.bolt_ultimo))}</span>` : ''}${f.cuentas > 1 ? `<span class="block text-telecab-muted">${f.cuentas} cuentas</span>` : ''}`
           : `<span class="text-telecab-muted">Sin cuenta</span>`) },
+      // Qué le falta: el número, y al pasar por encima, qué es.
+      { titulo: 'Ficha', valor: f => (f.faltan || []).length, clase: 'text-center whitespace-nowrap', exportar: false,
+        pinta: (v, f) => (!activa(f) ? ''
+          : !(f.faltan || []).length ? '<i class="fa-solid fa-circle-check text-telecab-green" title="Completa" aria-label="Completa"></i>'
+            : `<span class="text-telecab-warn" title="Le falta: ${esc(f.faltan.join(', '))}"><i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i> ${f.faltan.length}</span>`) },
+      // SOLO EN EL EXCEL: los datos personales, para completar las fichas
+      // mirando una hoja (02/12/2026). El IBAN no viaja nunca.
+      { titulo: 'DNI o NIE', soloExcel: true, valor: f => f.dni_nie || '' },
+      { titulo: 'Nº de la Seguridad Social', soloExcel: true, valor: f => f.naf || '' },
+      { titulo: 'Nombre en la Seguridad Social', soloExcel: true, valor: f => f.nombre_ss || '' },
+      { titulo: 'Fecha de nacimiento', soloExcel: true, valor: f => dmy(f.fecha_nacimiento) },
+      { titulo: 'Sexo', soloExcel: true, valor: f => f.sexo || '' },
+      { titulo: 'Nacionalidad', soloExcel: true, valor: f => f.nacionalidad || '' },
+      { titulo: 'Correo electrónico', soloExcel: true, valor: f => f.email || '' },
+      { titulo: 'Dirección', soloExcel: true, valor: f => f.direccion || 'Sin dirección en plantilla' },
+      { titulo: 'Código postal', soloExcel: true, valor: f => f.codigo_postal || '' },
+      { titulo: 'Localidad', soloExcel: true, valor: f => f.localidad || '' },
+      { titulo: 'Provincia', soloExcel: true, valor: f => f.provincia || '' },
+      { titulo: 'Teléfono de emergencia', soloExcel: true, valor: f => f.tel_emergencia || '' },
+      { titulo: 'Le falta', soloExcel: true, valor: f => (activa(f) ? (f.faltan || []).join(', ') : '') },
     ],
 
     detalle: {
       origen: id => `${BASE}/api/ficha/${encodeURIComponent(id)}`,
       titulo: d => d.nombre_completo,
       subtitulo: d => [d.nombre_legal !== d.nombre_completo ? d.nombre_legal : '', d.telefono].filter(Boolean).join(' · '),
+      // La foto, la de Madrid (FotoPersona): con la cámara, quien cambia sus datos.
+      avatar: (d, hueco) => {
+        if (!window.FotoPersona || !hueco) return;
+        FotoPersona.pintar(hueco, { url: `${BASE}/api/conductor/${encodeURIComponent(d.id)}/foto`, fotoId: d.foto_id || null,
+          nombre: d.nombre_completo, puede: !!d.puede.datos, alGuardar: id => { d.foto_id = id; } });
+      },
       acciones: [
         { texto: 'Dar de baja', icono: 'fa-user-minus', visible: d => d.puede.rrhh && !!d.contrato && (d.situacion === 'alta' || d.situacion === 'por_empezar') && !d.baja_programada,
           onClick: (d, l) => baja(d, l) },
@@ -135,6 +172,13 @@
         { texto: 'Teléfono', icono: 'fa-phone', visible: d => d.puede.datos, onClick: (d, l) => telefono(d, l) },
         { texto: 'Enlazar cuenta de BOLT', icono: 'fa-link', visible: d => d.puede.rrhh, onClick: (d, l) => enlazar(d, l) },
         { texto: 'Subir documento', icono: 'fa-file-arrow-up', visible: d => d.puede.rrhh, onClick: d => subirUno(d) },
+        { texto: 'Pasar a propia', icono: 'fa-arrow-right-arrow-left', visible: d => !!d.puede.aPropia, onClick: (d, l) => aPropia(d, l) },
+        // La ficha de alta: «Generar» o «Rehacer» (el texto de una acción es fijo).
+        ...['Generar', 'Rehacer'].map(verbo => ({ texto: `${verbo} la ficha de alta`, icono: 'fa-file-pdf',
+          visible: d => !!d.puede.datos && Array.isArray(d.para_ficha_alta) && !!d.tiene_ficha_alta === (verbo === 'Rehacer'),
+          activa: d => !faltaFicha(d).length,
+          ayuda: d => (faltaFicha(d).length ? `Le falta: ${faltaFicha(d).join(', ')}` : 'Se guarda en sus documentos'),
+          onClick: (d, l) => fichaAlta(d, l) })),
       ],
       bloques: [
         { titulo: 'Su contrato en Barcelona', icono: 'fa-file-signature', campos: [
@@ -153,6 +197,9 @@
           { etiqueta: 'Por qué «por confirmar»', visible: d => !!(d.contrato && d.contrato.fechas_de_bolt), ancho: 'sm:col-span-2',
             valor: () => 'Estas fechas las sacó el ERP de BOLT y del planificador al crear las fichas, no de un contrato. Corrígelas o confírmalas en «Sus contratos», o sube el Excel de altas.' },
         ] },
+        // Qué le falta: la regla de Madrid y lo que pide su ficha de alta.
+        { titulo: 'Qué le falta', icono: 'fa-list-check',
+          visible: d => activa(d) || (d.faltan || []).length > 0, pinta: (d, hueco) => pintarHuecos(d, hueco) },
         { titulo: 'Sus contratos', icono: 'fa-clock-rotate-left', visible: d => d.contratos.length > 0, pinta: (d, hueco) => {
           hueco.className = 'p-5 text-sm';
           hueco.innerHTML = `<ul class="space-y-3">${d.contratos.map(c => `
@@ -209,6 +256,8 @@
         ] },
         // Sus papeles: DNI, carné, cuenta, vida laboral… (02/12/2026).
         { titulo: 'Documentos', icono: 'fa-folder-open', pinta: (d, hueco) => pintarDocumentos(d, hueco) },
+        // Lo que se le ha cambiado, del libro de auditoría.
+        { titulo: 'Historial de cambios', icono: 'fa-book', pinta: (d, hueco) => pintarHistorial(d, hueco) },
         { titulo: 'En Madrid', icono: 'fa-building', visible: d => d.madrid.length > 0, pinta: (d, hueco) => {
           hueco.className = 'p-5 text-sm';
           hueco.innerHTML = `<ul class="space-y-1">${d.madrid.map(p => `<li>${esc(p.tipo === 'ett' ? `ETT ${p.ett_nombre || ''}` : 'Propia')} · ${esc(dmy(p.alta))} → ${p.baja ? esc(dmy(p.baja)) : 'sigue'}${p.causa_baja ? ` · ${esc(CAUSAS[p.causa_baja] || p.causa_baja)}` : ''}</li>`).join('')}</ul>`;
@@ -216,6 +265,55 @@
       ],
     },
   });
+
+  // ── Qué le falta y su historial ───────────────────────────────────────────
+
+  // Lo que le falta a su ficha de alta, sin la fecha de inicio: esa se elige al generarla.
+  const faltaFicha = d => (d.para_ficha_alta || []).filter(x => x !== 'Fecha de inicio');
+  const lista = xs => `<ul class="list-disc pl-5 space-y-0.5">${xs.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
+
+  function pintarHuecos(d, hueco) {
+    hueco.className = 'p-5 text-sm space-y-4';
+    const huecos = d.faltan || [];
+    const ficha = faltaFicha(d);
+    const partes = [`<div><h4 class="text-xs font-semibold text-telecab-muted mb-1.5">Para estar completa</h4>
+      ${huecos.length ? lista(huecos) : '<p class="text-telecab-green"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nada: está completa.</p>'}
+      <p class="text-xs text-telecab-muted mt-1.5">La misma regla que la Plantilla de Madrid (sin el legajo: la gestoría de Barcelona aún no está en el ERP).</p></div>`];
+    if (Array.isArray(d.para_ficha_alta)) {
+      partes.push(`<div><h4 class="text-xs font-semibold text-telecab-muted mb-1.5">Para generar su ficha de alta</h4>
+        ${ficha.length ? lista(ficha) : `<p class="text-telecab-green"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> Nada: ${d.tiene_ficha_alta ? 'ya la tiene en sus documentos y se puede rehacer' : 'se puede generar'}.</p>`}</div>`);
+    }
+    if (d.puede.datos && (huecos.length || ficha.length)) {
+      partes.push('<p class="text-xs text-telecab-muted">Los datos, en «Datos personales» (también las fechas del carné); los papeles, en «Subir documento» o, muchos a la vez, en «Subir documentos» de la lista.</p>');
+    }
+    hueco.innerHTML = partes.join('');
+  }
+
+  async function pintarHistorial(d, hueco) {
+    hueco.className = 'p-5 text-sm';
+    hueco.innerHTML = '<p class="text-telecab-muted">Cargando…</p>';
+    let r;
+    try { r = await Api.get(`${BASE}/api/conductor/${encodeURIComponent(d.id)}/historial`); }
+    catch (e) { hueco.innerHTML = `<p class="text-telecab-red">${esc(e.message)}</p>`; return; }
+    const filas = (r && r.cambios) || [];
+    if (!filas.length) { hueco.innerHTML = '<p class="text-telecab-muted">Sin cambios apuntados.</p>'; return; }
+    const v = x => (/^\d{4}-\d{2}-\d{2}$/.test(String(x)) ? dmy(x) : String(x));
+    const fila = x => `<li class="py-2">
+        <p><span class="font-semibold">${esc(x.que)}</span>
+          <span class="text-xs text-telecab-muted tabular-nums"> · ${esc(dmyh(x.en))} · ${esc(x.quien)}</span></p>
+        ${x.cambios.length ? `<ul class="text-xs mt-0.5 space-y-0.5">${x.cambios.map(c => `<li><span class="text-telecab-muted">${esc(c.campo)}:</span> ${c.antes ? `<s class="text-telecab-muted">${esc(v(c.antes))}</s> → ` : ''}${c.despues ? esc(v(c.despues)) : '<span class="text-telecab-muted">(vacío)</span>'}</li>`).join('')}</ul>` : ''}
+        ${x.motivo ? `<p class="text-xs text-telecab-muted">${esc(x.motivo)}</p>` : ''}
+      </li>`;
+    const PRIMEROS = 15;
+    const pintar = todos => {
+      const ver = todos ? filas : filas.slice(0, PRIMEROS);
+      hueco.innerHTML = `<ul class="divide-y divide-telecab-border">${ver.map(fila).join('')}</ul>${!todos && filas.length > PRIMEROS
+        ? `<button type="button" class="tc-boton tc-boton--chico mt-3" data-todos>Ver los ${filas.length - PRIMEROS} anteriores</button>` : ''}`;
+      const b = hueco.querySelector('[data-todos]');
+      if (b) b.addEventListener('click', () => pintar(true));
+    };
+    pintar(false);
+  }
 
   // ── Los formularios ──────────────────────────────────────────────────────
 
@@ -296,6 +394,35 @@
     if (ok && await api(`${BASE}/api/contrato/${c.id}`, 'POST', {}, 'No se han podido confirmar')) {
       Dialogo.hecho('Fechas confirmadas'); await LST.recargar(); LST.abrir(d.id);
     }
+  }
+
+  async function fichaAlta(d, lst) {
+    const k = d.contrato && (!d.contrato.baja || d.contrato.baja >= HOY) ? d.contrato : null;
+    const ett = k && k.tipo === 'ett';
+    const v = await Dialogo.formulario(d.tiene_ficha_alta ? 'Rehacer la ficha de alta' : 'Generar la ficha de alta', [
+      { id: 'fechaInicio', etiqueta: 'Fecha de alta', tipo: 'fecha', obligatorio: true, valor: dmy((k && k.alta) || HOY),
+        ayuda: ett ? 'Es la de su paso a plantilla propia: solo va en la ficha.'
+          : k ? 'La de su contrato. Si la cambias, cambia también en su contrato y queda confirmada.' : 'Sin contrato abierto, solo va en la ficha.' },
+    ], { textoBoton: d.tiene_ficha_alta ? 'Rehacer' : 'Generar',
+      nota: 'La ficha de Barcelona: sin centro de trabajo, con su localidad y 1.500 € brutos al mes con 40 h. Lleva dentro sus papeles y se guarda en sus documentos.' });
+    if (!v) return;
+    const r = await api(`${BASE}/api/conductor/${d.id}/ficha-alta`, 'POST', v, 'No se ha podido generar la ficha');
+    if (!r) return;
+    await lst.recargar(); lst.abrir(d.id);
+    Dialogo.aviso({ titulo: 'Ficha de alta generada',
+      html: `<p class="text-sm">Guardada en sus documentos${r.adjuntos ? `, con ${esc(r.adjuntos)} ${r.adjuntos === 1 ? 'papel' : 'papeles'} dentro` : ''}.${r.altaCambiada ? ` Su alta pasa del ${esc(dmy(r.altaCambiada.antes))} al ${esc(dmy(r.altaCambiada.ahora))}.` : ''}</p>
+        ${r.docId ? `<p class="mt-3"><a class="tc-boton" href="${BASE}/api/documento/${encodeURIComponent(r.docId)}/descargar" target="_blank" rel="noopener">Abrir la ficha</a></p>` : ''}` });
+  }
+
+  async function aPropia(d, lst) {
+    const v = await Dialogo.formulario(`Pasar a ${d.nombre_completo} a plantilla propia`, [
+      { id: 'desde', etiqueta: 'Primer día de plantilla propia', tipo: 'fecha', obligatorio: true, valor: dmy(HOY) },
+      { id: 'jornadaHoras', etiqueta: 'Jornada (horas a la semana)', tipo: 'texto', valor: d.contrato && d.contrato.jornada_horas ? String(d.contrato.jornada_horas) : '', marcador: '40' },
+    ], { textoBoton: 'Pasar a propia',
+      nota: 'El contrato de la ETT acaba la víspera («Fin de contrato · Pasa a plantilla propia») y el propio empieza ese día. Como en Madrid, antes tiene que estar su expediente completo: si falta algo, se dice qué.' });
+    if (!v) return;
+    const r = await api(`${BASE}/api/conductor/${d.id}/a-propia`, 'POST', v, 'No se ha podido pasar a propia');
+    if (r) { Dialogo.hecho(`De plantilla propia desde el ${dmy(r.desde)}`); await lst.recargar(); lst.abrir(d.id); }
   }
 
   let CAMPOS_FICHA = null;
@@ -388,11 +515,14 @@
         <div class="flex-1 min-w-0">
           <p class="font-semibold">${esc(x.tipo_etiqueta || x.tipo)}</p>
           <p class="text-xs text-telecab-muted truncate" title="${esc(x.nombre_archivo || '')}">${esc(x.nombre_archivo || '')}</p>
-          <p class="text-xs text-telecab-muted">Subido el ${esc(dmyh(String(x.subido_at || '').replace('T', ' ')))}${x.subido_nombre ? ` por ${esc(x.subido_nombre)}` : ''}${x.fecha_caduca ? ` · caduca el ${esc(dmy(String(x.fecha_caduca).slice(0, 10)))}` : ''}</p>
+          <p class="text-xs text-telecab-muted">Subido el ${esc(dmyh(x.subido_at))}${x.subido_nombre ? ` por ${esc(x.subido_nombre)}` : ''}${x.fecha_emision ? ` · expedido el ${esc(dmy(x.fecha_emision))}` : ''}${x.fecha_caduca ? ` · caduca el ${esc(dmy(x.fecha_caduca))}` : ''}</p>
         </div>
         <a class="tc-boton tc-boton--chico" href="${BASE}/api/documento/${encodeURIComponent(x.id)}/descargar" target="_blank" rel="noopener">Ver</a>
-        ${d.puede.rrhh ? `<button type="button" class="tc-boton tc-boton--chico" data-retirar="${esc(x.id)}" aria-label="Retirar ${esc(x.tipo_etiqueta || x.tipo)}">Retirar</button>` : ''}
+        ${d.puede.rrhh ? `<button type="button" class="tc-boton tc-boton--chico" data-corregir-doc="${esc(x.id)}" aria-label="Corregir ${esc(x.tipo_etiqueta || x.tipo)}">Corregir</button>
+          <button type="button" class="tc-boton tc-boton--chico" data-retirar="${esc(x.id)}" aria-label="Retirar ${esc(x.tipo_etiqueta || x.tipo)}">Retirar</button>` : ''}
       </li>`).join('')}</ul>`;
+    hueco.querySelectorAll('[data-corregir-doc]').forEach(b => b.addEventListener('click', () =>
+      corregirDocumento(d, docs.find(x => String(x.id) === b.dataset.corregirDoc))));
     hueco.querySelectorAll('[data-retirar]').forEach(b => b.addEventListener('click', async () => {
       const ok = await Dialogo.confirmar({ titulo: 'Retirar el documento', si: 'Retirar', no: 'Volver', tono: 'aviso',
         texto: 'Deja de estar vigente en su ficha. El archivo no se borra: queda en su historial.' });
@@ -400,6 +530,27 @@
         Dialogo.hecho('Documento retirado'); await LST.recargar(); LST.abrir(d.id);
       }
     }));
+  }
+
+  /** Corrige qué es un documento ya subido y sus fechas. */
+  async function corregirDocumento(d, x) {
+    if (!x) return;
+    const tipos = await tiposDocumento();
+    const v = await Dialogo.formulario(`Corregir: ${x.tipo_etiqueta || x.tipo}`, [
+      { id: 'tipo', etiqueta: 'Qué es', tipo: 'lista', obligatorio: true, valor: x.tipo,
+        opciones: tipos.map(t => ({ valor: t.codigo, texto: t.etiqueta })), buscador: { marcador: 'Buscar el tipo…', tope: 16 } },
+      { id: 'fechaEmision', etiqueta: 'Fecha de expedición', tipo: 'fecha', valor: dmy(x.fecha_emision) },
+      { id: 'fechaCaduca', etiqueta: 'Fecha de caducidad', tipo: 'fecha', valor: dmy(x.fecha_caduca) },
+    ], { textoBoton: 'Guardar', nota: 'Si pasa a ser de un tipo del que ya tenía otro, aquel queda en su historial. Las fechas se cambian; no se borran desde aquí.' });
+    if (!v) return;
+    const cuerpo = {};
+    if (v.tipo && v.tipo !== x.tipo) cuerpo.tipo = v.tipo;
+    if (v.fechaEmision && v.fechaEmision !== (x.fecha_emision || '')) cuerpo.fechaEmision = v.fechaEmision;
+    if (v.fechaCaduca && v.fechaCaduca !== (x.fecha_caduca || '')) cuerpo.fechaCaduca = v.fechaCaduca;
+    if (!Object.keys(cuerpo).length) return;
+    if (await api(`${BASE}/api/documento/${encodeURIComponent(x.id)}`, 'PUT', cuerpo, 'No se ha podido corregir')) {
+      Dialogo.hecho('Documento corregido'); await LST.recargar(); LST.abrir(d.id);
+    }
   }
 
   /** Un documento a la ficha que se está viendo. */

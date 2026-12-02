@@ -83,7 +83,19 @@ async function lista(sede = SEDE) {
             SELECT DISTINCT ON (l.conductor_id) l.conductor_id, p.clase, p.matricula, p.turno, p.cuadrante, p.desde
               FROM (${PLAZAS}) p JOIN sede_conductor_bolt l ON l.driver_uuid = p.driver_uuid AND l.sede = $1
              WHERE p.hasta IS NULL OR p.hasta >= ${HOY}
-             ORDER BY l.conductor_id, (p.desde <= ${HOY}) DESC, p.desde)
+             ORDER BY l.conductor_id, (p.desde <= ${HOY}) DESC, p.desde),
+          -- Las plazas de HOY (dos a la vez casi siempre es un error, como en Madrid).
+          nplazas AS (
+            SELECT l.conductor_id, count(*)::int AS n
+              FROM (${PLAZAS}) p JOIN sede_conductor_bolt l ON l.driver_uuid = p.driver_uuid AND l.sede = $1
+             WHERE p.desde <= ${HOY} AND (p.hasta IS NULL OR p.hasta >= ${HOY})
+             GROUP BY 1),
+          -- Los papeles obligatorios que le faltan: la definición de siempre
+          -- (v_documento_falta_persona), que vale para cualquier persona.
+          docs AS (
+            SELECT f.conductor_id, array_agg(f.etiqueta ORDER BY f.etiqueta) AS faltan
+              FROM v_documento_falta_persona f WHERE f.conductor_id IN (SELECT id FROM gente)
+             GROUP BY 1)
      SELECT c.id, ${NOMBRE} AS nombre, ${NOMBRE_LEGAL} AS nombre_legal, c.sede AS sede_ficha, c.dni_nie,
             t.e164 AS telefono,
             k.id AS contrato_id, k.tipo, k.ett_nombre, ${FECHA('k.alta')} AS alta, ${FECHA('k.baja')} AS baja,
@@ -97,13 +109,22 @@ async function lista(sede = SEDE) {
             cu.driver_uuid, cu.externo_nombre AS bolt_nombre, cu.estado_externo AS bolt_estado,
             to_char(cu.ultimo AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD') AS bolt_ultimo, COALESCE(cu.n, 0) AS cuentas,
             p.clase AS plaza_clase, p.matricula AS plaza_matricula, p.turno AS plaza_turno, p.cuadrante AS plaza_cuadrante,
-            ${FECHA('p.desde')} AS plaza_desde
+            ${FECHA('p.desde')} AS plaza_desde, COALESCE(np.n, 0) AS plazas_hoy,
+            -- Lo que pide la ficha (para «Qué le falta») y lo que lleva el Excel
+            -- de la lista. Como en Madrid: el DNI, el NAF y la dirección viajan
+            -- a quien ve la Plantilla; el ámbito «sensible» decide quién los
+            -- CAMBIA, no quién los ve. El IBAN no viaja nunca.
+            c.nombre_ss, c.email, c.dni_tipo, ${FECHA('c.fecha_nacimiento')} AS fecha_nacimiento, c.sexo, c.nacionalidad,
+            c.naf, c.direccion, c.codigo_postal, c.localidad, c.provincia, c.tel_emergencia,
+            d.faltan AS docs_faltan
        FROM gente g
        JOIN conductor c ON c.id = g.id
        LEFT JOIN con k ON k.conductor_id = c.id
        LEFT JOIN ncon nc ON nc.conductor_id = c.id
        LEFT JOIN cuenta cu ON cu.conductor_id = c.id
        LEFT JOIN plaza p ON p.conductor_id = c.id
+       LEFT JOIN nplazas np ON np.conductor_id = c.id
+       LEFT JOIN docs d ON d.conductor_id = c.id
        LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
       ORDER BY (k.id IS NOT NULL AND (k.baja IS NULL OR k.baja >= ${HOY})) DESC, ${NOMBRE}`, [sede]);
   return r.rows;
@@ -301,6 +322,7 @@ async function duenoDocumento(docId, sede = SEDE) {
   if (!/^\d+$/.test(String(docId || ''))) return null;
   const r = await db.consulta(
     `SELECT d.id, d.conductor_id, d.tipo, d.vigente,
+            ${FECHA('d.fecha_emision')} AS fecha_emision, ${FECHA('d.fecha_caduca')} AS fecha_caduca,
             (d.conductor_id IN (${GENTE})) AS de_la_sede
        FROM documento d WHERE d.id = $2`, [sede, Number(docId)]);
   return r.rows[0] || null;
@@ -314,6 +336,61 @@ async function fichasPorDni(dni, sede = SEDE) {
     `SELECT c.id, ${NOMBRE} AS nombre FROM conductor c
       WHERE c.id IN (${GENTE}) AND upper(regexp_replace(COALESCE(c.dni_nie, ''), '[\\s.-]', '', 'g')) = $2`, [sede, limpio]);
   return r.rows;
+}
+
+/** Los papeles obligatorios que le faltan a una persona (la misma vista que la lista). */
+async function docsQueFaltan(id) {
+  const r = await db.consulta(
+    `SELECT f.etiqueta FROM v_documento_falta_persona f WHERE f.conductor_id = $1 ORDER BY f.etiqueta`, [Number(id)]);
+  return r.rows.map(x => x.etiqueta);
+}
+
+/** Cuántas plazas tiene HOY en el planificador de la sede. */
+async function plazasDeHoy(id, sede = SEDE) {
+  const r = await db.consulta(
+    `SELECT count(*)::int AS n
+       FROM (${PLAZAS}) p JOIN sede_conductor_bolt l ON l.driver_uuid = p.driver_uuid AND l.sede = $1
+      WHERE l.conductor_id = $2 AND p.desde <= ${HOY} AND (p.hasta IS NULL OR p.hasta >= ${HOY})`, [sede, Number(id)]);
+  return r.rows[0].n;
+}
+
+/**
+ * LO QUE SE HA CAMBIADO DE UNA PERSONA (02/12/2026): lo que el libro de
+ * auditoría (db/245, db/278 y db/319) apuntó de su ficha, sus teléfonos, sus
+ * documentos, sus contratos de la sede y sus cuentas de BOLT, de lo más nuevo a
+ * lo más viejo. Las filas de los contratos, los papeles y los teléfonos se
+ * buscan por su clave (el índice de `auditoria`); las cuentas de BOLT, por la
+ * persona que llevaban, porque una cuenta soltada ya no tiene fila. Y el IBAN,
+ * que el libro no guarda (va cifrado), de `cambio_campo`: solo sus cuatro
+ * últimas cifras.
+ */
+async function historial(id, sede = SEDE, limite = 300) {
+  const n = Number(id);
+  const [libro, iban] = await Promise.all([
+    db.consulta(
+      `SELECT a.id, a.tabla, a.registro, a.accion, a.cambios, a.antes, a.despues, a.motivo,
+              to_char(a.en AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS en,
+              NULLIF(btrim(COALESCE(u.nombre, '') || ' ' || COALESCE(u.apellidos, '')), '') AS quien,
+              ce.externo_nombre AS bolt_nombre
+         FROM auditoria a
+         LEFT JOIN usuario u ON u.id = a.usuario_id
+         LEFT JOIN conductor_externo ce ON a.tabla = 'sede_conductor_bolt' AND ce.sistema = 'bolt' AND ce.externo_id = a.registro
+        WHERE (a.tabla = 'conductor' AND a.registro = $4)
+           OR (a.tabla = 'conductor_telefono' AND a.registro IN (SELECT id::text FROM conductor_telefono WHERE conductor_id = $1))
+           OR (a.tabla = 'documento' AND a.registro IN (SELECT id::text FROM documento WHERE conductor_id = $1))
+           OR (a.tabla = 'sede_contrato' AND a.registro IN (SELECT id::text FROM sede_contrato WHERE conductor_id = $1 AND sede = $2))
+           OR (a.tabla = 'sede_conductor_bolt' AND COALESCE(a.despues, a.antes) ->> 'conductor_id' = $4)
+        ORDER BY a.en DESC, a.id DESC
+        LIMIT $3`, [n, sede, limite, String(n)]),
+    db.consulta(
+      `SELECT c.valor_antes, c.valor_ahora,
+              to_char(c.cambiado_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS en,
+              NULLIF(btrim(COALESCE(u.nombre, '') || ' ' || COALESCE(u.apellidos, '')), '') AS quien
+         FROM cambio_campo c LEFT JOIN usuario u ON u.id = c.usuario_id
+        WHERE c.tabla = 'conductor' AND c.registro_id = $1 AND c.campo = 'iban'
+        ORDER BY c.cambiado_at DESC LIMIT 50`, [n]),
+  ]);
+  return { libro: libro.rows, iban: iban.rows };
 }
 
 // ── ESCRITURA ──────────────────────────────────────────────────────────────
@@ -438,7 +515,7 @@ async function todosLosChoques() {
 }
 
 module.exports = {
-  porTelefono, duenoDocumento, fichasPorDni,
+  porTelefono, duenoDocumento, fichasPorDni, docsQueFaltan, plazasDeHoy, historial,
   SEDE, hayTablas,
   lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
   cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,

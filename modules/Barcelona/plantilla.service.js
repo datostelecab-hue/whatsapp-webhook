@@ -101,8 +101,44 @@ async function laPersona(id) {
 async function lista(quien) {
   const puede = { rrhh: esRRHH(quien) };
   if (!await repo.hayTablas()) return { filas: [], sinTabla: true, causas: CAUSAS, puede };
-  return { filas: await repo.lista(), causas: CAUSAS, ett: ETT_DE_SIEMPRE, puede, hoy: hoy() };
+  const filas = (await repo.lista()).map(f => ({ ...f, faltan: huecosDe(f) }));
+  return { filas, causas: CAUSAS, ett: ETT_DE_SIEMPRE, puede, hoy: hoy() };
 }
+
+// ── QUÉ LE FALTA A CADA FICHA, COMO EN MADRID (02/12/2026) ─────────────────
+// Camilo: «Deja a todos con los datos que faltan (…) que luego podamos editar
+// la fecha de alta, las fichas, documentos y datos que falten». Para ir
+// completándolas hay que ver qué le falta a cada una, y la regla es LA DE
+// MADRID (`conductores.repo.faltantesDe`), no una copia: cuenta de BOLT (y
+// activa), teléfono, dos plazas a la vez, DNI, y a la plantilla propia el
+// nombre de la Seguridad Social y el correo; más los papeles obligatorios
+// (v_documento_falta_persona). El legajo no se pide: la gestoría de Barcelona
+// todavía no está en el ERP. A quien ya no está no se le exige nada.
+const BOLT_ESTADO = { blocked: 'bloqueada', suspended: 'suspendida', deactivated: 'desactivada', inactive: 'inactiva', no_vista: 'que BOLT ya no da' };
+function huecosDe(f) {
+  return con.faltantesDe({
+    empleo_vigente: f.situacion === 'alta' || f.situacion === 'por_empezar',
+    bolt_id: f.driver_uuid || null, bolt_estado: f.bolt_estado || null,
+    telefono: f.telefono, plazas_abiertas: f.plazas_hoy || 0, dni_nie: f.dni_nie,
+    empleo_tipo: f.tipo, nombre_ss: f.nombre_ss, email: f.email,
+    docs_faltan: f.docs_faltan || [],
+  }).map(x => x.replace(/^cuenta de BOLT (\w+)$/, (m, e) => `cuenta de BOLT ${BOLT_ESTADO[e] || e}`));
+}
+
+const documentosSvc = () => require('../Documentos/documentos.service');
+const seleccion = () => require('../Seleccion/seleccion.service');
+
+/** Un DATE de la base a AAAA-MM-DD (nunca toISOString: en Madrid da el día anterior). */
+const isoDe = v => {
+  if (!v) return null;
+  if (v instanceof Date) {
+    const p = n => String(n).padStart(2, '0');
+    return `${v.getFullYear()}-${p(v.getMonth() + 1)}-${p(v.getDate())}`;
+  }
+  return String(v).slice(0, 10);
+};
+/** Un instante, en hora de Madrid: AAAA-MM-DD HH:MM. */
+const enMadrid = v => (v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'Europe/Madrid' }).slice(0, 16) : null);
 
 // Lo que viaja a la pantalla de la ficha: los campos de siempre y nada más (ni
 // el IBAN cifrado, ni el PIN de la gasolinera).
@@ -110,14 +146,29 @@ const DE_LA_FICHA = ['id', 'sede', 'nombre_completo', 'nombre_legal', 'nombre_bo
 
 async function ficha(id, quien) {
   const p = await laPersona(id);
-  const [contratos, cuentas, plazas, madrid] = await Promise.all([
+  const deAqui = p.sede === SEDE;
+  const [contratos, cuentas, plazas, madrid, docsFaltan, plazasHoy, papeles, paraFichaAlta] = await Promise.all([
     repo.contratos(id), repo.cuentasDe(id), repo.plazasDe(id), p.tuvo_madrid ? repo.periodosMadrid(id) : [],
+    repo.docsQueFaltan(id), repo.plazasDeHoy(id),
+    documentosSvc().listar('conductor', Number(id)).catch(() => []),
+    // Lo que le falta a su ficha de alta, ANTES de pulsar el botón. La de una
+    // ficha de Madrid se genera allí.
+    deAqui ? seleccion().faltaParaFichaDeConductor(Number(id)).catch(e => {
+      console.error(`⚠️  [PLANTILLA BCN] ficha de alta de ${id}: ${e.message}`);
+      return null;
+    }) : null,
   ]);
   const out = {};
   for (const k of [...DE_LA_FICHA, ...Object.keys(con.CAMPOS)]) out[k] = p[k] === undefined ? null : p[k];
   const h = hoy();
   const manda = contratos.find(c => c.vigente) || contratos.find(c => c.alta > h) || contratos[0] || null;
   const situacion = !manda ? 'sin_contrato' : manda.alta > h ? 'por_empezar' : manda.baja && manda.baja < h ? 'baja' : 'alta';
+  // Su cuenta de BOLT para los huecos: la última que se vio, como en la lista.
+  const cuenta = [...cuentas].sort((a, b) => String(b.ultimo || '').localeCompare(String(a.ultimo || '')))[0] || null;
+  const vigente = papeles.filter(x => x.vigente);
+  const permiso = vigente.find(x => x.tipo === 'permiso');
+  const fotoDoc = vigente.find(x => x.tipo === 'foto');
+  const abierto = manda && (!manda.baja || manda.baja >= h) ? manda : null;
   return {
     ficha: {
       ...out,
@@ -126,23 +177,30 @@ async function ficha(id, quien) {
       contrato: manda, situacion,
       baja_programada: !!(manda && manda.baja && manda.baja >= h && manda.alta <= h),
       de_madrid: p.sede !== SEDE,
-      puede: { rrhh: esRRHH(quien), datos: esRRHH(quien) && p.sede === SEDE, operativo: p.sede === SEDE },
+      // Qué le falta (la regla de Madrid) y qué le falta a su ficha de alta.
+      faltan: huecosDe({ situacion, driver_uuid: cuenta && cuenta.driver_uuid, bolt_estado: cuenta && cuenta.estado,
+        telefono: p.telefono, plazas_hoy: plazasHoy, dni_nie: p.dni_nie, tipo: manda && manda.tipo,
+        nombre_ss: p.nombre_ss, email: p.email, docs_faltan: docsFaltan }),
+      para_ficha_alta: paraFichaAlta,
+      tiene_ficha_alta: vigente.some(x => x.tipo === 'ficha_alta'),
+      // La foto va como el id de su documento: la pantalla la pide aparte.
+      foto_id: fotoDoc ? String(fotoDoc.id) : null,
+      // Las fechas del carné viven en su documento (como en Madrid).
+      carnet_expedicion: permiso ? isoDe(permiso.fecha_emision) : null,
+      carnet_caducidad: permiso ? isoDe(permiso.fecha_caduca) : null,
+      puede: { rrhh: esRRHH(quien), datos: esRRHH(quien) && p.sede === SEDE, operativo: p.sede === SEDE,
+        aPropia: esRRHH(quien) && !!(abierto && abierto.tipo === 'ett' && !abierto.baja) },
       causas: CAUSAS, ett: ETT_DE_SIEMPRE, hoy: h,
     },
   };
 }
 
-/** Los campos de la ficha que se pueden editar (los de Madrid, con el IBAN). */
-async function campos(rol) {
-  const base = await con.campos();
-  const out = {};
-  for (const [k, def] of Object.entries(base)) {
-    out[k] = def;
-    if (k === 'naf_control') out.iban = { grupo: def.grupo, etiqueta: 'IBAN / nº de cuenta', ambito: 'sensible' };
-  }
-  const editables = [...con.camposDe(rol || ''), ...(rol === 'trafico' ? [] : ['iban'])];
-  return { campos: out, editables };
-}
+/**
+ * Los campos de la ficha que se pueden editar: LOS DE MADRID, la misma función
+ * (02/12/2026), con las fechas del carné detrás del estado civil y el IBAN con
+ * la Seguridad Social. Así un campo nuevo en Madrid sale aquí sin tocar nada.
+ */
+const campos = rol => require('../Conductores/plantilla.service').campos(rol);
 
 const cuentasLibres = q => repo.cuentasLibres(q).then(cuentas => ({ cuentas }));
 
@@ -152,7 +210,16 @@ const cuentasLibres = q => repo.cuentasLibres(q).then(cuentas => ({ cuentas }));
 async function actualizar(id, campos, quien) {
   const p = await laPersona(id);
   if (p.sede !== SEDE) throw fallo('Es una ficha de Madrid: sus datos se cambian en la Plantilla de Madrid');
-  const { iban, ...resto } = campos || {};
+  const { iban, carnet_expedicion: exp, carnet_caducidad: cad, ...resto } = campos || {};
+  // LAS FECHAS DEL CARNÉ van en su documento (Documentos.prepararFechasCarne,
+  // la de Madrid). Se comprueban ANTES de guardar nada: si no valen, o no hay
+  // carné subido, el formulario entero se queda sin guardar.
+  const conValor = v => v !== undefined && v !== null && String(v).trim() !== '';
+  let fechasCarne = null;
+  if (conValor(exp) || conValor(cad)) {
+    exigeRRHH(quien, 'Las fechas del carné');
+    try { fechasCarne = await documentosSvc().prepararFechasCarne(Number(id), { expedicion: exp, caducidad: cad }); } catch (e) { throw fallo(e.message); }
+  }
   if (resto.dni_nie) {
     const [otro] = (await repo.choques({ dni: resto.dni_nie }, Number(id))).filter(c => c.campo === 'DNI');
     if (otro) throw fallo(`Ese DNI ya es de ${otro.nombre} (ficha ${otro.id}${otro.sede !== SEDE ? ', de Madrid' : ''})`);
@@ -166,6 +233,10 @@ async function actualizar(id, campos, quien) {
   if (Object.keys(resto).length) {
     try { await con.actualizar(Number(id), resto, quien); } catch (e) { throw legible(e); }
     hecho.push(...Object.keys(resto));
+  }
+  if (fechasCarne) {
+    await fechasCarne.aplicar(quien);
+    hecho.push('carnet');
   }
   if (!hecho.length) throw fallo('No se ha recibido ningún cambio');
   return { campos: hecho };
@@ -407,14 +478,18 @@ async function contratarCandidato(id, datos, quien) {
 // 07-10-2019 - cad 07-10-2029.jpeg». `casarDocumentos` lo lee y dice a qué ficha
 // va cada uno, antes de subir nada.
 
-const documentosSvc = () => require('../Documentos/documentos.service');
 const DOC_MAX_MB = 20;
 
 async function tiposDocumento() { return { tipos: await documentosSvc().tipos('conductor') }; }
 
 async function documentos(id) {
   await laPersona(id);
-  return { documentos: await documentosSvc().listar('conductor', Number(id)) };
+  const lista = await documentosSvc().listar('conductor', Number(id));
+  // Las fechas, en texto: un DATE viaja como Date y en JSON es un instante de
+  // UTC (en Madrid, el día anterior). Y dónde está el archivo en Drive no hace
+  // falta en la pantalla: se ve por /descargar.
+  return { documentos: lista.map(({ externo_id: _e, enlace: _l, ...x }) => ({ ...x,
+    fecha_emision: isoDe(x.fecha_emision), fecha_caduca: isoDe(x.fecha_caduca), subido_at: enMadrid(x.subido_at) })) };
 }
 
 /** Un documento de una ficha de la plantilla. → { documento } */
@@ -452,6 +527,185 @@ async function retirarDocumento(docId, quien) {
 async function descargarDocumento(docId) {
   await delaPlantilla(docId);
   return documentosSvc().descargar(Number(docId));
+}
+
+/**
+ * CORREGIR UN DOCUMENTO YA SUBIDO (02/12/2026): qué es y sus fechas. Si pasa a
+ * ser de un tipo del que ya tenía otro vigente, aquel pasa al historial (solo
+ * hay uno vigente por tipo). Las fechas no se borran: se cambian.
+ */
+async function corregirDocumento(docId, datos, quien) {
+  exigeRRHH(quien, 'Corregir un documento');
+  const d = await delaPlantilla(docId);
+  const v = datos || {};
+  const fecha = (x, que) => {
+    if (x === undefined || x === null || String(x).trim() === '') return null;
+    if (!ISO.test(String(x))) throw fallo(`La fecha de ${que} no es válida`);
+    return String(x);
+  };
+  const emision = fecha(v.fechaEmision, 'expedición');
+  const caduca = fecha(v.fechaCaduca, 'caducidad');
+  const e = emision || d.fecha_emision, c = caduca || d.fecha_caduca;
+  if (e && c && c < e) throw fallo('La caducidad no puede ser anterior a la expedición');
+  const tipo = v.tipo ? String(v.tipo) : null;
+  let sustituido = null;
+  if (tipo && tipo !== d.tipo) {
+    const tipos = await documentosSvc().tipos('conductor');
+    if (!tipos.some(t => t.codigo === tipo)) throw fallo('Ese tipo de documento no existe');
+    ({ sustituido } = await documentosSvc().cambiarTipo(Number(docId), tipo, quien));
+  }
+  if (emision || caduca) await documentosSvc().actualizar(Number(docId), { fechaEmision: emision, fechaCaduca: caduca }, quien);
+  return { documento: Number(docId), sustituido };
+}
+
+// ── LA FOTO (02/12/2026) ────────────────────────────────────────────────────
+// La de Madrid (Documentos.subirFoto): un documento más, de tipo `foto`. Es dato
+// personal: la cambia RR. HH., y la de una ficha de Madrid, en Madrid.
+
+async function foto(id) {
+  await laPersona(id);
+  return documentosSvc().foto(Number(id));
+}
+
+async function subirFoto(id, datos, quien) {
+  exigeRRHH(quien, 'La foto');
+  const p = await laPersona(id);
+  if (p.sede !== SEDE) throw fallo('Es una ficha de Madrid: su foto se cambia en la Plantilla de Madrid');
+  try { return await documentosSvc().subirFoto(Number(id), datos || {}, quien); } catch (e) { throw fallo(e.message); }
+}
+
+// ── LA FICHA DE ALTA EN PDF (02/12/2026) ────────────────────────────────────
+// La de Selección (`fichaPDFDeConductor`), que ya sabe hacer la de Barcelona:
+// sin centro, con la localidad de la persona y 1.500 € con 40 h (db/320). Se
+// guarda en sus documentos. Como en Madrid, la fecha de alta se elige al
+// generarla: en plantilla propia, si cambia, cambia también en su contrato (y
+// queda confirmada); en la ETT es la de su paso a propia y solo va en la ficha.
+// Lo que le falta se mira ANTES de tocar el contrato: si no se puede generar,
+// no se cambia nada.
+
+async function fichaDeAlta(id, { fechaInicio } = {}, quien) {
+  exigeRRHH(quien, 'La ficha de alta');
+  const p = await laPersona(id);
+  if (p.sede !== SEDE) throw fallo('Es una ficha de Madrid: su ficha de alta se genera en la Plantilla de Madrid');
+  const dia = fechaInicio ? String(fechaInicio).slice(0, 10) : null;
+  if (dia && !ISO.test(dia)) throw fallo('La fecha de alta no es válida');
+  const faltan = (await seleccion().faltaParaFichaDeConductor(Number(id)))
+    .filter(x => !(dia && x === 'Fecha de inicio'));
+  if (faltan.length) throw fallo(`La ficha no está completa: falta ${faltan.join(', ')}`, 400, { faltan });
+
+  let soloFicha = null, altaCambiada = null;
+  if (dia) {
+    const abierto = await repo.contratoAbierto(id);
+    if (abierto && abierto.tipo === 'propia') {
+      if (abierto.alta !== dia) {
+        await corregirContrato(abierto.id, { alta: dia }, quien);
+        altaCambiada = { antes: abierto.alta, ahora: dia };
+      }
+    } else soloFicha = dia;
+  }
+  let r;
+  try { r = await seleccion().fichaPDFDeConductor(Number(id), { guardar: true, fechaInicio: soloFicha }, quien); }
+  catch (e) { throw fallo(e.message, 400, e.faltan ? { faltan: e.faltan } : {}); }
+  return { docId: r.docId, nombre: r.nombre, adjuntos: r.adjuntos, altaCambiada };
+}
+
+// ── DE LA ETT A PLANTILLA PROPIA (02/12/2026) ──────────────────────────────
+// Como en Madrid (`repo/alta.convertirAPropia`): no es una baja seguida de un
+// alta. El contrato de la ETT acaba la VÍSPERA («Fin de contrato · Pasa a
+// plantilla propia») y el propio empieza ese día, en la misma transacción. Y
+// aquí sí se exige el expediente entero (`faltaPara(…, 'propia')`, la regla de
+// Madrid): la relación laboral pasa a ser nuestra, y con ella sus papeles.
+
+async function aPropia(id, { desde, jornadaHoras } = {}, quien) {
+  exigeRRHH(quien, 'Pasar a plantilla propia');
+  await laPersona(id);
+  const abierto = await repo.contratoAbierto(id);
+  if (!abierto) throw fallo('No tiene ningún contrato abierto en Barcelona');
+  if (abierto.tipo !== 'ett') throw fallo('Su contrato abierto ya es de plantilla propia');
+  if (abierto.baja) throw fallo(`Tiene la baja programada el ${dmy(abierto.baja)}: cancélala antes de pasarle a propia`);
+  const dia = ISO.test(String(desde || '')) ? String(desde) : hoy();
+  if (dia <= abierto.alta) throw fallo(`El paso a plantilla propia tiene que ser después del alta en la ETT (${dmy(abierto.alta)})`);
+  const faltan = await seleccion().faltaPara(Number(id), 'propia');
+  if (faltan.length) throw fallo(`Antes de pasarle a plantilla propia falta: ${faltan.join(', ')}`, 400, { faltan });
+  const k = await repo.contrato(abierto.id);
+  const horas = jornadaHoras !== undefined && jornadaHoras !== null && String(jornadaHoras).trim() !== '' ? jornadaHoras : k.jornada_horas;
+  const c = contratoEnLimpio({ tipo: 'propia', alta: dia, jornadaHoras: horas });
+  const vispera = new Date(Date.parse(`${dia}T12:00:00Z`) - 86400000).toISOString().slice(0, 10);
+  const contratoId = await enTransaccion(async cli => {
+    await repo.cerrarContrato(cli, abierto.id, { fecha: vispera, causa: 'fin_contrato', motivo: 'Pasa a plantilla propia' }, { usuarioId: quien.usuarioId });
+    return repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId });
+  });
+  return { contratoId, desde: dia, ettHasta: vispera };
+}
+
+// ── LO QUE SE LE HA CAMBIADO (02/12/2026) ──────────────────────────────────
+// El libro de auditoría de su ficha, sus teléfonos, sus papeles, sus contratos
+// de Barcelona y sus cuentas de BOLT, contado para leerlo: quién, cuándo, qué y
+// de qué a qué. Solo los campos que tienen nombre: lo técnico no se enseña.
+
+const CAMPOS_CONTRATO = {
+  tipo: 'Contrato', ett_nombre: 'ETT', alta: 'Alta', baja: 'Baja', causa_baja: 'Causa de la baja',
+  motivo_baja: 'Motivo', jornada_horas: 'Jornada (h/semana)', fechas_de_bolt: 'Fechas por confirmar',
+};
+const CAMPOS_DOCUMENTO = { tipo: 'Qué es', fecha_emision: 'Expedición', fecha_caduca: 'Caducidad', notas: 'Notas', vigente: 'Vigente' };
+
+async function historial(id) {
+  await laPersona(id);
+  const [{ libro, iban }, tipos] = await Promise.all([repo.historial(id), documentosSvc().tipos('conductor').catch(() => [])]);
+  const etqDoc = new Map(tipos.map(t => [t.codigo, t.etiqueta]));
+  const etqConductor = { ...Object.fromEntries(Object.entries(con.CAMPOS).map(([k, d]) => [k, d.etiqueta])),
+    nombre_bolt: 'Nombre en BOLT', observaciones: 'Observaciones' };
+  const valor = (campo, x) => {
+    if (x === null || x === undefined || x === '') return '';
+    if (typeof x === 'boolean') return x ? 'sí' : 'no';
+    if (campo === 'tipo' && (x === 'propia' || x === 'ett')) return x === 'ett' ? 'ETT' : 'Plantilla propia';
+    if (campo === 'causa_baja') return CAUSAS[x] || String(x);
+    return String(x);
+  };
+  const cambiosDe = (cambios, etiquetas, conv = valor) => Object.entries(cambios || {})
+    .filter(([campo]) => etiquetas[campo])
+    .map(([campo, [antes, despues]]) => ({ campo: etiquetas[campo], antes: conv(campo, antes), despues: conv(campo, despues) }));
+
+  const filas = [];
+  for (const a of libro) {
+    const fila = a.despues || a.antes || {};
+    const alta = !a.antes, borrado = !a.despues;
+    let que = null, cambios = [];
+    if (a.tabla === 'conductor') {
+      if (alta) que = 'Ficha creada';
+      else { que = 'Datos personales'; cambios = cambiosDe(a.cambios, etqConductor); if (!cambios.length) continue; }
+    } else if (a.tabla === 'conductor_telefono') {
+      if (alta) que = `Teléfono nuevo: ${fila.e164 || ''}`;
+      else if (a.cambios && a.cambios.vigente_hasta && a.cambios.vigente_hasta[1]) que = `Deja de ser su teléfono: ${fila.e164 || ''}`;
+      else continue;
+    } else if (a.tabla === 'documento') {
+      const etq = etqDoc.get(fila.tipo) || fila.tipo;
+      if (alta) que = `Documento subido: ${etq}`;
+      else if (borrado) que = `Documento borrado: ${etq}`;
+      else {
+        const sale = a.cambios && a.cambios.vigente && a.cambios.vigente[0] === true && a.cambios.vigente[1] === false;
+        que = sale ? `Documento retirado o sustituido: ${etq}` : `Documento corregido: ${etq}`;
+        cambios = cambiosDe(a.cambios, CAMPOS_DOCUMENTO, (campo, x) => (campo === 'tipo' ? (etqDoc.get(x) || x || '') : valor(campo, x)))
+          .filter(c => c.campo !== 'Vigente');
+        if (!sale && !cambios.length) continue;
+      }
+    } else if (a.tabla === 'sede_contrato') {
+      const nombre = `${fila.tipo === 'ett' ? `ETT ${fila.ett_nombre || ''}`.trim() : 'plantilla propia'} del ${dmy(fila.alta)}`;
+      if (alta) que = `Contrato abierto: ${nombre}`;
+      else if (borrado) que = `Contrato borrado: ${nombre}`;
+      else { que = `Contrato ${nombre}`; cambios = cambiosDe(a.cambios, CAMPOS_CONTRATO); if (!cambios.length) continue; }
+    } else if (a.tabla === 'sede_conductor_bolt') {
+      const cuenta = a.bolt_nombre || a.registro;
+      que = borrado ? `Cuenta de BOLT soltada: ${cuenta}` : `Cuenta de BOLT enlazada: ${cuenta}`;
+    } else continue;
+    filas.push({ en: a.en, quien: a.quien || 'el sistema', que, cambios, motivo: a.motivo || null });
+  }
+  for (const x of iban) {
+    filas.push({ en: x.en, quien: x.quien || 'el sistema', que: 'Datos personales',
+      cambios: [{ campo: 'IBAN', antes: x.valor_antes || '', despues: x.valor_ahora || '' }], motivo: null });
+  }
+  filas.sort((a, b) => String(b.en).localeCompare(String(a.en)));
+  return { cambios: filas };
 }
 
 // Qué tipo dice el nombre de un fichero. El orden importa: «dni reverso» antes
@@ -1197,6 +1451,8 @@ module.exports = {
   // Los documentos de la ficha (02/12/2026).
   tiposDocumento, documentos, subirDocumento, retirarDocumento, descargarDocumento, casarDocumentos,
   _leerNombreDocumento: leerNombreDocumento,
+  // Las fichas como las de Madrid (02/12/2026).
+  corregirDocumento, foto, subirFoto, fichaDeAlta, aPropia, historial, _huecosDe: huecosDe,
   previaExcel, aplicarExcel, excelModelo,
   // Para las pruebas
   _limpiarFila: limpiarFila, _fechaDe: fechaDe, _ibanDe: ibanDe, _telefonoDe: telefonoDe, _casanNombres: casanNombres, _palabras: palabras,

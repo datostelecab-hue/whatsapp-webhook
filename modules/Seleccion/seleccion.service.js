@@ -237,6 +237,19 @@ function fijosDe(datos) {
   };
 }
 
+/**
+ * Lo que le falta a una persona para que su ficha de alta se pueda generar, SIN
+ * generarla (02/12/2026): la Plantilla de Barcelona lo enseña en la ficha antes
+ * de que nadie pulse el botón. Es la misma regla (`faltaParaLaFicha`) con los
+ * mismos datos que usará `fichaPDFDeConductor`.
+ */
+async function faltaParaFichaDeConductor(conductorId) {
+  const cid = Number(conductorId);
+  const [datos, documentos] = await Promise.all([
+    cand.paraFichaDeConductor(cid), docs.listar('conductor', cid)]);
+  return faltaParaLaFicha(datos, { documentos: documentos || [] });
+}
+
 async function generarFicha(datos, documentos, { guardar = true, fechaInicio = null } = {}, quien = {}) {
   const f = { documentos };
   // LA FECHA QUE SE ELIGE AL GENERARLA (08/10/2026): la de alguien de la ETT que
@@ -467,7 +480,7 @@ const alContratarEnOtraSede = (conductorId, { alta } = {}, quien = {}) =>
 const faltaPara = (conductorId, via) => require('./exigencia.repo').faltaPara(conductorId, via);
 
 module.exports = {
-  DOCUMENTOS, faltaPara, sedeDe, sedeDeDocumento, _fijosDe: fijosDe,
+  DOCUMENTOS, faltaPara, faltaParaLaFicha, faltaParaFichaDeConductor, sedeDe, sedeDeDocumento, _fijosDe: fijosDe,
   paraLaPantalla, lista, ficha, catalogos, porTelefono,
   abrir, guardar, cambiarEstado, pasarARRHH, eliminar, alContratar, alContratarEnOtraSede,
   tramoFinal, tramitarAlta, marcarExcelAlta, excelDeAltas,

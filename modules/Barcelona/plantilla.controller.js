@@ -73,9 +73,28 @@ router.get('/api/excel/modelo', async (req, res) => {
 
 // ── Los documentos de la ficha (02/12/2026) ────────────────────────────────
 router.get('/api/tipos-documento', responde(() => plantilla.tiposDocumento()));
+// Lo que se le ha cambiado, del libro de auditoría (02/12/2026).
+router.get('/api/conductor/:id/historial', responde(req => plantilla.historial(req.params.id)));
+// La ficha de alta en PDF, guardada en sus documentos (la de Barcelona: sin centro, 1.500 €).
+router.post('/api/conductor/:id/ficha-alta', responde(async req => plantilla.fichaDeAlta(req.params.id, req.body || {}, await quien(req))));
+// De la ETT a plantilla propia: la ETT acaba la víspera y abre el contrato propio.
+router.post('/api/conductor/:id/a-propia', responde(async req => plantilla.aPropia(req.params.id, req.body || {}, await quien(req))));
+router.post('/api/conductor/:id/foto', responde(async req => plantilla.subirFoto(req.params.id, req.body || {}, await quien(req))));
+router.get('/api/conductor/:id/foto', async (req, res) => {
+  try {
+    const f = await plantilla.foto(req.params.id);
+    if (!f) return res.status(404).send('Sin foto');
+    res.set(require('../../services/adjuntos').cabecerasSeguras({ mime: f.mime || 'image/jpeg', nombre: 'foto' }));
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    res.send(f.bytes);
+  } catch (e) {
+    res.status(404).send('Sin foto');
+  }
+});
 router.get('/api/conductor/:id/documentos', responde(req => plantilla.documentos(req.params.id)));
 router.post('/api/documento', responde(async req => plantilla.subirDocumento(req.body || {}, await quien(req))));
 router.delete('/api/documento/:id', responde(async req => plantilla.retirarDocumento(req.params.id, await quien(req))));
+router.put('/api/documento/:id', responde(async req => plantilla.corregirDocumento(req.params.id, req.body || {}, await quien(req))));
 // Muchos de una vez: primero de quién es cada uno (por su nombre); luego se suben de uno en uno.
 router.post('/api/documentos/casar', responde(async req => plantilla.casarDocumentos(req.body || {}, await quien(req))));
 // Se sirve por el ERP, con sus permisos: quien no entra en la Plantilla no lo ve.

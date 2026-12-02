@@ -78,6 +78,9 @@ const subir = (ambito, id, datos, quien) =>
 /** Corrige fechas o notas sin volver a subir el archivo. */
 const actualizar = (id, campos, quien) => repo.actualizar(Number(id), campos || {}, quien || {});
 
+/** Otro tipo para un documento ya subido; el que hubiera vigente de ese tipo pasa al historial. */
+const cambiarTipo = (id, tipo, quien) => repo.cambiarTipo(Number(id), String(tipo), quien || {});
+
 /** Retira un documento del índice. Con `borrarArchivo`, también de Drive. */
 const retirar = (id, opciones, quien) =>
   repo.retirar(Number(id), { ...(opciones || {}), ...(quien || {}) });
@@ -197,7 +200,7 @@ const estadoAlmacen = () => ({
 module.exports = {
   AMBITOS,
   tipos, listar, faltantes, faltantesDeVarios, porVencer, descargar,
-  subir, actualizar, retirar,
+  subir, actualizar, cambiarTipo, retirar,
   fotoDe, foto, subirFoto,
   fechasCarne, prepararFechasCarne,
   estadoAlmacen,

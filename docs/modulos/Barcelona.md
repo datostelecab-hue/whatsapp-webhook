@@ -498,6 +498,43 @@ X1234567L - dni - cad 26-04-2028 - permiso de residencia.jpeg
 
 Casa por el DNI de la ficha, así que **antes hay que importar el Excel de altas**, que es el que pone los DNI. Los 34 de esta tanda, ya renombrados, están fuera del repositorio, en `Scripts de análisis/altas-barcelona/documentos-para-subir/` (los prepara `preparar-documentos.py`). Las fechas de los carnés y de las tarjetas de residencia se leyeron de las fotos. Se dejaron fuera dos montajes (carné y tarjeta pegados en una foto), porque ya van por separado.
 
+### Las fichas, como las de Madrid (02/12/2026)
+
+Camilo: *«prosigamos con todas las fichas, ¿ya están hechas para recibir datos como en Madrid?»*. Los datos personales ya eran los mismos: el mismo formulario y los mismos campos, con el IBAN cifrado. Faltaba lo de alrededor. Lo eligió él, todo:
+
+- **Qué le falta.** La regla de Madrid (`conductores.repo.faltantesDe`), no una copia:
+  - cuenta de BOLT, y activa;
+  - teléfono;
+  - dos plazas a la vez;
+  - DNI;
+  - a la plantilla propia, el nombre de la Seguridad Social y el correo;
+  - los papeles obligatorios (`v_documento_falta_persona`).
+
+  El legajo no se pide, porque la gestoría de Barcelona aún no está en el ERP. A quien ya no está no se le exige nada. Se ve en tres sitios:
+  - en la lista: la columna «Ficha», la tarjeta «fichas con huecos» y el filtro «Ficha»;
+  - en la ficha, el bloque «Qué le falta», con dos partes: la regla de Madrid, y lo que pide su ficha de alta (`seleccion.service.faltaParaFichaDeConductor`, la misma regla que la genera).
+- **Las fechas del carné, en «Datos personales».** Los campos son los de Madrid, la misma función (`Conductores/plantilla.service.campos`). Las fechas van al documento del carné (`prepararFechasCarne`) y se comprueban antes de guardar nada: sin el carné subido, el formulario entero no se guarda.
+- **Corregir un documento**: qué es y sus fechas (`PUT /api/documento/:id`).
+  - Si pasa a ser de un tipo del que ya tenía otro vigente, aquel queda en el historial. Lo hace `Documentos.cambiarTipo`, que es nuevo.
+  - Las fechas se cambian, no se borran.
+  - Las fechas de los documentos viajan en texto, porque un DATE en JSON sale con el desfase de UTC.
+- **La foto**, en la cabecera: la de Madrid (`FotoPersona` y `Documentos.subirFoto`). La cambia RR. HH., y la de una ficha de Madrid se cambia en Madrid.
+- **«Generar la ficha de alta»** (o «Rehacer»). Es la de Selección (`fichaPDFDeConductor`), que ya hace la de Barcelona: sin centro, con su localidad y 1.500 € con 40 h. Se guarda en sus documentos.
+  - El botón sale apagado, y dice lo que falta, mientras no se pueda generar.
+  - La fecha de alta se elige al generarla, como en Madrid. En plantilla propia, si cambia, se cambia también en su contrato y **queda confirmada**. En la ETT es la de su paso a propia y solo va en la ficha.
+  - Lo que falta se mira antes de tocar el contrato.
+- **«Pasar a propia»**, como en Madrid: no es una baja seguida de un alta.
+  - El contrato de la ETT acaba la víspera, con «Fin de contrato · Pasa a plantilla propia», y el propio empieza ese día, en la misma transacción.
+  - Antes se exige el expediente entero, `faltaPara(…, 'propia')`, la regla de Madrid.
+  - Si tiene una baja programada, hay que cancelarla antes.
+- **El historial de cambios**: lo que el libro de auditoría apuntó de su ficha, sus teléfonos, sus documentos, sus contratos de Barcelona y sus cuentas de BOLT.
+  - Va contado para leerlo: quién, cuándo, qué y de qué a qué.
+  - El IBAN sale de `cambio_campo`, solo con sus cuatro últimas cifras, porque el libro no lo guarda.
+  - En producción va por el índice del libro (`idx_auditoria_registro`).
+- **El Excel de la lista** lleva, solo en el Excel, los datos personales y «Le falta». El IBAN no viaja nunca.
+
+Fuera, como antes: vacaciones, ausencias, nómina, gestoría y el expediente de RR. HH. Prueba: `test/barcelona-fichas.test.js`.
+
 ### Un candidato no es de la plantilla
 
 Desde db/320 un candidato de Selección de Barcelona es una ficha con `sede = 'barcelona'`, con candidatura y sin contrato. **No sale en la Plantilla** hasta que se le da de alta: la lista y la ficha se quedan con las fichas que no tienen candidatura, más quien tiene contrato o cuenta de BOLT en la sede (`GENTE`, en `plantilla.repo.js`). Si «Persona nueva» choca con un candidato, el aviso dice que se le da de alta desde Selección o la ETT.
@@ -507,13 +544,15 @@ Desde db/320 un candidato de Selección de Barcelona es una ficha con `sede = 'b
 ```
 plantilla.controller.js   las rutas (/barcelona/plantilla y su /api); Selección y ETT, en modules/Seleccion
                           (crear({ sede: 'barcelona' }), montadas en barcelona.controller.js)
-plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones, el importador del Excel
-                          y los documentos (subir, retirar, descargar y casar por el nombre del fichero)
+plantilla.service.js      las reglas: quién puede, altas, bajas, correcciones, el importador del Excel,
+                          los documentos (subir, corregir, retirar, descargar y casar por el nombre del fichero),
+                          qué le falta (huecosDe), la foto, la ficha de alta, pasar a propia y el historial
 plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuentas), plazas, choques,
-                          de quién es un documento (duenoDocumento) y las fichas de un DNI (fichasPorDni)
+                          de quién es un documento (duenoDocumento), las fichas de un DNI (fichasPorDni),
+                          los papeles que faltan, las plazas de hoy y el libro de una persona (historial)
 vistas/barcelona-plantilla.ejs · public/assets/js/vistas/Barcelona/plantilla.js
 services/repo/sedeFicha.js   deMadrid(): el filtro de Madrid
-test/barcelona-plantilla.test.js · test/barcelona-documentos.test.js (con un Drive de mentira)
+test/barcelona-plantilla.test.js · test/barcelona-documentos.test.js · test/barcelona-fichas.test.js (con un Drive de mentira)
 ```
 
 ## Selección y ETT (`/barcelona/seleccion` y `/barcelona/ett`, db/320, 02/12/2026)
