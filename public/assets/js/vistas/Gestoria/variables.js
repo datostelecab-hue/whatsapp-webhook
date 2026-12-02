@@ -129,7 +129,8 @@
     if (!r) return;
     await Dialogo.aviso({ titulo: `Variables de ${r.mes}`, tono: r.avisos.length ? 'aviso' : 'info',
       html: `<p class="text-sm"><b>${r.lineas}</b> líneas de <b>${r.personas}</b> personas: variable ${esc(euros(r.variable))}, descuentos ${esc(euros(r.descuentos))}.</p>` +
-        `<p class="text-xs text-telecab-muted mt-1">${r.congelada ? 'La variable es la congelada en Nóminas.' : 'La variable es la calculada ahora: en Nóminas no está congelada.'}</p>` +
+        `<p class="text-xs text-telecab-muted mt-1">${r.congelada ? 'La variable es la congelada en Nóminas.' : 'La variable es la calculada ahora: en Nóminas no está congelada.'}` +
+        `${r.periodoVariable ? ` Son las variables ${esc(r.periodoVariable)}.` : ''}</p>` +
         (r.avisos.length ? `<ul class="text-sm mt-2 list-disc pl-5">${r.avisos.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : '') });
     lst.filtros.periodo = periodo;
     await lst.recargar();

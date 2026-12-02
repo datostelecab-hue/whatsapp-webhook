@@ -62,6 +62,20 @@ const sello = () => new Intl.DateTimeFormat('es-ES', {
 
 const fechaCorta = iso => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
 
+// DE QUÉ SON LAS VARIABLES (02/12/2026): desde la nómina de diciembre de 2026, a
+// mes en curso, del 26 del mes anterior al 25; hasta la de noviembre, a mes
+// vencido, el mes anterior entero.
+const deQueSon = r => (r.aMesEnCurso
+  ? `a mes en curso: ${r.periodoTexto || ''}`
+  : `a mes vencido: trabajo de ${r.mesDatosNombre} ${r.anoDatos}`);
+// «Desde día» es el día de su ventana (el 1 es el 26 a mes en curso): se
+// escribe la fecha, que es lo que se entiende.
+const fechaDelDia = (desde, n) => {
+  const [y, m, d] = String(desde).split('-').map(Number);
+  const f = new Date(Date.UTC(y, m - 1, d + (Number(n) || 1) - 1));
+  return `${String(f.getUTCDate()).padStart(2, '0')}/${String(f.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+
 const ARRANQUE = {
   'alta-anterior': 'Ya estaba de alta (mes completo)',
   'alta-en-mes': 'Alta dentro del mes (prorrateado)',
@@ -140,15 +154,15 @@ async function generarExcelNomina(r, base = null) {
   const idLogo = E.registrarLogo(wb);
   const cfg = r.config || {};
   // Una congelada de antes del 16/10/2026 podía traer filas de ETT: fuera,
-  // como en la pantalla.
-  const filas = (r.filas || []).filter(f => !f.ett);
+  // como en la pantalla. A mes en curso, «Desde día» va como fecha.
+  const filas = (r.filas || []).filter(f => !f.ett)
+    .map(f => (r.aMesEnCurso && r.desde ? { ...f, primerDia: fechaDelDia(r.desde, f.primerDia) } : f));
 
   // ── Hoja 1: la nómina ─────────────────────────────────────────────────────
   const ws = wb.addWorksheet(`Nómina ${r.mesNombre} ${r.ano}`, { pageSetup: PAGINA });
   COLUMNAS.forEach(([, ancho], i) => { ws.getColumn(i + 1).width = ancho; });
 
-  const sub = `Nómina de ${r.mesNombre} ${r.ano} · plantilla propia · a mes vencido: trabajo de ` +
-    `${r.mesDatosNombre} ${r.anoDatos} · ${filas.length} conductores · ` +
+  const sub = `Nómina de ${r.mesNombre} ${r.ano} · plantilla propia · ${deQueSon(r)} · ${filas.length} conductores · ` +
     (r.congelada ? 'CONGELADA' : 'sin congelar') + ` · generado ${sello()}`;
   let fila = E.bandaCabecera(ws, idLogo, 'NÓMINA VARIABLE', sub, COLUMNAS.length);
   const filaCab = fila;
@@ -210,7 +224,7 @@ async function generarExcelNomina(r, base = null) {
 
   if (base) hojaNominaBase(wb, idLogo, base);
   hojaResumen(wb, idLogo, r, filas, cfg);
-  hojaComoSeCalculo(wb, idLogo, sub, cfg);
+  hojaComoSeCalculo(wb, idLogo, sub, cfg, r);
   return wb.xlsx.writeBuffer();
 }
 
@@ -241,9 +255,10 @@ const PARAMS = [
   ['Tope del salario base, 32 h (€)', 'sueldoBase32', DOS, 'Lo mismo con 32 h. Otra jornada: el de 40 h por regla de tres.', true],
 ];
 
-function reglas(cfg) {
+function reglas(cfg, r = {}) {
+  const variablesDe = r.aMesEnCurso ? 'del mismo periodo, del 26 al 25, a mes en curso' : 'el mes anterior, del 1 al último';
   return [
-    ['Objetivo (h)', 'Objetivo del mes de su jornada × (días desde el arranque ÷ días del mes). El arranque es el día 1 si ya estaba de alta, o su día de alta si entró ese mes.'],
+    ['Objetivo (h)', `Objetivo del mes de su jornada × (días desde el arranque ÷ días del periodo). El arranque es el primer día${r.aMesEnCurso ? ' (el 26)' : ''} si ya estaba de alta, o su día de alta si entró en él.`],
     ['Horas justificadas', 'La suma de las horas de sus J APROBADAS: cada J vale las horas que se le pusieron al justificarla, y se SUMAN a las rodadas ese día, igual que en la bitácora. Una J sin horas no suma. Las pendientes y las rechazadas no cuentan.'],
     ['Vacaciones y permisos', `Cada día de vacaciones suma ${num(cfg.horasMetaDia * cfg.pctDiaVacaciones)} h (${num(cfg.horasMetaDia)} × ${pctTxt(cfg.pctDiaVacaciones)}), por día NATURAL: cogen también las libranzas. Cada día de permiso retribuido suma ${num(cfg.horasMetaDia)} h. Desde el arranque del mes y hasta la baja. No suman la suspensión, el permiso sin sueldo ni la baja médica.`],
     ['Horas de espera quitadas', `Utilización = viaje ÷ (viaje + espera). Quien llega al ${pctTxt(cfg.utilUmbral)} no pierde nada. A quien no llega se le exige el ${pctTxt(cfg.utilExigida)}: se le quitan X = (viaje + espera) − viaje ÷ ${num(cfg.utilExigida)} horas de ESPERA, y queda exactamente en el ${pctTxt(cfg.utilExigida)}. Nunca se quita viaje, ni más espera de la que tuvo.`],
@@ -255,7 +270,7 @@ function reglas(cfg) {
     ['TOTAL', 'Nocturnas + peajes + propinas + el MAYOR de los dos MBO. Los MBO no se suman: se cobra el que salga más alto, y por eso «Compensación» va a cero cuando gana el FAS.'],
     ['Días extra', `La diferencia en días de ${num(cfg.horasMetaDia)} h, cuando pasa de un día. Informativo: no entra en el total.`],
     ['Salario base bruto', `Pestaña «Nómina base», del 26 del mes anterior al 25 de este: (rodadas − espera quitada + J + vacaciones + permisos) × ${eur2(cfg.eurHoraBase)} €, con TOPE en el salario base de su jornada (${eur2(cfg.sueldoBase40)} € con 40 h, ${eur2(cfg.sueldoBase32)} € con 32 h) prorrateado por sus días de contrato. Lo que pasa del tope lo pagan las variables; quien no llega cobra lo que hizo.`],
-    ['Nómina entera', 'Salario base bruto (del 26 al 25, mes corriente) + el TOTAL de estas variables (el mes anterior, del 1 al último).'],
+    ['Nómina entera', `Salario base bruto (del 26 al 25, mes corriente) + el TOTAL de estas variables (${variablesDe}).`],
   ];
 }
 
@@ -273,7 +288,7 @@ const DATOS = [
 /** Alto de una fila con texto partido: unas 15 unidades por línea. */
 const altoPara = (texto, anchoCols) => Math.max(18, Math.ceil(String(texto).length / (anchoCols * 1.15)) * 15 + 4);
 
-function hojaComoSeCalculo(wb, idLogo, sub, cfg) {
+function hojaComoSeCalculo(wb, idLogo, sub, cfg, r = {}) {
   const ws = wb.addWorksheet('Cómo se calculó', { pageSetup: { ...PAGINA, orientation: 'portrait' } });
   ws.getColumn(1).width = 34;
   ws.getColumn(2).width = 14;
@@ -317,7 +332,7 @@ function hojaComoSeCalculo(wb, idLogo, sub, cfg) {
       fila++;
     }
   };
-  tabla2(['Columna', 'Cómo se calcula', ''], reglas(cfg));
+  tabla2(['Columna', 'Cómo se calcula', ''], reglas(cfg, r));
   tabla2(['Dato', 'De dónde sale', ''], DATOS);
 
   const nota = ws.getRow(fila + 1).getCell(1);
@@ -407,11 +422,12 @@ function hojaNominaBase(wb, idLogo, b) {
   const n = COL_BASE.length;
   const v = b.ventana, cfg = b.config;
   const iDe = titulo => COL_BASE.findIndex(c => c[1] === titulo) + 1;
-  const deVariables = b.variablesDe ? `${b.variablesDe.mesNombre} ${b.variablesDe.ano}` : 'el mes anterior';
+  const deVariables = !b.variablesDe ? 'el mes anterior'
+    : b.variablesDe.aMesEnCurso ? `${b.variablesDe.periodoTexto} (a mes en curso)` : `${b.variablesDe.mesNombre} ${b.variablesDe.ano}`;
   const sub = `Nómina de ${b.mesNombre} ${b.ano} · base del ${fechaTxt(v.desde)} al ${fechaTxt(v.cierre)}` +
     (v.sinEmpezar ? ' — AÚN NO HA EMPEZADO' : v.enCurso
       ? ` — EN CURSO: con lo trabajado hasta el ${fechaTxt(v.hasta)} (${v.diasHastaAhora} de ${v.diasPeriodo} días)` : '') +
-    ` · variables del trabajo de ${deVariables}${b.variablesDe && b.variablesDe.congelada ? ' (congeladas)' : ''}` +
+    ` · variables ${b.variablesDe && b.variablesDe.aMesEnCurso ? '' : 'del trabajo de '}${deVariables}${b.variablesDe && b.variablesDe.congelada ? ' (congeladas)' : ''}` +
     ` · hora base ${eur2(cfg.eurHoraBase)} € · tope ${eur2(cfg.sueldoBase40)} € con 40 h y ${eur2(cfg.sueldoBase32)} € con 32 h` +
     ` · ${b.filas.length} conductores · generado ${sello()}`;
   let fila = E.bandaCabecera(ws, idLogo, 'NÓMINA BASE · SALARIO BASE + VARIABLES', sub, n);
@@ -473,7 +489,8 @@ function hojaNominaBase(wb, idLogo, b) {
       `quien no llega al ${pctTxt(cfg.utilUmbral)} de utilización queda en el ${pctTxt(cfg.utilExigida)}.`,
     'Quien pasa del tope tiene su base asegurada: lo que pasa se cobra por las variables (el MBO de horas o el FAS). ' +
       'Quien no llega cobra lo que hizo.',
-    'TOTAL NÓMINA = salario base bruto (del 26 al 25, mes corriente) + el TOTAL de las variables (el mes anterior, del 1 al último).',
+    `TOTAL NÓMINA = salario base bruto (del 26 al 25, mes corriente) + el TOTAL de las variables (${b.variablesDe && b.variablesDe.aMesEnCurso
+      ? 'del mismo periodo: desde la nómina de diciembre de 2026 van a mes en curso' : 'el mes anterior, del 1 al último'}).`,
     v.enCurso && !v.sinEmpezar
       ? 'El periodo aún no ha cerrado: la base va con lo trabajado hasta ayer contra el tope del periodo entero, así que casi nadie llega todavía.'
       : 'Solo plantilla propia: los de ETT los paga la agencia.',
@@ -597,7 +614,7 @@ function hojaResumen(wb, idLogo, r, filas, cfg) {
   COL_RESUMEN.forEach(([, , ancho], i) => { ws.getColumn(i + 1).width = ancho; });
   const n = COL_RESUMEN.length;
   const iDe = titulo => COL_RESUMEN.findIndex(c => c[1] === titulo) + 1;
-  const sub = `Nómina de ${r.mesNombre} ${r.ano} · trabajo de ${r.mesDatosNombre} ${r.anoDatos} · ` +
+  const sub = `Nómina de ${r.mesNombre} ${r.ano} · ${deQueSon(r)} · ` +
     `${filas.length} conductores de plantilla propia, de mayor a menor total · el cálculo de cada uno, en el orden en que se hace · generado ${sello()}`;
   let fila = E.bandaCabecera(ws, idLogo, 'RESUMEN POR CONDUCTOR', sub, n);
 
@@ -1027,8 +1044,8 @@ async function libroDeMeses(r, { hoja, titulo, subtitulo, etiquetaTotal, avisos 
       'está en las pestañas «Día a día».',
     'Las cifras son las MISMAS que enseña la pantalla de Nóminas para esos meses: este documento ' +
       'no recalcula nada por su cuenta.',
-    'Las horas van por día natural (del 1 a las 00:00 al último a las 23:59) y las nocturnas son ' +
-      'el trozo entre las 22:00 y las 06:00.',
+    'Las horas van por día natural (de 00:00 a 23:59 cada día) y las nocturnas son ' +
+      'el trozo entre las 22:00 y las 06:00. Desde la nómina de diciembre de 2026, cada nómina va del 26 al 25.',
   ]);
 
   // ── Una pestaña por mes, día a día (06/10/2026) ──────────────────────────
@@ -1085,7 +1102,7 @@ const COL_DIA = [
  * MBO— va aparte, con su porqué.
  */
 function hojaDiaADia(wb, idLogo, p, m, cfg) {
-  const ws = wb.addWorksheet(`Día a día · ${m.etiqueta}`.slice(0, 31));
+  const ws = wb.addWorksheet(`Día a día · ${m.hoja || m.etiqueta}`.slice(0, 31));
   const f = m.fila;
   const sub = `${p.nombre} · DNI ${p.dni || '—'} · ${m.esMesDeLaBaja ? 'mes de la baja · ' : ''}` +
     `${m.enCurso ? 'EN CURSO, con los datos hasta hoy · ' : ''}` +

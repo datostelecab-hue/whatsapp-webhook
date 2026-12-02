@@ -89,7 +89,8 @@ $('#btn-probar').addEventListener('click', async e => {
 // ── Congelar / descongelar ──
 $('#btn-congelar').addEventListener('click', async e => {
   const b = e.currentTarget;
-  const dm = RESULTADO && RESULTADO.mesDatosNombre ? ` (trabajo de ${RESULTADO.mesDatosNombre})` : '';
+  const dm = RESULTADO && RESULTADO.periodoTexto ? ` (variables ${RESULTADO.periodoTexto})`
+    : RESULTADO && RESULTADO.mesDatosNombre ? ` (trabajo de ${RESULTADO.mesDatosNombre})` : '';
   const n = conductoresEnPantalla();
   if (!(await Dialogo.confirmar({
     titulo: `Congelar la nómina de ${MESES[mes()-1]} ${ano()}${dm}`, tono: 'aviso', si: 'Congelar', no: 'Cancelar',
@@ -155,12 +156,13 @@ function filtrarYpintar() {
   const filas = RESULTADO.filas.filter(f => !f.ett &&
     (!q || [f.nombre, f.nombreBolt, f.nombreSS, f.dni].join(' ').toLowerCase().includes(q)));
   $('#resumen-tabla').textContent = `${filas.length} conductores · Nómina ${MESES[RESULTADO.mes-1]} ${RESULTADO.ano}` +
-    (RESULTADO.mesDatosNombre ? ` · datos de ${RESULTADO.mesDatosNombre} ${RESULTADO.anoDatos}` : '');
+    (RESULTADO.aMesEnCurso ? ` · a mes en curso, ${RESULTADO.periodoTexto}`
+      : RESULTADO.mesDatosNombre ? ` · datos de ${RESULTADO.mesDatosNombre} ${RESULTADO.anoDatos}` : '');
   $('#tbody').innerHTML = filas.map(f => `<tr class="border-t border-telecab-border/50 hover:bg-telecab-card2/40">
     <td class="px-3 py-2 text-telecab-text">${esc(f.nombre)}${mismoNombre(f)?'':`<br><span class="text-[11px] text-telecab-muted">BOLT: ${esc(f.nombreBolt)}</span>`}</td>
     <td class="px-3 py-2 text-telecab-muted">${esc(f.dni)||'<span class="text-telecab-red/70">—</span>'}</td>
     <td class="px-3 py-2 text-telecab-muted whitespace-nowrap">${f.jornada?f.jornada+' horas':'<span class="text-telecab-muted/50">—</span>'}</td>
-    <td class="px-3 py-2 text-right text-telecab-muted" title="${esc(arranque(f))}">${f.primerDia}${f.origenArranque==='primer-log'?' <span class="text-telecab-warn">*</span>':''}</td>
+    <td class="px-3 py-2 text-right text-telecab-muted" title="${esc(arranque(f))}">${desdeDia(f)}${f.origenArranque==='primer-log'?' <span class="text-telecab-warn">*</span>':''}</td>
     <td class="px-3 py-2 text-right">${(Number(f.horas)||0).toFixed(1)}</td>
     <td class="px-3 py-2 text-right ${f.horasEsperaQuitadas>0?'text-telecab-warn':'text-telecab-muted/40'}" title="${f.horasEsperaQuitadas>0?`No llega al ${pct(RESULTADO.config.utilUmbral)}: se le retiran ${(Number(f.horasEsperaQuitadas)||0).toFixed(1)} h de espera para dejarlo en el ${pct(RESULTADO.config.utilExigida)}`:`Llega al ${pct(RESULTADO.config.utilUmbral)} de utilización: no se le quita nada`}">${f.horasEsperaQuitadas>0?'−'+(Number(f.horasEsperaQuitadas)||0).toFixed(1):'0,0'}</td>
     <td class="px-3 py-2 text-right ${f.horasJustificadas>0?'text-telecab-azul':'text-telecab-muted/50'}" title="${f.diasJustificados||0} día(s) con justificante aprobado">${(Number(f.horasJustificadas)||0).toFixed(1)}${f.diasJustificados?` <span class="text-[10px] text-telecab-muted">(${f.diasJustificados}d)</span>`:''}</td>
@@ -206,18 +208,31 @@ const arranque = f => f.origenArranque==='alta-anterior' ? 'Ya estaba de alta: m
   : 'SIN fecha de alta: se usa su primer día con horas';
 $('#filtro').addEventListener('input', filtrarYpintar);
 
+// «Desde día»: a mes en curso (desde la nómina de diciembre de 2026) es el día de
+// su periodo (el 1 es el 26), y se enseña como fecha.
+function desdeDia(f) {
+  if (!(RESULTADO && RESULTADO.aMesEnCurso && RESULTADO.desde)) return f.primerDia;
+  const [y, m, d] = String(RESULTADO.desde).split('-').map(Number);
+  const x = new Date(Date.UTC(y, m - 1, d + (Number(f.primerDia) || 1) - 1));
+  return `${String(x.getUTCDate()).padStart(2, '0')}/${String(x.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
 function pintarAvisos(a, cfg) {
   if (!a) { $('#avisos').innerHTML=''; return; }
   const av=[];
-  const mesD = RESULTADO ? RESULTADO.mesDatosNombre : 'el mes';
+  // A mes en curso (desde la nómina de diciembre de 2026), el periodo del 26 al 25.
+  const P = !!(RESULTADO && RESULTADO.aMesEnCurso);
+  const mesD = P ? `el periodo ${RESULTADO.periodoTexto}` : RESULTADO ? RESULTADO.mesDatosNombre : 'el mes';
   if (a.sinDinero) av.push(['red','Ninguna persona tiene propinas, peajes ni facturación en ese mes: falta la ingesta de pedidos de BOLT.']);
   if (a.sinDni>0) av.push(['amber',`${a.sinDni} conductor(es) sin DNI/NIE en su ficha (aparecen con —). Complétalos en la ficha del conductor.`]);
-  if (a.trabajoIncompleto) av.push(['amber',`El mes de trabajo (${mesD}) aún no ha terminado: los datos están incompletos. Esta nómina se cierra el mes siguiente.`]);
+  if (a.trabajoIncompleto) av.push(['amber', P
+    ? `El periodo (${RESULTADO.periodoTexto}) aún no ha terminado: los datos están incompletos. Va a mes en curso: se cierra el 25.`
+    : `El mes de trabajo (${mesD}) aún no ha terminado: los datos están incompletos. Esta nómina se cierra el mes siguiente.`]);
   const exc = (a.excluidos||[]);
-  if (exc.length) av.push(['red',`${exc.length} conductor(es) con horas pero FECHA DE ALTA posterior a ${mesD}: fuera de esta nómina. Revisa su alta si es un error → ${exc.map(e=>`${e.nombre} (alta ${dia(e.alta)||'—'}, ${e.horas} h)`).join(' · ')}`]);
+  if (exc.length) av.push(['red',`${exc.length} conductor(es) con horas pero FECHA DE ALTA posterior ${P ? 'al periodo' : 'a ' + mesD}: fuera de esta nómina. Revisa su alta si es un error → ${exc.map(e=>`${e.nombre} (alta ${dia(e.alta)||'—'}, ${e.horas} h)`).join(' · ')}`]);
   if (a.sinAlta>0) av.push(['amber',`${a.sinAlta} conductor(es) SIN fecha de alta (marcados con *): se les prorratea desde su primer día con horas. Rellénales el alta en su periodo de empleo.`]);
   if (a.altaEnMes>0) av.push(['muted',`${a.altaEnMes} conductor(es) se dieron de alta durante ${mesD}: son los únicos con el objetivo prorrateado.`]);
-  if (a.jPendientes>0) av.push(['amber',`${a.jPendientes} justificante(s) de ${mesD} siguen PENDIENTES de aprobar: todavía no cuentan. Si se aprueban, las horas justificadas suben y las no justificadas bajan. Se revisan en /justificantes.`]);
+  if (a.jPendientes>0) av.push(['amber',`${a.jPendientes} justificante(s) ${P ? 'del periodo' : 'de ' + mesD} siguen PENDIENTES de aprobar: todavía no cuentan. Si se aprueban, las horas justificadas suben y las no justificadas bajan. Se revisan en /justificantes.`]);
   if (a.conJ>0) av.push(['muted',`${a.conJ} conductor(es) tienen días justificados. Cada J vale las horas que se le pusieron al justificarla, y se suman a las rodadas ese día, igual que en la bitácora. Las justificadas CUENTAN para la diferencia: un día justificado no le resta a nadie sus horas extra.`]);
   if (a.conVacaciones>0 || a.conPermiso>0) av.push(['muted',`${a.conVacaciones||0} conductor(es) con vacaciones y ${a.conPermiso||0} con permisos retribuidos en ${mesD}: suman para el objetivo, ${String(Math.round(((cfg||{}).horasMetaDia||8)*((cfg||{}).pctDiaVacaciones||0.73)*100)/100).replace('.',',')} h por día natural de vacaciones (libranzas incluidas) y ${(cfg||{}).horasMetaDia||8} h por día de permiso. Es la columna «Vac./perm.».`]);
   if (a.jSinHoras>0) av.push(['amber',`${a.jSinHoras} J aprobada(s) no tienen horas puestas: no suman nada. Si cubrían horas, hay que ponérselas en el justificante.`]);
@@ -232,10 +247,10 @@ function pintarAvisos(a, cfg) {
   // No confundir esto con "las horas no cuadran entre las dos pantallas": a
   // quien trabaja de noche no le cuadran nunca, porque la nómina mide el día
   // natural y la bitácora la jornada 05→05. Es a propósito.
-  av.push(['muted',`Las horas de esta pantalla van por DÍA NATURAL (del 1 a las 00:00 al último a las 23:59), no por la jornada 05→05 de la bitácora: una nómina paga lo que pasó en el mes. Para quien trabaja de noche los dos números no coinciden, y es correcto.`]);
+  av.push(['muted',`Las horas de esta pantalla van por DÍA NATURAL (de 00:00 a 23:59 cada día ${P ? 'del periodo, del 26 al 25' : 'del mes'}), no por la jornada 05→05 de la bitácora: una nómina paga lo que pasó en su periodo. Para quien trabaja de noche los dos números no coinciden, y es correcto.`]);
   const c = cfg || {};
   const n2 = x => (Number(x)||0).toLocaleString('es-ES',{maximumFractionDigits:2});
-  av.push(['muted',`Esto son las VARIABLES (mes vencido). La nómina entera —el salario base bruto del 26 al 25 a ${n2(c.eurHoraBase)} €/h, con tope de ${n2(c.sueldoBase40)} € con 40 h y ${n2(c.sueldoBase32)} € con 32 h, más estas variables— va en la pestaña «Nómina base» del Excel.`]);
+  av.push(['muted',`Esto son las VARIABLES (${P ? 'a mes en curso: del mismo periodo del 26 al 25 que el salario base' : 'mes vencido'}). La nómina entera —el salario base bruto del 26 al 25 a ${n2(c.eurHoraBase)} €/h, con tope de ${n2(c.sueldoBase40)} € con 40 h y ${n2(c.sueldoBase32)} € con 32 h, más estas variables— va en la pestaña «Nómina base» del Excel.`]);
   av.push(['muted',`Hora extra: ${n2(c.eurHoraExtra)} €/h × utilización · Nocturna: ${n2(c.eurHoraNoc)} € × h × ${n2(c.factorNoc)} (${n2((c.eurHoraNoc||0)*(c.factorNoc||0))} € cada hora) · FAS: (neto − umbral) × ${n2(c.pctMBOFAS)} · umbral 40h=${n2(c.umbralFAS40)} / 32h=${n2(c.umbralFAS32)} · objetivo ${n2(c.horasMetaMes40)} h al mes con 40 h · utilización: sin recorte desde el ${pct(c.utilUmbral)}, exigido el ${pct(c.utilExigida)}`]);
   $('#avisos').innerHTML = av.map(([c2,t])=>`<div class="rounded-lg px-3 py-2 text-sm ${c2==='red'?'bg-telecab-red/10 text-telecab-red border border-telecab-red/30':c2==='amber'?'bg-telecab-warn/15 text-telecab-warn border border-telecab-warn/35':'bg-telecab-card2/40 text-telecab-muted'}">${esc(t)}</div>`).join('');
 }

@@ -240,6 +240,28 @@ const pad = n => String(n).padStart(2, '0');
 /** El mes de TRABAJO de una nómina: el anterior al del pago. */
 const mesVencido = (mes, ano) => (mes === 1 ? { mes: 12, ano: ano - 1 } : { mes: mes - 1, ano });
 
+// ── LAS VARIABLES, A MES EN CURSO DESDE LA NÓMINA DE DICIEMBRE (02/12/2026) ──
+// Camilo: «Sí, pasa /nominas y A3 al 26–25 desde diciembre. Vamos a pagar así
+// desde el 26 de noviembre». Desde la nómina de DICIEMBRE de 2026, las
+// variables de una nómina son las del 26 del mes anterior al 25 de ese mes,
+// como el salario base (la de diciembre, del 26/11 al 25/12). Hasta la de
+// noviembre, a mes vencido: el mes anterior, del 1 al último (la de noviembre,
+// octubre). Las congeladas no se tocan.
+const PRIMERA_A_MES_EN_CURSO = { mes: 12, ano: 2026 };
+const INICIO_MES_EN_CURSO = '2026-11-26';   // el primer día pagado así
+const esAMesEnCurso = (mes, ano) => ano > PRIMERA_A_MES_EN_CURSO.ano
+  || (ano === PRIMERA_A_MES_EN_CURSO.ano && mes >= PRIMERA_A_MES_EN_CURSO.mes);
+/** La ventana de las variables de la nómina de PAGO `mes/ano`: { desde, hasta } a mes en curso, o null (a mes vencido). */
+function ventanaDePago(mes, ano) {
+  if (!esAMesEnCurso(mes, ano)) return null;
+  const antes = mesVencido(mes, ano);
+  return { desde: `${antes.ano}-${pad(antes.mes)}-${pad(DIA_CORTE)}`, hasta: `${ano}-${pad(mes)}-${pad(DIA_CORTE - 1)}` };
+}
+const ddmmaaaa = iso => String(iso || '').split('-').reverse().join('/');
+/** «del 26/11/2026 al 25/12/2026» o «de octubre de 2026»: de qué son las variables. */
+const textoDelPeriodo = (v, mes, ano) => (v ? `del ${ddmmaaaa(v.desde)} al ${ddmmaaaa(v.hasta)}`
+  : `de ${MESES_NOM[mes - 1].toLowerCase()} de ${ano}`);
+
 // ── Config ──────────────────────────────────────────────────────────────────
 
 /**
@@ -597,7 +619,11 @@ const soloDias = {
 // prorratea por los días de la ventana. Sin ella, el mes de trabajo de siempre.
 async function calcular(mesNom, anoNom, opciones = {}) {
   const cfg = opciones.config || await leerConfig();
-  const v = opciones.ventana;
+  // La ventana: la que se pida; si no, la de esa nómina de pago (a mes en
+  // curso desde la de diciembre de 2026). Con `natural`, el mes anterior
+  // entero, a mes vencido: lo pide el parte de la ETT (mes trabajado) y lo de
+  // antes del cambio.
+  const v = opciones.natural ? null : (opciones.ventana || ventanaDePago(mesNom, anoNom));
   const esIso = x => /^\d{4}-\d{2}-\d{2}$/.test(String(x || ''));
   if (v && (!esIso(v.desde) || !esIso(v.hasta) || v.hasta < v.desde)) throw new Error('La ventana necesita desde y hasta (AAAA-MM-DD)');
   const { mes: mesV, ano: anoV } = mesVencido(mesNom, anoNom);
@@ -740,6 +766,9 @@ async function calcular(mesNom, anoNom, opciones = {}) {
     mes: mesNom, ano: anoNom, mesNombre: MESES_NOM[mesNom - 1], diasDelMes,
     mesDatos: mesD, anoDatos: anoD, mesDatosNombre: MESES_NOM[mesD - 1],
     desde, hasta,
+    // De qué son las variables (02/12/2026): a mes en curso, «del 26/11/2026 al
+    // 25/12/2026»; a mes vencido, «de octubre de 2026».
+    aMesEnCurso: !!v, periodoTexto: textoDelPeriodo(v, mesD, anoD),
     filas, filasETT, totales, config: cfg,
     congelada: false,
     avisos: {
@@ -942,7 +971,8 @@ async function nominaBase(mes, ano, opciones = {}) {
   return {
     mes, ano, mesNombre: MESES_NOM[mes - 1],
     ventana: v, config: cfg,
-    variablesDe: vars ? { mesNombre: MESES_NOM[vars.mesDatos - 1], ano: vars.anoDatos, congelada: !!vars.congelada } : null,
+    variablesDe: vars ? { mesNombre: MESES_NOM[vars.mesDatos - 1], ano: vars.anoDatos, congelada: !!vars.congelada,
+      aMesEnCurso: !!vars.aMesEnCurso, periodoTexto: vars.periodoTexto || null } : null,
     filas, totales,
     avisos: {
       enCurso: v.enCurso, sinEmpezar: v.sinEmpezar,
@@ -973,7 +1003,9 @@ const mesSiguiente = (mes, ano) => (mes === 12 ? { mes: 1, ano: ano + 1 } : { me
  */
 async function paraETT(mesTrabajo, anoTrabajo) {
   const pago = mesSiguiente(mesTrabajo, anoTrabajo);
-  const r = await calcular(pago.mes, pago.ano);
+  // El mes natural que se pide, aunque la nómina de ese pago vaya ya del 26 al
+  // 25 (02/12/2026): un parte de trabajo lleva el mes que dice.
+  const r = await calcular(pago.mes, pago.ano, { natural: true });
   const cfg = r.config;
   // Solo la baja que cae DENTRO del mes que se pide. Una de hace tres meses no
   // pinta nada en este parte, y una del mes que viene todavia no ha pasado: en
@@ -1071,9 +1103,17 @@ async function finiquito(conductorId) {
   const [ab, mb] = [Number(persona.baja.slice(0, 4)), Number(persona.baja.slice(5, 7))];
   const anterior = mesVencido(mb, ab);
 
-  // Los dos meses de TRABAJO: el de la baja y el de antes.
+  // LO QUE QUEDA SIN PAGAR AL IRSE:
+  //   · Desde el 26/11/2026, a mes en curso (02/12/2026): el periodo de la
+  //     nómina en que cae la baja, del 26 a su baja. El de antes ya lo pagó su
+  //     nómina.
+  //   · Antes, a mes vencido: los dos meses de TRABAJO, el de la baja y el de
+  //     antes (el de antes se habría pagado el mes de la baja).
   const cfg = await leerConfig();
-  const meses = await mesesDeTrabajo(cid, persona, [anterior, { mes: mb, ano: ab }], cfg);
+  const tramos = persona.baja >= INICIO_MES_EN_CURSO
+    ? [tramoDePago(periodoDeVariables(persona.baja).pago)]
+    : [anterior, { mes: mb, ano: ab }].map(tramoDeMes);
+  const meses = await mesesDeTrabajo(cid, persona, tramos, cfg);
   const total = meses.reduce((n, m) => n + (m.fila ? Number(m.fila.total) || 0 : 0), 0);
   return { persona, meses, total: r2(total), config: cfg };
 }
@@ -1084,30 +1124,50 @@ async function finiquito(conductorId) {
  * `calcular` que pinta la pantalla (que va por mes de PAGO, el siguiente al
  * trabajado) y su fila, más los días.
  */
-async function mesesDeTrabajo(cid, persona, trabajos, cfg) {
-  const baja = persona.baja ? { mes: Number(persona.baja.slice(5, 7)), ano: Number(persona.baja.slice(0, 4)) } : null;
+// UN TRAMO es lo que paga una nómina: un mes natural de TRABAJO (a mes vencido,
+// hasta la nómina de noviembre de 2026) o el periodo del 26 al 25 de una nómina
+// de PAGO (a mes en curso, desde la de diciembre de 2026).
+const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+function tramoDeMes(t) {
+  const fin = new Date(t.ano, t.mes, 0).getDate();
+  return { mes: t.mes, ano: t.ano, natural: true, pago: mesSiguiente(t.mes, t.ano),
+    desde: `${t.ano}-${pad(t.mes)}-01`, hasta: `${t.ano}-${pad(t.mes)}-${pad(fin)}`,
+    etiqueta: `${MESES_NOM[t.mes - 1]} ${t.ano}` };
+}
+function tramoDePago(p) {
+  const v = ventanaDePago(p.mes, p.ano);
+  const corta = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+  return { mes: p.mes, ano: p.ano, natural: false, pago: p, desde: v.desde, hasta: v.hasta,
+    etiqueta: `Nómina de ${MESES_NOM[p.mes - 1].toLowerCase()} ${p.ano} (del ${corta(v.desde)} al ${corta(v.hasta)})`,
+    // El nombre de la pestaña del Excel: corto y sin barras (Excel no las admite).
+    hoja: `Nómina ${MESES_CORTOS[p.mes - 1]} ${p.ano}` };
+}
+
+async function mesesDeTrabajo(cid, persona, tramos, cfg) {
   const hoy = hoyMadrid();
   const meses = [];
-  for (const t of trabajos) {
-    const pago = mesSiguiente(t.mes, t.ano);
-    const r = await calcular(pago.mes, pago.ano, { config: cfg });
+  for (const t of tramos) {
+    // La misma cuenta que la nómina, solo de esta persona (02/12/2026): su fila
+    // sale igual que en la de todos, y sin calcular a toda la plantilla.
+    const r = await calcular(t.pago.mes, t.pago.ano, {
+      config: cfg, conductorId: cid, ...(t.natural ? { natural: true } : { ventana: { desde: t.desde, hasta: t.hasta } }) });
     // Quien es de ETT ya no está en `filas` (la nómina es solo de propia),
     // pero su mes sí se calcula: va en `filasETT`. Quien cambió de una a otra
     // ese mes tiene una fila en cada lista, y aquí va el mes entero: las dos
     // juntas, que es lo que suman sus días.
     const fila = unirFilas([...(r.filas || []), ...(r.filasETT || [])]
       .filter(x => Number(x.conductorId) === cid));
-    const diasDelMes = new Date(t.ano, t.mes, 0).getDate();
     meses.push({
-      mes: t.mes, ano: t.ano,
-      etiqueta: `${MESES_NOM[t.mes - 1]} ${t.ano}`,
-      esMesDeLaBaja: !!baja && t.mes === baja.mes && t.ano === baja.ano,
-      // El mes que aún no ha terminado: van los datos hasta hoy.
-      enCurso: `${t.ano}-${pad(t.mes)}` === hoy.slice(0, 7),
-      diasDelMes,
-      diasDeAlta: diasDeAltaEnMes(persona, t.mes, t.ano, diasDelMes),
+      mes: t.mes, ano: t.ano, desde: t.desde, hasta: t.hasta, aMesEnCurso: !t.natural,
+      etiqueta: t.etiqueta, hoja: t.hoja || null,
+      // El tramo en que cae su baja.
+      esMesDeLaBaja: !!persona.baja && persona.baja >= t.desde && persona.baja <= t.hasta,
+      // El que aún no ha terminado: van los datos hasta hoy.
+      enCurso: hoy >= t.desde && hoy <= t.hasta,
+      diasDelMes: diasEntre(t.desde, t.hasta),
+      diasDeAlta: diasDeAltaEn(persona, t.desde, t.hasta),
       fila,
-      dias: await diaADia(cid, t.mes, t.ano, fila, persona, cfg),
+      dias: await diaADia(cid, t.desde, t.hasta, fila, persona, cfg),
     });
   }
   return meses;
@@ -1154,15 +1214,27 @@ const PRIMER_MES_EXTRAS = { mes: 7, ano: 2026 };
  * Los meses que se pueden pedir en «Extras»: de julio de 2026 al mes en curso,
  * el más reciente primero. `clave` es 'AAAA-MM'.
  */
+// DESDE LA NÓMINA DE DICIEMBRE DE 2026 (02/12/2026), cada «mes» de las extras
+// es el periodo de una nómina, del 26 al 25 ('2026-12' = la de diciembre, del
+// 26/11 al 25/12), que es lo que se paga. Hasta noviembre, el mes natural de
+// trabajo, como siempre (noviembre se pagaba en diciembre a mes vencido; sus
+// días del 26 al 30 salen también en el periodo de la de diciembre).
+const tramoDeClave = k => {
+  const t = { ano: Number(k.slice(0, 4)), mes: Number(k.slice(5, 7)) };
+  return esAMesEnCurso(t.mes, t.ano) ? tramoDePago(t) : tramoDeMes(t);
+};
+
 function mesesDeExtras() {
   const hoy = hoyMadrid();
-  const fin = { mes: Number(hoy.slice(5, 7)), ano: Number(hoy.slice(0, 4)) };
+  const natural = { mes: Number(hoy.slice(5, 7)), ano: Number(hoy.slice(0, 4)) };
+  const pago = periodoDeVariables(hoy).pago;
+  const fin = esAMesEnCurso(pago.mes, pago.ano) ? pago : natural;
   const out = [];
   for (let t = { ...PRIMER_MES_EXTRAS };
     t.ano < fin.ano || (t.ano === fin.ano && t.mes <= fin.mes);
     t = mesSiguiente(t.mes, t.ano)) {
-    out.push({ clave: `${t.ano}-${pad(t.mes)}`, etiqueta: `${MESES_NOM[t.mes - 1]} ${t.ano}`,
-      enCurso: t.mes === fin.mes && t.ano === fin.ano });
+    const tr = tramoDeClave(`${t.ano}-${pad(t.mes)}`);
+    out.push({ clave: `${t.ano}-${pad(t.mes)}`, etiqueta: tr.etiqueta, enCurso: hoy >= tr.desde && hoy <= tr.hasta });
   }
   return out.reverse();
 }
@@ -1188,9 +1260,8 @@ async function extras(conductorId, claves) {
 
   const persona = await repo.personaConBaja(cid);
   if (!persona) throw new Error('No encuentro a esa persona');
-  const trabajos = pedidas.sort().map(k => ({ ano: Number(k.slice(0, 4)), mes: Number(k.slice(5, 7)) }));
   const cfg = await leerConfig();
-  const meses = await mesesDeTrabajo(cid, persona, trabajos, cfg);
+  const meses = await mesesDeTrabajo(cid, persona, pedidas.sort().map(tramoDeClave), cfg);
   const total = meses.reduce((n, m) => n + (m.fila ? Number(m.fila.total) || 0 : 0), 0);
   return { persona, meses, total: r2(total), config: cfg };
 }
@@ -1209,14 +1280,16 @@ async function extras(conductorId, claves) {
  *     umbral);
  *   · el descuento de espera por baja utilización (la utilización es la del mes).
  */
-async function diaADia(cid, mes, ano, fila, persona, cfg) {
-  const diasDelMes = new Date(ano, mes, 0).getDate();
-  const desde = `${ano}-${pad(mes)}-01`;
-  const hasta = `${ano}-${pad(mes)}-${pad(diasDelMes)}`;
+// Desde el 02/12/2026 va por una VENTANA de fechas (`desde`–`hasta`), con cada
+// día como «día N de la ventana», igual que `calcular`: un mes natural es la del
+// 1 al último (y entonces el día N es el día del mes, como siempre) y un periodo
+// de la nómina, la del 26 al 25.
+async function diaADia(cid, desde, hasta, fila, persona, cfg) {
+  const diasDelMes = diasEntre(desde, hasta);
   const [horas, dinero, jus, aus] = await Promise.all([
-    repo.horasDelMes(desde, hasta, { conductorId: cid }),
-    repo.dineroPorDia(cid, desde, hasta),
-    repo.justificantesDelMes(desde, hasta, { conductorId: cid }),
+    repo.horasDelMes(desde, hasta, { conductorId: cid, enVentana: true }),
+    repo.dineroPorDia(cid, desde, hasta, { enVentana: true }),
+    repo.justificantesDelMes(desde, hasta, { conductorId: cid, enVentana: true }),
     repo.ausenciasDelPeriodo(desde, hasta, { conductorId: cid }),
   ]);
   const a = aus.get(cid) || { vacaciones: [], permiso: [] };
@@ -1228,7 +1301,7 @@ async function diaADia(cid, mes, ano, fila, persona, cfg) {
 
   return Array.from({ length: diasDelMes }, (_, i) => {
     const d = i + 1;
-    const fecha = `${ano}-${pad(mes)}-${pad(d)}`;
+    const fecha = masDias(desde, i);
     const x = h.dias.get(d) || vacio;
     const din = dinero.get(d) || { neto: 0, propinas: 0, peajes: 0 };
     const jAprobada = j.aprobados.includes(d);
@@ -1267,19 +1340,13 @@ async function diaADia(cid, mes, ano, fila, persona, cfg) {
   });
 }
 
-/** Cuántos días de ese mes estuvo la persona de alta. */
-function diasDeAltaEnMes(persona, mes, ano, diasDelMes) {
-  const dentro = (iso, cual) => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
-    if (!m) return cual === 'alta' ? 1 : diasDelMes;
-    const a = Number(m[1]), me = Number(m[2]), d = Number(m[3]);
-    if (a < ano || (a === ano && me < mes)) return cual === 'alta' ? 1 : 0;
-    if (a > ano || (a === ano && me > mes)) return cual === 'alta' ? diasDelMes + 1 : diasDelMes;
-    return d;
-  };
-  const desde = dentro(persona.alta, 'alta');
-  const hasta = dentro(persona.baja, 'baja');
-  return Math.max(0, Math.min(hasta, diasDelMes) - Math.max(desde, 1) + 1);
+/** Cuántos días de la ventana `desde`–`hasta` estuvo la persona de alta. */
+function diasDeAltaEn(persona, desde, hasta) {
+  const iso = x => (/^\d{4}-\d{2}-\d{2}$/.test(String(x || '')) ? String(x) : null);
+  const a = iso(persona.alta), b = iso(persona.baja);
+  const ini = a && a > desde ? a : desde;
+  const fin = b && b < hasta ? b : hasta;
+  return fin < ini ? 0 : diasEntre(ini, fin);
 }
 
 async function cargar(mes, ano) {
@@ -1287,6 +1354,11 @@ async function cargar(mes, ano) {
   if (cong) {
     cong.mesNombre = MESES_NOM[cong.mes - 1];
     cong.mesDatosNombre = MESES_NOM[cong.mesDatos - 1];
+    // Su periodo sale de su mes de pago, como al calcularla.
+    const v = ventanaDePago(cong.mes, cong.ano);
+    const finMes = new Date(cong.anoDatos, cong.mesDatos, 0).getDate();
+    Object.assign(cong, v ? { desde: v.desde, hasta: v.hasta } : { desde: `${cong.anoDatos}-${pad(cong.mesDatos)}-01`, hasta: `${cong.anoDatos}-${pad(cong.mesDatos)}-${pad(finMes)}` },
+      { aMesEnCurso: !!v, periodoTexto: textoDelPeriodo(v, cong.mesDatos, cong.anoDatos) });
     return { fuente: 'congelada', resultado: cong };
   }
   return { fuente: 'calculada', resultado: await calcular(mes, ano) };
@@ -1368,6 +1440,7 @@ module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
   periodoDeVariables, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
+  ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de diciembre de 2026
   leerConfig, guardarConfig,
   esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)
   calcular, cargar, congelar, descongelar, mesesCongelados, paraETT, finiquito, extras, mesesDeExtras,
@@ -1375,7 +1448,7 @@ module.exports = {
   horasDelDia,
   leerCongelada: (mes, ano) => repo.leerCongelada(mes, ano),
   // Expuestos para poder probar el prorrateo y el cálculo sin base de datos.
-  _situarAlta: situarAlta, _calcularFila: calcularFila, _mesVencido: mesVencido,
+  _situarAlta: situarAlta, _calcularFila: calcularFila, _mesVencido: mesVencido, _diasDeAltaEn: diasDeAltaEn,
   _objetivoDe: objetivoDe, _mesSiguiente: mesSiguiente, _umbralDe: umbralDe,
   _ventanaBase: ventanaBase, _filaBase: filaBase, _esperaQuitada: esperaQuitada,
   _partesDelMes: partesDelMes, _unirFilas: unirFilas,

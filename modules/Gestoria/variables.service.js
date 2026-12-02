@@ -130,7 +130,11 @@ async function calcularDelErp(periodo, cli = null) {
     lineas.push({ conductorId: d.conductor_id, concepto: d.concepto, importe: r2(d.importe), origen: 'descuento',
       detalle: d.n === 1 ? '1 descuento' : `${d.n} descuentos` });
   }
-  return { lineas, avisos: [...new Set(avisos)], fuente: variable ? variable.fuente : null };
+  // De qué periodo es (02/12/2026): desde la nómina de diciembre de 2026, a mes
+  // en curso, del 26 del mes anterior al 25; antes, el mes anterior entero.
+  const res = variable && variable.resultado;
+  return { lineas, avisos: [...new Set(avisos)], fuente: variable ? variable.fuente : null,
+    periodoVariable: res && res.periodoTexto ? `${res.periodoTexto}, ${res.aMesEnCurso ? 'a mes en curso' : 'a mes vencido'}` : null };
 }
 
 /** Rehace las líneas del ERP de un mes. Las de a mano se quedan. */
@@ -139,7 +143,7 @@ async function preparar({ periodo } = {}, quien) {
   if (!esPeriodo(periodo)) throw error('Elige el mes');
   await exigirTabla();
   await exigirAbierto(null, periodo);
-  const { lineas, avisos, fuente } = await calcularDelErp(periodo);
+  const { lineas, avisos, fuente, periodoVariable } = await calcularDelErp(periodo);
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'gestoria · variables', accion: 'cambio',
     motivo: `Variables de ${mesDe(periodo)} preparadas desde el ERP` }, async cli => {
     await exigirAbierto(cli, periodo);
@@ -151,7 +155,7 @@ async function preparar({ periodo } = {}, quien) {
   const total = t => r2(lineas.filter(l => l.origen === t).reduce((s, l) => s + l.importe, 0));
   return { ok: true, periodo, mes: mesDe(periodo), lineas: lineas.length, antes: r.quitadas, avisos,
     variable: total('variable'), descuentos: total('descuento'),
-    congelada: fuente === 'congelada',
+    congelada: fuente === 'congelada', periodoVariable,
     personas: new Set(lineas.map(l => l.conductorId)).size };
 }
 

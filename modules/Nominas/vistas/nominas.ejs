@@ -5,8 +5,9 @@
         <i class="fa-solid fa-money-check-dollar text-telecab-gold"></i> Nóminas
       </h1>
       <p class="text-sm text-telecab-muted mt-1">
-        Compensación variable del mes. <b class="text-telecab-text">A mes vencido</b>: la nómina de un mes
-        usa los datos del anterior (la de Julio = trabajo de Junio).
+        Compensación variable del mes. Desde la nómina de diciembre de 2026, <b class="text-telecab-text">a mes en curso</b>:
+        del 26 del mes anterior al 25, como el salario base (la de diciembre = del 26/11 al 25/12).
+        Hasta la de noviembre, a mes vencido (la de julio = trabajo de junio).
       </p>
     </div>
     <div class="flex items-center gap-2">
@@ -58,7 +59,8 @@
   <!-- ══ Parte de la ETT ══ -->
   <!-- Va aparte y con su propio selector A PROPÓSITO: este fichero se pide por
        mes TRABAJADO (eliges agosto, salen los datos de agosto) mientras que la
-       nómina de arriba va a mes vencido. Compartir el selector sería la forma
+       nómina de arriba va por mes de pago (desde diciembre de 2026, del 26 al
+       25). Compartir el selector sería la forma
        más rápida de que alguien mande el mes equivocado a la agencia. -->
   <div class="rounded-xl bg-telecab-card border border-telecab-border mb-5 px-4 py-3">
     <div class="flex flex-wrap items-center gap-3">
@@ -69,7 +71,7 @@
         <p class="text-xs text-telecab-muted mt-1">
           Horas trabajadas (rodadas + justificadas), nocturnidad <b>en horas</b>, propinas y peajes.
           Sin MBO: eso lo paga la agencia, no nosotros.
-          <b class="text-telecab-warn">Va por mes trabajado</b>, no a mes vencido.
+          <b class="text-telecab-warn">Va por mes trabajado</b> (del 1 al último), no por nómina.
         </p>
       </div>
       <select id="ett-mes" aria-label="Mes trabajado del parte de la ETT" class="px-3 py-2 rounded-lg bg-telecab-card2 border border-telecab-border text-telecab-text text-sm"></select>

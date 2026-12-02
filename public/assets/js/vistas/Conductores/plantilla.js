@@ -1215,7 +1215,8 @@
         opciones: meses.map(m => ({ valor: m.clave, texto: m.etiqueta + (m.enCurso ? ' · en curso, hasta hoy' : '') })) },
     ], { textoBoton: 'Descargar',
          nota: 'Un solo Excel con el resumen de cada mes y una pestaña por mes, día a día: horas, J, '
-             + 'nocturnidad, propinas, peajes y facturación. El mes en curso va con lo trabajado hasta hoy.' });
+             + 'nocturnidad, propinas, peajes y facturación. El mes en curso va con lo trabajado hasta hoy. '
+             + 'Desde la nómina de diciembre de 2026, cada mes es el de una nómina: del 26 del mes anterior al 25.' });
     const elegidos = v && Array.isArray(v.meses) ? v.meses : [];
     if (!elegidos.length) return;
     await descargarExcel(
