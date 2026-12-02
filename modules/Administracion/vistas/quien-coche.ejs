@@ -1,0 +1,47 @@
+<%#
+  ¿QUIÉN TENÍA EL COCHE? (Administración, 02/12/2026).
+  Una matrícula, un día y una hora: lo que dice cada fuente (BOLT, el
+  cuadrante, el bot, las puertas, Mapon, repostajes y excesos) y el
+  justificante en PDF. El JavaScript, en /assets/js/vistas/Administracion/quienCoche.js.
+%>
+
+<div class="tc-pantalla space-y-4">
+  <div>
+    <h1 class="text-2xl font-bold text-telecab-text flex items-center gap-2">
+      <i class="fa-solid fa-car-side text-telecab-gold" aria-hidden="true"></i> ¿Quién tenía el coche?
+    </h1>
+    <p class="text-sm text-telecab-muted mt-1">Una matrícula, un día y una hora: quién estaba planificado, quién estaba en el bot, quién estaba conectado en BOLT, quién abrió las puertas, dónde estaba el coche según Mapon y quién lo tuvo por última vez.</p>
+  </div>
+
+  <form id="qc-form" class="bg-telecab-card border border-telecab-border rounded-2xl p-4 flex flex-wrap items-end gap-3" novalidate>
+    <div>
+      <label for="qc-matricula" class="block text-xs text-telecab-muted mb-1">Matrícula</label>
+      <div class="flex gap-2">
+        <input id="qc-matricula" autocomplete="off" maxlength="15" placeholder="1234ABC"
+               class="w-32 px-3 py-2 bg-telecab-card2 border border-telecab-border rounded-xl text-sm uppercase">
+        <button type="button" id="qc-elegir" class="tc-boton" title="Elegir de la flota de Madrid" aria-label="Elegir el coche de la flota">
+          <i class="fa-solid fa-list" aria-hidden="true"></i>
+        </button>
+      </div>
+    </div>
+    <div>
+      <label for="qc-fecha" class="block text-xs text-telecab-muted mb-1">Día</label>
+      <input id="qc-fecha" class="js-fecha w-32 px-3 py-2 bg-telecab-card2 border border-telecab-border rounded-xl text-sm" placeholder="dd/mm/aaaa" readonly>
+    </div>
+    <div>
+      <label for="qc-hora" class="block text-xs text-telecab-muted mb-1">Hora</label>
+      <input id="qc-hora" autocomplete="off" maxlength="5" placeholder="hh:mm" inputmode="numeric"
+             class="w-24 px-3 py-2 bg-telecab-card2 border border-telecab-border rounded-xl text-sm">
+    </div>
+    <button type="submit" id="qc-consultar" class="tc-boton tc-boton--principal">
+      <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> Consultar
+    </button>
+    <button type="button" id="qc-pdf" class="tc-boton" disabled title="Descarga esta consulta en PDF, con quién la hizo y cuándo">
+      <i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Justificante
+    </button>
+  </form>
+
+  <div id="qc-resultado" aria-live="polite"></div>
+</div>
+
+<script src="<%= est('/assets/js/vistas/Administracion/quienCoche.js') %>"></script>

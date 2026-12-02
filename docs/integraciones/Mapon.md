@@ -239,7 +239,7 @@ Camilo: *«hazme el botón de puertas en el ERP»*. En **Vehículos**, en la fic
 
 ## Quién llama a Mapon
 
-Solo la [[Ingesta]] y los trabajos de fondo; ninguna pantalla pregunta a Mapon en vivo. Antes sí: las alertas se pedían en **cada carga** de la pantalla de Operaciones, así que si Mapon estaba caído la pantalla no decía "esto es de hace un rato", decía error — y como la ventana de la API es de 31 días, lo anterior no existía para nadie.
+Solo la [[Ingesta]] y los trabajos de fondo. Hay **una excepción**, elegida por Camilo: [[Quien tenia el coche]] (02/12/2026) pregunta en cada consulta por un coche (`recorridoUnidad`, `route/list` con `include=driver_id`, 3 horas) y por su posición (`posicionEn`). Si Mapon no contesta, la pantalla sale igual con los trayectos guardados. Antes sí: las alertas se pedían en **cada carga** de la pantalla de Operaciones, así que si Mapon estaba caído la pantalla no decía "esto es de hace un rato", decía error — y como la ventana de la API es de 31 días, lo anterior no existía para nadie.
 
 | Tarea | Cada | Qué pide |
 |---|---|---|

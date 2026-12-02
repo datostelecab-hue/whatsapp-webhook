@@ -134,9 +134,14 @@
           const tit = s.titular ? `<p class="text-xs"><b>Titular por descarte:</b> ${esc(s.titular.nombre)}. ${esc(s.titular.texto)}</p>`
             : '<p class="text-xs text-telecab-muted">Sin titular por descarte: el cuadrante no tiene a una sola persona en ese turno.</p>';
           const notas = (s.notas || []).length ? `<ul class="text-xs text-telecab-muted list-disc pl-5">${s.notas.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
+          // Todo lo demás (puertas, Mapon, quién lo tuvo antes…), en «¿Quién tenía el coche?», con su llave.
+          const inf = String(d.infraccion || '').replace('T', ' ');
+          const mas = P.coche && inf.length >= 16
+            ? `<p class="text-xs"><a class="text-telecab-gold underline" href="/quien-tenia-el-coche?matricula=${encodeURIComponent(d.matricula)}&fecha=${encodeURIComponent(inf.slice(0, 10))}&hora=${encodeURIComponent(inf.slice(11, 16))}">
+                <i class="fa-solid fa-car-side" aria-hidden="true"></i> Ver todo lo que se sabe de este coche a esa hora</a></p>` : '';
           hueco.innerHTML = `${cab}
             <p class="text-xs text-telecab-muted">Turno de ${t.turno === 'dia' ? 'día' : 'noche'} del ${esc(dmy(t.dia))}${t.cambio ? `, a ${t.minutosAlCambio} min del relevo de las ${esc(t.cambioA)}` : ''}. Calculada el ${esc(dmyh((s.calculada || '').replace('T', ' ')))}.</p>
-            ${cands}${tit}${notas}`;
+            ${cands}${tit}${notas}${mas}`;
         } },
         { titulo: 'La resolución', icono: 'fa-scale-balanced', visible: d => ['escalada', 'atribuida', 'anulada'].includes(d.estado), campos: [
           { etiqueta: 'Conductor', visible: d => !!d.conductor, html: true,

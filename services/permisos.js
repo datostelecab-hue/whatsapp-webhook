@@ -321,6 +321,10 @@ const CATALOGO = [
       { clave: '/caja/contar', etiqueta: 'Caja · contar (el lunes)', manual: true },
       { clave: '/caja/firmar', etiqueta: 'Caja · firmar el conteo y el arqueo mensual', manual: true },
     ] },
+    // ¿QUIÉN TENÍA EL COCHE? (02/12/2026): una matrícula, un día y una hora, y lo
+    // que dice cada fuente. Llave propia que no reparte ningún rol: se da persona
+    // a persona (lo eligió Camilo). Solo lee.
+    { clave: '/quien-tenia-el-coche', etiqueta: '¿Quién tenía el coche? (una matrícula a una hora)', manual: true },
   ] },
   { grupo: 'Puertas', items: [
     // ESTO NO ES UNA PANTALLA: es abrir la puerta de un coche por WhatsApp.

@@ -427,6 +427,8 @@ app.use('/firmas', require('./modules/RRHH/firmas.controller'));
 app.use('/multas', require('./modules/Administracion/multas.controller'));
 // La caja: conteos del lunes con sus firmas, arqueo mensual y el comprobante de cada cobro (ítem 12, db/314).
 app.use('/caja', require('./modules/Administracion/caja.controller'));
+// ¿Quién tenía el coche?: una matrícula a una hora, todas las fuentes y el justificante (02/12/2026).
+app.use('/quien-tenia-el-coche', require('./modules/Administracion/quienCoche.controller'));
 // Los comunicados a la plantilla, con su «Lo he leído» en el portal (módulos 6 y 9, db/305).
 app.use('/comunicados', require('./modules/RRHH/comunicados.controller'));
 // El SMS certificado de Mensatek, con su certificado en el expediente (módulo 9, db/306).

@@ -24,7 +24,12 @@ const responde = fn => async (req, res) => {
 router.get('/', async (req, res) => {
   const q = await quien(req);
   const [gestionar, escalado] = await Promise.all([multas.puede(q, multas.CLAVE_GESTIONAR), multas.puede(q, multas.CLAVE_ESCALADO)]);
-  res.render('multas', { titulo: 'Multas', seccion: 'multas', layout: 'layout-gestion', puede: { gestionar, escalado } });
+  // «¿Quién tenía el coche?» (02/12/2026): el enlace desde la multa, para quien tenga su llave.
+  let coche = ['superadmin', 'desarrollador'].includes(q.rol);
+  if (!coche && q.usuarioId) {
+    try { coche = (await require('../../services/permisos').clavesDe(q.usuarioId)).has('/quien-tenia-el-coche'); } catch (_) { coche = false; }
+  }
+  res.render('multas', { titulo: 'Multas', seccion: 'multas', layout: 'layout-gestion', puede: { gestionar, escalado, coche } });
 });
 
 router.get('/api/lista', responde(async req => multas.lista(await quien(req))));

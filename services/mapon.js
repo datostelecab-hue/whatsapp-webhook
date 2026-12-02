@@ -1304,6 +1304,37 @@ async function posicionEn(unitId, ms) {
   return Number.isFinite(t) ? { t, lat, lng } : null;
 }
 
+/**
+ * EL RECORRIDO DE UNA UNIDAD alrededor de una hora: sus trayectos y sus paradas
+ * (`route/list.json` con `include=driver_id`), en orden, con la dirección y el
+ * conductor que Mapon atribuyó a cada trayecto. Lo usa «¿Quién tenía el
+ * coche?» (Administración, 02/12/2026). Una sola llamada de lectura.
+ * → [{ tipo: 'ruta'|'parada', desde, hasta (ms UTC; null si sigue), metros,
+ *      driverId, inicio: { lat, lng, direccion }, fin: { … } | null }]
+ */
+async function recorridoUnidad(unitId, desdeMs, hastaMs) {
+  const j = await pedir('route/list.json', `unit_id=${encodeURIComponent(unitId)}&${rangoMs(desdeMs, hastaMs)}&include=driver_id`);
+  const rutas = ((j && j.data && j.data.units && j.data.units[0]) || {}).routes || [];
+  const punto = p => {
+    if (!p) return null;
+    const lat = Number(p.lat), lng = Number(p.lng);
+    const vale = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);   // la isla nula
+    return { lat: vale ? lat : null, lng: vale ? lng : null, direccion: txt(p.address) || null };
+  };
+  return rutas
+    .filter(r => r.start && Number.isFinite(msUTC(r.start.time)))
+    .map(r => ({
+      tipo: r.type === 'route' ? 'ruta' : 'parada',
+      desde: msUTC(r.start.time),
+      hasta: r.end && r.end.time && Number.isFinite(msUTC(r.end.time)) ? msUTC(r.end.time) : null,
+      metros: r.type === 'route' ? Math.round(Number(r.distance) || 0) : 0,
+      driverId: r.driver_id != null && r.driver_id !== '' ? String(r.driver_id) : null,
+      inicio: punto(r.start),
+      fin: r.type === 'route' ? punto(r.end) : null,
+    }))
+    .sort((a, b) => a.desde - b.desde);
+}
+
 /** La capacidad del depósito si está puesta en Mapon (`fuel_tank`; el 22/10/2026, solo el 3035LTX). */
 async function capacidadDeposito(unitId) {
   const j = await pedir('unit/list.json', `unit_id=${encodeURIComponent(unitId)}&include[]=fuel_tank`);
@@ -1329,7 +1360,7 @@ module.exports = {
   TIPOS, UMBRAL, MAX_DIAS,
   leerAlertas, leerAlertasCrudas, listarSetups,
   leerCombustible, leerRecorridoUnidad,
-  nivelDeposito, nivelPorcentaje, gastadoYKm, paradasUnidad, posicionEn, capacidadDeposito,
+  nivelDeposito, nivelPorcentaje, gastadoYKm, paradasUnidad, posicionEn, capacidadDeposito, recorridoUnidad,
   unidadPorMatricula, elegirEquipo, tieneReleCorte, listarConductores, crearConductor,
   asignarConductor, desasignarConductor, conductoresDeUnidad, unidadDeConductor, kmEnVentana, kmEnVentanaExacto,
   comandosDisponibles, ejecutarComando, ejecutarComandoSeguro, olvidarCatalogo,

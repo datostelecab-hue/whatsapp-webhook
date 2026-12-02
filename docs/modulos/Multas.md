@@ -77,6 +77,10 @@ Las tres son `manual`, y las dos de dentro **no** son `escribir`: Ignacio decide
 
 Todo va al libro de auditoría (`auditoria_vigilar('multa')`). El número del menú (`multas.pendientes`) cuenta las pendientes para Daiane y las escaladas para Ignacio.
 
+## Ver todo lo demás
+
+En la ficha de una multa, «Quién llevaba el coche» enlaza a [[Quien tenia el coche]] con la matrícula, el día y la hora ya puestos (02/12/2026), para quien tenga su llave. Allí salen también las puertas, el motor, Mapon, los repostajes, los excesos y quién tuvo el coche por última vez, y se descarga el justificante.
+
 ## Lo que falta
 
 - **Leer el correo de Angie**, cuando se sepa el buzón y el formato.
