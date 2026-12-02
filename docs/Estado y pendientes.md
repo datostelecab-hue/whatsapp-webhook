@@ -7,7 +7,7 @@ actualizado: 2026-11-23
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
-- **Aplicar `db/321`** (02/12/2026): Mercedes hace todo lo que hacía Daiane (funciones del puesto Administración, sus llaves, Descuentos en nómina y sus tareas abiertas). Hasta aplicarla, las funciones de Daiane no le llegan a nadie. Ver [[Organizacion]].
+- **Aplicar `db/321` y `db/322`** (02/12/2026): Mercedes hace todo lo que hacía Daiane (funciones del puesto Administración, sus llaves, Descuentos en nómina, sus tareas abiertas y sus tres canales privados del chat). Hasta aplicarlas, las funciones de Daiane no le llegan a nadie. Ver [[Organizacion]].
 
 - **Aplicar `db/281`** (24/11/2026), justo después de subir: marca la ficha de pruebas para que no cuente como un alta (gestoría, nómina, contratos, recuentos…). Hasta aplicarla, sigue contando.
 - **Aplicar `db/280`** (24/11/2026): el conductor de pruebas. Después, en Plantilla, a la ficha «… (PRUEBAS)»: tu teléfono, tu email y, como número de documento, el teléfono. Ver [[Portal de conductores#El conductor de pruebas (24/11/2026, db/280)]].

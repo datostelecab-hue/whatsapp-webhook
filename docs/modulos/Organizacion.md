@@ -60,6 +60,7 @@ Sale de los descriptivos de puesto y los ciclos de trabajo de RR. HH., Administr
 - **Funciones**: las del puesto de Daiane: cuenta la caja el lunes (`caja_arqueo`), recoge lo de quien se va (`credenciales_combustible`), documentación de los coches, multas y reintegros.
 - **Llaves**: las de Daiane que le faltaban (`/bitacora/justificar`, `/cobertura`, `/puertas`), menos las de una sola persona. Y las de [[Descuentos en nomina|Descuentos en nómina]] para verlos y proponerlos; aprobarlos no se pidió. De Recaudación y remesas ya las tenía todas.
 - **Tareas abiertas** de Daiane (9 en producción: una a mano y 8 de recoger material de bajas): pasan a Mercedes con su evento «reasignada» en la historia. Las cerradas y los tickets (todos cerrados) se quedan como estaban.
+- **Canales privados del chat** (db/322): Mercedes entra en los tres donde estaba Daiane y ella no (martes-10am, escalaciones-lorenzo y efectivo). Camilo, sabiendo que lee lo escrito antes: *«Sí, métela»*. Entra como con el botón «Añadir»: lo de antes, marcado como leído.
 - Daiane conserva lo suyo: bloqueada no entra ni recibe nada.
 - Si alguien vuelve a ocupar el puesto Administración, las funciones le llegarán por el puesto; las de Mercedes se le quitan en «Organización» → la persona → funciones.
 
