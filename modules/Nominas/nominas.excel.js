@@ -62,7 +62,7 @@ const sello = () => new Intl.DateTimeFormat('es-ES', {
 
 const fechaCorta = iso => (iso ? String(iso).slice(0, 10).split('-').reverse().join('/') : '');
 
-// DE QUÉ SON LAS VARIABLES (02/12/2026): desde la nómina de diciembre de 2026, a
+// DE QUÉ SON LAS VARIABLES (02/12/2026): desde la nómina de noviembre de 2026, a
 // mes en curso, del 26 del mes anterior al 25; hasta la de noviembre, a mes
 // vencido, el mes anterior entero.
 const deQueSon = r => (r.aMesEnCurso
@@ -490,7 +490,7 @@ function hojaNominaBase(wb, idLogo, b) {
     'Quien pasa del tope tiene su base asegurada: lo que pasa se cobra por las variables (el MBO de horas o el FAS). ' +
       'Quien no llega cobra lo que hizo.',
     `TOTAL NÓMINA = salario base bruto (del 26 al 25, mes corriente) + el TOTAL de las variables (${b.variablesDe && b.variablesDe.aMesEnCurso
-      ? 'del mismo periodo: desde la nómina de diciembre de 2026 van a mes en curso' : 'el mes anterior, del 1 al último'}).`,
+      ? 'del mismo periodo: desde la nómina de noviembre de 2026 van a mes en curso' : 'el mes anterior, del 1 al último'}).`,
     v.enCurso && !v.sinEmpezar
       ? 'El periodo aún no ha cerrado: la base va con lo trabajado hasta ayer contra el tope del periodo entero, así que casi nadie llega todavía.'
       : 'Solo plantilla propia: los de ETT los paga la agencia.',
@@ -1045,7 +1045,7 @@ async function libroDeMeses(r, { hoja, titulo, subtitulo, etiquetaTotal, avisos 
     'Las cifras son las MISMAS que enseña la pantalla de Nóminas para esos meses: este documento ' +
       'no recalcula nada por su cuenta.',
     'Las horas van por día natural (de 00:00 a 23:59 cada día) y las nocturnas son ' +
-      'el trozo entre las 22:00 y las 06:00. Desde la nómina de diciembre de 2026, cada nómina va del 26 al 25.',
+      'el trozo entre las 22:00 y las 06:00. Desde la nómina de noviembre de 2026, cada nómina va del 26 al 25.',
   ]);
 
   // ── Una pestaña por mes, día a día (06/10/2026) ──────────────────────────

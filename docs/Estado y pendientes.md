@@ -85,7 +85,11 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 
 ## El portal de conductores (19/10/2026)
 
-- **Las variables, a mes en curso desde la nómina de diciembre de 2026** (02/12/2026): `/nominas`, las variables para A3, el finiquito, las extras y el portal van del 26 al 25 (la de diciembre, del 26/11 al 25/12). El parte de la ETT sigue por mes trabajado. **Por confirmar con Camilo: que la nómina de noviembre pagó del 26/10 al 25/11**; si pagó octubre entero, del 1 al 25 de noviembre no lo paga ninguna nómina. Ver [[Nominas#A mes en curso desde la nómina de diciembre de 2026 (02/12/2026)]].
+- **Las variables, a mes en curso desde la nómina de noviembre de 2026** (02/12/2026; noviembre se pagó del 26/10 al 25/11): `/nominas`, las variables para A3, el finiquito, las extras y el portal van del 26 al 25. El parte de la ETT sigue por mes trabajado. **Para RR. HH.**:
+  - volver a «Preparar desde el ERP» las variables de noviembre en /gestoria si se quiere que el ERP guarde lo pagado (hoy son las de octubre entero);
+  - «Preparar» otra vez los 24 finiquitos sin aprobar con baja desde el 25/11, para que sus variables salgan con la regla nueva.
+
+  Ver [[Nominas#A mes en curso desde la nómina de noviembre de 2026 (02/12/2026)]].
 
 - **Aplicar `db/288`** (25/11/2026): la llave del informe de jornada para el SMAC (a Diana e Ignacio). Ver [[Informe de jornada]].
 - **Aplicar `db/287`** (25/11/2026): la plantilla de la gestoría (/gestoria, módulo 8). Después: en Parámetros, el «Coste diario estimado de Seguridad Social» y el «Correo de la gestoría»; y subir la proforma de noviembre. Ver [[Gestoria]].

@@ -130,7 +130,7 @@ async function calcularDelErp(periodo, cli = null) {
     lineas.push({ conductorId: d.conductor_id, concepto: d.concepto, importe: r2(d.importe), origen: 'descuento',
       detalle: d.n === 1 ? '1 descuento' : `${d.n} descuentos` });
   }
-  // De qué periodo es (02/12/2026): desde la nómina de diciembre de 2026, a mes
+  // De qué periodo es (02/12/2026): desde la nómina de noviembre de 2026, a mes
   // en curso, del 26 del mes anterior al 25; antes, el mes anterior entero.
   const res = variable && variable.resultado;
   return { lineas, avisos: [...new Set(avisos)], fuente: variable ? variable.fuente : null,

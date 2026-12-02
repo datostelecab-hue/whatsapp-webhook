@@ -104,7 +104,7 @@ Lo que se escribe en el **lienzo de A3NOM** (la plantilla «Conceptos» que mand
 
 | Origen | Conceptos |
 |---|---|
-| **La variable del mes** ([[Nominas]], la del mes de pago; la congelada si lo está, si no la calculada; **desde la de diciembre de 2026, del 26 del mes anterior al 25**, y el aviso de «Preparar» lo dice) | el MBO (el mayor de horas extra y FAS) → **066**, la nocturnidad → **053**, las propinas → **519**, los peajes → **607**. Solo plantilla propia: la ETT va en el parte de la agencia |
+| **La variable del mes** ([[Nominas]], la del mes de pago; la congelada si lo está, si no la calculada; **desde la de noviembre de 2026, del 26 del mes anterior al 25**, y el aviso de «Preparar» lo dice; las líneas de noviembre preparadas antes del 02/12 son de octubre entero: se rehacen con «Preparar») | el MBO (el mayor de horas extra y FAS) → **066**, la nocturnidad → **053**, las propinas → **519**, los peajes → **607**. Solo plantilla propia: la ETT va en el parte de la agencia |
 | **[[Descuentos en nomina]]** | lo ya descontado al cerrar el mes y lo aprobado o aplazado a él, cada uno con **su** concepto (753, 758, 751, 754) |
 | **A mano**, con motivo | lo demás: dietas, plus de calidad, festivos, regularización (que puede ir en negativo)… |
 

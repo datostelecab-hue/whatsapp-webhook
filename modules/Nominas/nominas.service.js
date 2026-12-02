@@ -240,15 +240,17 @@ const pad = n => String(n).padStart(2, '0');
 /** El mes de TRABAJO de una nómina: el anterior al del pago. */
 const mesVencido = (mes, ano) => (mes === 1 ? { mes: 12, ano: ano - 1 } : { mes: mes - 1, ano });
 
-// ── LAS VARIABLES, A MES EN CURSO DESDE LA NÓMINA DE DICIEMBRE (02/12/2026) ──
+// ── LAS VARIABLES, A MES EN CURSO DESDE LA NÓMINA DE NOVIEMBRE (02/12/2026) ──
 // Camilo: «Sí, pasa /nominas y A3 al 26–25 desde diciembre. Vamos a pagar así
-// desde el 26 de noviembre». Desde la nómina de DICIEMBRE de 2026, las
-// variables de una nómina son las del 26 del mes anterior al 25 de ese mes,
-// como el salario base (la de diciembre, del 26/11 al 25/12). Hasta la de
-// noviembre, a mes vencido: el mes anterior, del 1 al último (la de noviembre,
-// octubre). Las congeladas no se tocan.
-const PRIMERA_A_MES_EN_CURSO = { mes: 12, ano: 2026 };
-const INICIO_MES_EN_CURSO = '2026-11-26';   // el primer día pagado así
+// desde el 26 de noviembre», y luego: «Noviembre se pagó del 26/10 al 25/11»
+// (con el Excel de Scripts de análisis/variables-ventana, del 26/11/2026). Así
+// que la primera a mes en curso es la de NOVIEMBRE de 2026: las variables de
+// una nómina son las del 26 del mes anterior al 25 de ese mes, como el salario
+// base (la de noviembre, del 26/10 al 25/11; la de diciembre, del 26/11 al
+// 25/12). Hasta la de octubre, a mes vencido: el mes anterior, del 1 al último
+// (la de octubre, septiembre). Las congeladas no se tocan.
+const PRIMERA_A_MES_EN_CURSO = { mes: 11, ano: 2026 };
+const INICIO_MES_EN_CURSO = '2026-10-26';   // el primer día pagado así
 const esAMesEnCurso = (mes, ano) => ano > PRIMERA_A_MES_EN_CURSO.ano
   || (ano === PRIMERA_A_MES_EN_CURSO.ano && mes >= PRIMERA_A_MES_EN_CURSO.mes);
 /** La ventana de las variables de la nómina de PAGO `mes/ano`: { desde, hasta } a mes en curso, o null (a mes vencido). */
@@ -620,7 +622,7 @@ const soloDias = {
 async function calcular(mesNom, anoNom, opciones = {}) {
   const cfg = opciones.config || await leerConfig();
   // La ventana: la que se pida; si no, la de esa nómina de pago (a mes en
-  // curso desde la de diciembre de 2026). Con `natural`, el mes anterior
+  // curso desde la de noviembre de 2026). Con `natural`, el mes anterior
   // entero, a mes vencido: lo pide el parte de la ETT (mes trabajado) y lo de
   // antes del cambio.
   const v = opciones.natural ? null : (opciones.ventana || ventanaDePago(mesNom, anoNom));
@@ -1104,7 +1106,7 @@ async function finiquito(conductorId) {
   const anterior = mesVencido(mb, ab);
 
   // LO QUE QUEDA SIN PAGAR AL IRSE:
-  //   · Desde el 26/11/2026, a mes en curso (02/12/2026): el periodo de la
+  //   · Desde el 26/10/2026, a mes en curso (02/12/2026): el periodo de la
   //     nómina en que cae la baja, del 26 a su baja. El de antes ya lo pagó su
   //     nómina.
   //   · Antes, a mes vencido: los dos meses de TRABAJO, el de la baja y el de
@@ -1125,8 +1127,8 @@ async function finiquito(conductorId) {
  * trabajado) y su fila, más los días.
  */
 // UN TRAMO es lo que paga una nómina: un mes natural de TRABAJO (a mes vencido,
-// hasta la nómina de noviembre de 2026) o el periodo del 26 al 25 de una nómina
-// de PAGO (a mes en curso, desde la de diciembre de 2026).
+// hasta la nómina de octubre de 2026) o el periodo del 26 al 25 de una nómina
+// de PAGO (a mes en curso, desde la de noviembre de 2026).
 const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 function tramoDeMes(t) {
   const fin = new Date(t.ano, t.mes, 0).getDate();
@@ -1214,11 +1216,11 @@ const PRIMER_MES_EXTRAS = { mes: 7, ano: 2026 };
  * Los meses que se pueden pedir en «Extras»: de julio de 2026 al mes en curso,
  * el más reciente primero. `clave` es 'AAAA-MM'.
  */
-// DESDE LA NÓMINA DE DICIEMBRE DE 2026 (02/12/2026), cada «mes» de las extras
-// es el periodo de una nómina, del 26 al 25 ('2026-12' = la de diciembre, del
-// 26/11 al 25/12), que es lo que se paga. Hasta noviembre, el mes natural de
-// trabajo, como siempre (noviembre se pagaba en diciembre a mes vencido; sus
-// días del 26 al 30 salen también en el periodo de la de diciembre).
+// DESDE LA NÓMINA DE NOVIEMBRE DE 2026 (02/12/2026), cada «mes» de las extras
+// es el periodo de una nómina, del 26 al 25 ('2026-11' = la de noviembre, del
+// 26/10 al 25/11), que es lo que se paga. Hasta octubre, el mes natural de
+// trabajo, como siempre (sus días del 26 al 31 salen también en el periodo de
+// la de noviembre).
 const tramoDeClave = k => {
   const t = { ano: Number(k.slice(0, 4)), mes: Number(k.slice(5, 7)) };
   return esAMesEnCurso(t.mes, t.ano) ? tramoDePago(t) : tramoDeMes(t);
@@ -1440,7 +1442,7 @@ module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
   periodoDeVariables, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
-  ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de diciembre de 2026
+  ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de noviembre de 2026
   leerConfig, guardarConfig,
   esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)
   calcular, cargar, congelar, descongelar, mesesCongelados, paraETT, finiquito, extras, mesesDeExtras,

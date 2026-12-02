@@ -77,31 +77,35 @@ Para el [[Portal de conductores]] («Tu mes»), con las variables ya **a mes en 
 
 Probado en `test/portal-mes.test.js`: la fila de una persona es idéntica a la suya en la nómina de todos.
 
-## A mes en curso desde la nómina de diciembre de 2026 (02/12/2026)
+## A mes en curso desde la nómina de noviembre de 2026 (02/12/2026)
 
-Camilo: *«Sí, pasa /nominas y A3 al 26–25 desde diciembre. Vamos a pagar así desde el 26 de noviembre»*.
+Camilo: *«Sí, pasa /nominas y A3 al 26–25 desde diciembre. Vamos a pagar así desde el 26 de noviembre»*, y después: *«Noviembre se pagó del 26/10 al 25/11»*. Esa nómina se pagó con el Excel de `Scripts de análisis/variables-ventana` del 26/11/2026, así que **la primera a mes en curso es la de NOVIEMBRE de 2026**.
 
-**Desde la nómina de DICIEMBRE de 2026**, las variables de una nómina son las del 26 del mes anterior al 25 de ese mes, como el salario base: la de diciembre, del 26/11 al 25/12; la de enero, del 26/12 al 25/01. **Hasta la de noviembre**, a mes vencido, como abajo: la de noviembre paga octubre. Lo decide `ventanaDePago(mes, año)` en un solo sitio, y `calcular` lo usa si no se le pide otra cosa. Lo que lo sigue:
+Desde ella, las variables de una nómina son las del 26 del mes anterior al 25 de ese mes, como el salario base: la de noviembre, del 26/10 al 25/11; la de diciembre, del 26/11 al 25/12. **Hasta la de octubre**, a mes vencido, como abajo: la de octubre paga septiembre. Lo decide `ventanaDePago(mes, año)` en un solo sitio, y `calcular` lo usa si no se le pide otra cosa. Lo que lo sigue:
 
 | Dónde | Qué pasa |
 |---|---|
-| **`/nominas`** (pantalla, Excel y congelar) | La nómina de diciembre en adelante va del 26 al 25. La cabecera dice «a mes en curso, del 26/11/2026 al 25/12/2026». «Desde día» sale como fecha (el 1 es el 26). Los avisos hablan del periodo, que se cierra el 25. Una congelada dice de qué periodo es por su mes de pago. |
+| **`/nominas`** (pantalla, Excel y congelar) | De la nómina de noviembre en adelante va del 26 al 25. La cabecera dice «a mes en curso, del 26/10/2026 al 25/11/2026». «Desde día» sale como fecha (el 1 es el 26). Los avisos hablan del periodo, que se cierra el 25. Una congelada dice de qué periodo es por su mes de pago. |
 | **Las variables para A3** (/gestoria, «Preparar desde el ERP») | Salen de la nómina del mes de pago (`nominas.cargar`), así que van del 26 al 25 solas. El aviso dice de qué periodo son. |
 | **La nómina base** | Ya iba del 26 al 25. Ahora base y variables son del mismo periodo, y el Excel lo dice. |
 | **El parte de la ETT** | **No cambia**: va por mes TRABAJADO, del 1 al último (`calcular(…, { natural: true })`). |
-| **El finiquito** («Variables y bonus pendientes» y «Extras pendientes») | Con baja **desde el 26/11/2026**, el periodo de la nómina en que cae la baja, del 26 a su baja: el anterior ya lo pagó su nómina. Con baja antes, los dos meses naturales de siempre. |
-| **Las extras** de quien sigue de alta | Desde la nómina de diciembre, cada «mes» es el periodo de una nómina («Nómina de diciembre 2026 (del 26/11 al 25/12)»). Hasta noviembre, el mes natural de trabajo. Noviembre (del 1 al 30) y la nómina de diciembre comparten del 26 al 30. |
+| **El finiquito** («Variables y bonus pendientes» y «Extras pendientes») | Con baja **desde el 26/10/2026**, el periodo de la nómina en que cae la baja, del 26 a su baja: el anterior ya lo pagó su nómina. Con baja antes, los dos meses naturales de siempre. |
+| **Las extras** de quien sigue de alta | Desde la nómina de noviembre, cada «mes» es el periodo de una nómina («Nómina de noviembre 2026 (del 26/10 al 25/11)»). Hasta octubre, el mes natural de trabajo. Octubre (del 1 al 31) y la nómina de noviembre comparten del 26 al 31. |
 | **El portal** | Ya enseñaba el periodo del 26 al 25 («Tu mes», arriba). |
 
-- El finiquito y las extras piden ya **solo la fila de esa persona** (`calcular` con `conductorId`). Su día a día va por una ventana de fechas (`diaADia(cid, desde, hasta, …)`): un mes natural es la ventana del 1 al último y sale igual que antes. La pestaña del Excel se llama «Día a día · Nómina dic 2026», porque Excel no admite barras en el nombre.
-- **Comprobado en producción** (solo lectura, 02/12/2026): la nómina de diciembre de tres personas y el finiquito de dos bajas del 01/12 (6 de 30 días del periodo). Ninguna nómina estaba congelada. Prueba: `test/nominas-mes-en-curso.test.js`.
+- El finiquito y las extras piden ya **solo la fila de esa persona** (`calcular` con `conductorId`). Su día a día va por una ventana de fechas (`diaADia(cid, desde, hasta, …)`): un mes natural es la ventana del 1 al último y sale igual que antes. La pestaña del Excel se llama «Día a día · Nómina nov 2026», porque Excel no admite barras en el nombre.
+- **Comprobado en producción** (solo lectura, 02/12/2026):
+  - **La nómina de noviembre de `/nominas` es la que se pagó.** Contra el Excel del 26/11 (189 personas, 18.022,62 €), las 189 salen **idénticas al céntimo**. Hoy salen además 4 altas de noviembre (2, 14, 18 y 19/11) que ese día no estaban, por 41,95 € en total: 193 personas y 18.064,57 €.
+  - La nómina de diciembre de tres personas, y el finiquito de dos bajas del 01/12 (6 de 30 días del periodo). Ninguna nómina estaba congelada.
+  - Prueba: `test/nominas-mes-en-curso.test.js`.
 
-> [!warning] Del 1 al 25 de noviembre
-> La nómina de diciembre empieza el 26/11. **En `/nominas` la de noviembre sigue a mes vencido (octubre)**, así que del 1 al 25 de noviembre solo queda pagado si la nómina de noviembre se hizo con la ventana del 26/10 al 25/11 (ver arriba, `Scripts de análisis/variables-ventana`). Si se pagó octubre entero, esos días no los paga ninguna nómina.
+> [!warning] Lo de antes, que hay que rehacer a mano
+> - **Las líneas de A3 de noviembre del ERP** (413, 19.645,43 €) se prepararon antes del cambio: son la variable de **octubre entero**, no lo que se pagó. Si se quiere que el ERP guarde lo pagado, se vuelve a pulsar «Preparar desde el ERP» de noviembre en /gestoria. Salen las del 26/10 al 25/11 con los datos de hoy, que son los pagados más esas 4 altas.
+> - **Los finiquitos sin aprobar con baja desde el 26/10** (el 02/12: 21 en borrador y 3 revisados, con bajas del 25/11 al 01/12) tienen las variables calculadas a la antigua, con dos meses naturales. «Preparar» en /finiquitos los recalcula con la regla nueva y los devuelve a revisión.
 
 ## A mes vencido, y el prorrateo desde la fecha de alta
 
-> Hasta la nómina de **noviembre de 2026**. Desde la de diciembre, a mes en curso (arriba).
+> Hasta la nómina de **octubre de 2026**. Desde la de noviembre, a mes en curso (arriba).
 
 La nómina de un mes se calcula con los datos del mes **anterior**: la de julio paga el trabajo de junio; la de enero, el de diciembre del año pasado. El mes que se elige en la pantalla es el del **pago**, y la cabecera dice siempre de qué mes son los datos (`mesVencido` en `nominas.service.js`).
 
@@ -284,7 +288,7 @@ La nómina de un mes = **SALARIO BASE BRUTO + las variables**. Camilo: *«El sal
 | | Periodo | La de octubre |
 |---|---|---|
 | **Salario base bruto** | mes CORRIENTE, con **corte el 26**: del 26 del mes anterior al 25 de este | del 26/09 al 25/10 |
-| **Variables** (lo de arriba) | mes VENCIDO: el mes anterior, del 1 al último. **Desde la nómina de diciembre de 2026, el mismo periodo que la base**, del 26 al 25 | del 01/09 al 30/09 |
+| **Variables** (lo de arriba) | mes VENCIDO: el mes anterior, del 1 al último. **Desde la nómina de noviembre de 2026, el mismo periodo que la base**, del 26 al 25 | del 01/09 al 30/09 |
 
 Mientras el periodo de la base no ha cerrado, va **hasta ayer** (hoy aún no ha terminado): el 16/10, del 26/09 al 15/10, 20 de 30 días.
 
@@ -387,7 +391,7 @@ El de la SS sale de `conductor.nombre_ss` si RRHH lo tiene escrito, y si no se c
 
 ## Las extras de quien se va
 
-**Desde el 26/11/2026, a mes en curso**: queda **una**, el periodo de la nómina en que cae la baja, del 26 a la baja (ver «A mes en curso desde la nómina de diciembre de 2026»). Antes:
+**Desde el 26/10/2026, a mes en curso**: queda **una**, el periodo de la nómina en que cae la baja, del 26 a la baja (ver «A mes en curso desde la nómina de noviembre de 2026»). Antes:
 
 Quien causa baja a mitad de mes deja **dos** nóminas variables sin pagar: la del mes anterior —que se habría pagado el mes de la baja— y la del propio mes de la baja, que ya no llega por el camino normal. En la ficha de alguien de baja hay un botón **«Extras pendientes»** que baja el Excel con los dos meses (`GET /nominas/finiquito.xlsx?conductor=…`).
 

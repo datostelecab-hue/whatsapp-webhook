@@ -208,7 +208,7 @@ const arranque = f => f.origenArranque==='alta-anterior' ? 'Ya estaba de alta: m
   : 'SIN fecha de alta: se usa su primer día con horas';
 $('#filtro').addEventListener('input', filtrarYpintar);
 
-// «Desde día»: a mes en curso (desde la nómina de diciembre de 2026) es el día de
+// «Desde día»: a mes en curso (desde la nómina de noviembre de 2026) es el día de
 // su periodo (el 1 es el 26), y se enseña como fecha.
 function desdeDia(f) {
   if (!(RESULTADO && RESULTADO.aMesEnCurso && RESULTADO.desde)) return f.primerDia;
@@ -220,7 +220,7 @@ function desdeDia(f) {
 function pintarAvisos(a, cfg) {
   if (!a) { $('#avisos').innerHTML=''; return; }
   const av=[];
-  // A mes en curso (desde la nómina de diciembre de 2026), el periodo del 26 al 25.
+  // A mes en curso (desde la nómina de noviembre de 2026), el periodo del 26 al 25.
   const P = !!(RESULTADO && RESULTADO.aMesEnCurso);
   const mesD = P ? `el periodo ${RESULTADO.periodoTexto}` : RESULTADO ? RESULTADO.mesDatosNombre : 'el mes';
   if (a.sinDinero) av.push(['red','Ninguna persona tiene propinas, peajes ni facturación en ese mes: falta la ingesta de pedidos de BOLT.']);
