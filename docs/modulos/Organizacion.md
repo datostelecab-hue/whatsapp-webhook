@@ -55,6 +55,14 @@ Sale de los descriptivos de puesto y los ciclos de trabajo de RR. HH., Administr
 - **Ángel**: db/248 le buscaba como «Huarcayaculqui» y en producción es «Huarcaya», así que allí no le daba la función de supervisor. db/255 lo busca con los dos y se la da su puesto.
 - **Un puesto vacío** sale en la pantalla como aviso («Puestos sin nadie»): sus funciones no le llegan a nadie y quien reportaba a él sube al de encima.
 
+**Mercedes hace lo que hacía Daiane (db/321, 02/12/2026).** Camilo: *«Todo lo que hacía Daiane ahora lo hace Mercedes, entonces dale todo a ella»*. Daiane está bloqueada y era la única del puesto Administración, así que sus funciones no le llegaban a nadie (una persona bloqueada no cuenta). Mercedes sigue en su puesto («Captación, documentación y altas»); lo de Daiane se le da **a mano, a ella sola**, como el «Recibe efectivo» de [[Caja]] (db/318):
+
+- **Funciones**: las del puesto de Daiane: cuenta la caja el lunes (`caja_arqueo`), recoge lo de quien se va (`credenciales_combustible`), documentación de los coches, multas y reintegros.
+- **Llaves**: las de Daiane que le faltaban (`/bitacora/justificar`, `/cobertura`, `/puertas`), menos las de una sola persona. Y las de [[Descuentos en nomina|Descuentos en nómina]] para verlos y proponerlos; aprobarlos no se pidió. De Recaudación y remesas ya las tenía todas.
+- **Tareas abiertas** de Daiane (9 en producción: una a mano y 8 de recoger material de bajas): pasan a Mercedes con su evento «reasignada» en la historia. Las cerradas y los tickets (todos cerrados) se quedan como estaban.
+- Daiane conserva lo suyo: bloqueada no entra ni recibe nada.
+- Si alguien vuelve a ocupar el puesto Administración, las funciones le llegarán por el puesto; las de Mercedes se le quitan en «Organización» → la persona → funciones.
+
 ### El organigrama (17/11/2026)
 
 La pestaña **Organigrama** de /organizacion (`?vista=organigrama`) pinta los puestos en árbol: cada uno colgando del puesto al que reporta, los de un mismo nivel **agrupados por área** (RR. HH. sale como un bloque con sus cuatro puestos) y cada área con su color. Dentro de cada puesto, quien lo ocupa; un puesto sin nadie sale como **vacante**.

@@ -36,6 +36,7 @@ Ignacio: *«Reciben efectivo Daiane, Ignacio y, solo como suplente, Fernando… 
   - Se le dio a **Mercedes**, a ella sola: no a todo su puesto, «Captación, documentación y altas».
   - Su primer cobro, el 443, había quedado a nombre de Ignacio y pasó a ella.
   - Para dársela a otra persona no hace falta migración: «Organización» → la persona → funciones.
+  - Con db/321 (02/12/2026) Mercedes hace todo lo que hacía Daiane: también cuenta la caja el lunes (`caja_arqueo`). Ver [[Organizacion]].
 - Sin receptor, o con uno que no tiene la función, **no se guarda**.
 - Se guarda en `recaudacion_movimiento.recibido_por`. `usuario_id` sigue siendo quien lo apuntó.
 - Solo el cobro en mano lo lleva: el cambio, la nómina, la transferencia y las salidas no.
