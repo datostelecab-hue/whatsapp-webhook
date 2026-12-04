@@ -526,6 +526,17 @@ La API devuelve los logs **del más reciente al más antiguo**, así que al cort
 `reintentosTimeout = 0` va **después** de confirmar que la página trajo datos, no
 al ver un HTTP 200.
 
+### BOLT cambia la matrícula de un coche sin avisar (y el pasado se reescribía)
+
+`services/flotaViva/motor.js` (padrón), `services/flotaViva/matriculas.js`
+
+El 26/11/2026 BOLT le puso a un identificador de coche que ya existía la
+matrícula de otro. El padrón la pisaba y TODO el pasado de ese coche se leía
+con la matrícula nueva: un conductor salió con 1.013 km fuera de BOLT. Desde el
+04/12 lo de antes queda en un archivo (ver [[Flota viva]]). Y un coche puede
+tener **varios** identificadores: cruzar `fv_vehiculo` por `mapon_unit` multiplica
+los km por filas; se cruza por `rutas.COCHE_DE_EQUIPO`.
+
 ### El `fetch` de Node no trae tiempo límite
 
 `services/bolt.js`, `services/mapon.js`

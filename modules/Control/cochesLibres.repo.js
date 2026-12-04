@@ -53,6 +53,9 @@ const MIN_KM = Number(process.env.CONTROL_MIN_KM_SIN_PLAN || 3);
  * que las cuatro fotos fueran de instantes distintos.
  */
 async function delDia(dia) {
+  // Una fila por equipo de Mapon (04/12/2026): con varios identificadores de
+  // BOLT del mismo coche, sus km salían multiplicados.
+  const { COCHE_DE_EQUIPO } = require('../../services/flotaViva/rutas');
   const r = await db.consulta(
     `WITH v AS (
        SELECT ($1::date + interval '5 hours')  AT TIME ZONE 'Europe/Madrid'       AS d_ini,
@@ -73,7 +76,7 @@ async function delDia(dia) {
               max(r.fin)     AS ultima
          FROM fv_ruta r
          CROSS JOIN j
-         JOIN fv_vehiculo veh ON veh.mapon_unit = r.unit_id
+         JOIN ${COCHE_DE_EQUIPO} veh ON veh.mapon_unit = r.unit_id
         WHERE r.fin IS NOT NULL AND r.fin > r.inicio
           AND r.inicio >= j.d_ini AND r.inicio < j.n_fin2
         GROUP BY 1, 2, 3

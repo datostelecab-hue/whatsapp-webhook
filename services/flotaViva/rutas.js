@@ -255,6 +255,19 @@ async function guardarOdometro(seg) {
  * cortaba por día natural y "Flota hoy X km" iba al lado de cifras 05→05 que no
  * eran del mismo día. Devuelve Map(matrícula -> {km, viajes}).
  */
+// UNA FILA POR EQUIPO DE MAPON (04/12/2026). Un coche puede tener varios
+// identificadores de BOLT en `fv_vehiculo` —BOLT le da uno nuevo, o le cambió la
+// matrícula y lo de antes quedó en un archivo (matriculas.js)—, y todos llevan
+// el mismo equipo. Cruzar los trayectos de Mapon con `fv_vehiculo` por equipo
+// contaba los km una vez POR FILA: el 27/11/2026 el 5646MDM salía con 2.289 km
+// (tres identificadores) cuando Mapon dio unos 750. Aquí, una fila por equipo,
+// con la matrícula del coche de BOLT visto más tarde (un archivo, solo si no
+// queda otro). Lo que va por el identificador del tramo no necesita esto.
+const COCHE_DE_EQUIPO = `(SELECT DISTINCT ON (mapon_unit) mapon_unit, matricula
+     FROM fv_vehiculo
+    WHERE mapon_unit IS NOT NULL AND matricula IS NOT NULL
+    ORDER BY mapon_unit, (archivo_de IS NULL) DESC, visto_at DESC)`;
+
 async function kmPorCoche(dia) {
   const [hi, off, hf] = TURNOS.operativo;
   const r = await db.consulta(
@@ -273,16 +286,14 @@ ${FUENTE_KM}
                     LEAST(r.fin, w.fin) - GREATEST(r.inicio, w.ini))))
                   / NULLIF(EXTRACT(EPOCH FROM (r.fin - r.inicio)), 0)) AS metros
          FROM km_src r CROSS JOIN w
-         JOIN fv_vehiculo v ON v.mapon_unit = r.unit_id
-        WHERE v.matricula IS NOT NULL
+         JOIN ${COCHE_DE_EQUIPO} v ON v.mapon_unit = r.unit_id
         GROUP BY v.matricula
      ),
      viajes AS (
        SELECT v.matricula, count(*)::int AS n
          FROM fv_ruta r CROSS JOIN w
-         JOIN fv_vehiculo v ON v.mapon_unit = r.unit_id
-        WHERE v.matricula IS NOT NULL
-          AND r.inicio >= w.ini AND r.inicio < w.fin
+         JOIN ${COCHE_DE_EQUIPO} v ON v.mapon_unit = r.unit_id
+        WHERE r.inicio >= w.ini AND r.inicio < w.fin
         GROUP BY v.matricula
      )
      SELECT COALESCE(km.matricula, viajes.matricula) AS matricula,
@@ -1058,7 +1069,7 @@ async function diagnosticoKm(dia, plates = [], turno = 'operativo', opts = {}) {
     // 2a) Lo que el REPORTE ve: trayectos que casan por mapon_unit (el cruce real).
     const rutaVista = (await db.consulta(
       `SELECT count(*)::int n, coalesce(round(sum(r.metros) / 1000.0, 1), 0) km
-         FROM fv_ruta r JOIN fv_vehiculo v ON v.mapon_unit = r.unit_id
+         FROM fv_ruta r JOIN ${COCHE_DE_EQUIPO} v ON v.mapon_unit = r.unit_id
         WHERE v.matricula = $1 AND r.inicio >= $2 AND r.inicio < $3`,
       [mat, win.ini, win.fin])).rows[0];
     // 2b) Lo que HAY de verdad: trayectos por matrícula (los rellena Mapon aunque
@@ -1640,17 +1651,17 @@ ${FUENTE_KM}
        -- Prorrateado por la ventana, igual que el reparto de abajo: si el total
        -- contara trayectos enteros y el reparto solo los trozos de dentro, la
        -- resta daría km sin dueño que no existen.
-       SELECT veh.uuid, veh.matricula,
+       SELECT veh.matricula,
               sum(r.metros * GREATEST(0, EXTRACT(EPOCH FROM (
                     LEAST(r.fin, w.fin) - GREATEST(r.inicio, w.ini))))
                   / NULLIF(EXTRACT(EPOCH FROM (r.fin - r.inicio)), 0)) AS metros,
               bool_and(r.por_can) AS por_can
          FROM km_src r
          CROSS JOIN w
-         JOIN fv_vehiculo veh ON veh.mapon_unit = r.unit_id
+         JOIN ${COCHE_DE_EQUIPO} veh ON veh.mapon_unit = r.unit_id
         WHERE r.fin IS NOT NULL AND r.fin > r.inicio
           AND w.fin > w.ini AND r.inicio < w.fin AND r.fin > w.ini
-        GROUP BY 1, 2
+        GROUP BY 1
      ),
 ${SOLAPE_KM},
      -- Y lo que sí se le pudo colgar a alguien.
@@ -1672,7 +1683,8 @@ ${SOLAPE_KM},
        LEFT JOIN LATERAL (
          SELECT ft.situacion, ft.desde, ft.conductor_uuid
            FROM fv_tramo ft, w
-          WHERE ft.vehiculo_uuid = t.uuid
+          -- De cualquiera de sus identificadores de BOLT (ver COCHE_DE_EQUIPO).
+          WHERE ft.vehiculo_uuid IN (SELECT fv.uuid FROM fv_vehiculo fv WHERE fv.matricula = t.matricula)
             AND ft.desde < w.fin
             AND COALESCE(ft.hasta, now()) > w.ini
           -- Con el desempate de los tramos de 0 s que empiezan a la vez que el
@@ -1718,3 +1730,4 @@ module.exports.FIN_KM = FIN_KM;
 // cambia ese `$1` por el suyo.
 module.exports.FUENTE_KM = FUENTE_KM;
 module.exports.TOPE_TRAMO_ABIERTO = TOPE_TRAMO_ABIERTO;
+module.exports.COCHE_DE_EQUIPO = COCHE_DE_EQUIPO;

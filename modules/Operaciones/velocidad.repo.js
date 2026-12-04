@@ -154,10 +154,14 @@ async function quienConducia(placa, ocurridoAt) {
   const p = String(placa || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!p) return null;
   const r = await db.consulta(`
+    -- TODOS LOS IDENTIFICADORES DE BOLT DEL COCHE (04/12/2026), no solo el
+    -- último visto: BOLT le da uno nuevo a veces, y cuando cambia la matrícula
+    -- de uno, lo de antes queda en un archivo (flotaViva/matriculas.js). Con
+    -- solo el último, un exceso de hace unas semanas no encontraba a nadie. El
+    -- LATERAL de abajo sigue yendo coche a coche por el índice.
     WITH veh AS (
       SELECT uuid FROM fv_vehiculo
-       WHERE upper(regexp_replace(matricula, '[^A-Za-z0-9]', '', 'g')) = $1
-       ORDER BY visto_at DESC NULLS LAST LIMIT 1)
+       WHERE upper(regexp_replace(matricula, '[^A-Za-z0-9]', '', 'g')) = $1)
     SELECT t.conductor_uuid, t.situacion, t.estado_bolt,
            COALESCE(cs.conectado, FALSE) AS conectado,
            -- El instante cae dentro del tramo. Un tramo ABIERTO no llega hasta el

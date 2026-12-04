@@ -95,7 +95,8 @@ test('con la base: la foto de cada jornada, la semana de cada uno y la de cada c
   // Otra vez el lunes: se rehace, no se duplica.
   await banco.calcularDia(lunes, { ahora });
   assert.equal((await consulta(`SELECT count(*)::int AS n FROM km_banco_dia WHERE dia = $1`, [lunes])).rows[0].n, 2);
-  assert.equal((await consulta(`SELECT version FROM km_banco_calculo WHERE dia = $1`, [lunes])).rows[0].version, banco.VERSION);
+  // Sin la corrección de las matrículas de BOLT (db/323) en la base de pruebas, la regla 3.
+  assert.equal((await consulta(`SELECT version FROM km_banco_calculo WHERE dia = $1`, [lunes])).rows[0].version, banco._versionDe(lunes, false));
   await assert.rejects(banco.calcularDia('2026-11-12', { ahora }), /cerrada/, 'el mismo día no está cerrado');
   await assert.rejects(banco.calcularDia('2026-10-20', { ahora }), /empieza/);
 

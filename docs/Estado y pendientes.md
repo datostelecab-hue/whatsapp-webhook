@@ -1,17 +1,17 @@
 ---
 tags: [estado, pendientes]
-actualizado: 2026-11-23
+actualizado: 2026-12-04
 ---
 
 # Estado y pendientes
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
-- **Aplicar `db/321` y `db/322`** (02/12/2026): Mercedes hace todo lo que hacía Daiane (funciones del puesto Administración, sus llaves, Descuentos en nómina, sus tareas abiertas y sus tres canales privados del chat). Hasta aplicarlas, las funciones de Daiane no le llegan a nadie. Ver [[Organizacion]].
+- **Aplicar `db/323`** (04/12/2026), después de desplegar: las dos matrículas que BOLT cruzó el 26/11 (el 5646MDM salía como «5631LBW» y el 2903LZH como «9753LNT»). Al aplicarla, el [[Banco de KM]] rehace solo las jornadas desde el 23/11 (unas tres cada diez minutos) y, al día siguiente a las 11:00, los descuentos por km que siguen por aprobar se ponen al día o se anulan solos. **Hasta aplicarla, no pulsar «Recalcular» en ninguna semana**: se volvería a leer con la matrícula equivocada. Ver [[Flota viva#La matrícula de cada coche de BOLT, con fechas (04/12/2026, db/323)]].
+- Comprobado el 04/12/2026 en producción (solo lectura): todas las migraciones hasta la 322 están aplicadas.
 
-- **Aplicar `db/281`** (24/11/2026), justo después de subir: marca la ficha de pruebas para que no cuente como un alta (gestoría, nómina, contratos, recuentos…). Hasta aplicarla, sigue contando.
-- **Aplicar `db/280`** (24/11/2026): el conductor de pruebas. Después, en Plantilla, a la ficha «… (PRUEBAS)»: tu teléfono, tu email y, como número de documento, el teléfono. Ver [[Portal de conductores#El conductor de pruebas (24/11/2026, db/280)]].
-- **Aplicar `db/279`** (24/11/2026): la situación «Libranza excepcional». Después, Laura pasa las vacaciones de Tarik Lajane Aamara (ficha 113, del 30/10 al 04/11) a libranza excepcional desde Vacaciones → su ficha → «Corregir», con el motivo. Ver [[Vacaciones#Corregir las que ya pasaron, auditado (24/11/2026, db/279)]].
+- **`db/280`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (24/11/2026): el conductor de pruebas. Después, en Plantilla, a la ficha «… (PRUEBAS)»: tu teléfono, tu email y, como número de documento, el teléfono. Ver [[Portal de conductores#El conductor de pruebas (24/11/2026, db/280)]].
+- **`db/279`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (24/11/2026): la situación «Libranza excepcional». Después, Laura pasa las vacaciones de Tarik Lajane Aamara (ficha 113, del 30/10 al 04/11) a libranza excepcional desde Vacaciones → su ficha → «Corregir», con el motivo. Ver [[Vacaciones#Corregir las que ya pasaron, auditado (24/11/2026, db/279)]].
 
 ## Decisiones que esperan a Ricardo
 
@@ -19,7 +19,6 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 - **La fuente de km de la alerta de WhatsApp.** La alerta sigue midiendo con el GPS mientras las pantallas ya miden con el odómetro ([[Km por odometro CAN]]), así que puede quedarse un 4 % por debajo de lo que enseña Control. Pasarla al odómetro es un cambio pequeño, pero **sube cuántas veces salta**, y el umbral está calibrado sobre cifras de GPS. Es una decisión de negocio, no técnica.
 - **Recaudación y cuentas fantasma.** Si alguien cobró en efectivo con una cuenta prestada, la deuda sigue colgada de la cuenta, no de la persona. Es dinero: lo decide Ricardo.
 - **15,5 h fuera de las ventanas de cuenta fantasma de William**, sobre todo el 11/09 (6,8 h) y el 14/09 (6,5 h) en la cuenta de Óscar Javier Alvarez. Caen en el hueco entre sus dos enlaces.
-
 
 ## Barcelona: Plantilla, Selección y ETT (02/12/2026)
 
@@ -91,13 +90,9 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 
   Ver [[Nominas#A mes en curso desde la nómina de noviembre de 2026 (02/12/2026)]].
 
-- **Aplicar `db/288`** (25/11/2026): la llave del informe de jornada para el SMAC (a Diana e Ignacio). Ver [[Informe de jornada]].
-- **Aplicar `db/287`** (25/11/2026): la plantilla de la gestoría (/gestoria, módulo 8). Después: en Parámetros, el «Coste diario estimado de Seguridad Social» y el «Correo de la gestoría»; y subir la proforma de noviembre. Ver [[Gestoria]].
-- **Aplicar `db/286`** (25/11/2026), después de la 285: los 55 legajos de la proforma de noviembre y la corrección de 3 que no eran de quien dice la gestoría. Quedan dos dudosos para revisar a mano (en [[Plan RRHH y nominas]]).
-- **Aplicar `db/285`** (25/11/2026), después de la 284: Diana recibe las llaves de RR. HH. (la de aprobar vacaciones pasa de Laura a ella) y la llave nueva `/tablero/vencidas` va a Ignacio. Ver [[Plan RRHH y nominas]].
-- **Aplicar `db/284`** (25/11/2026): el legajo con su formato (seis cifras) y los ficheros importados. Antes, la carga de legajos dice que falta. Ver [[Ficheros importados]].
+- **`db/287`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (25/11/2026): la plantilla de la gestoría (/gestoria, módulo 8). Después: en Parámetros, el «Coste diario estimado de Seguridad Social» y el «Correo de la gestoría»; y subir la proforma de noviembre. Ver [[Gestoria]].
+- **`db/286`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (25/11/2026), después de la 285: los 55 legajos de la proforma de noviembre y la corrección de 3 que no eran de quien dice la gestoría. Quedan dos dudosos para revisar a mano (en [[Plan RRHH y nominas]]).
 - **Plan de RR. HH. y nóminas** (25/11/2026): fase 0 empezada (legajo y ficheros importados). Para arrancar hacen falta los archivos de la gestoría y las decisiones de la empresa. Ver [[Plan RRHH y nominas]].
-- **Aplicar `db/282` y `db/283`** (24/11/2026), en ese orden: la revisión de fotos del taller (`/revision-fotos`), foto a foto. Sin ellas la pantalla enseña los lotes pero no deja revisar, y la purga de los 20 días no guarda nada. Las llaves van a quien ya tenía Mantenimientos. Ver [[Revision de fotos]].
 - **Portal: poner el teléfono de Tráfico** (24/11/2026): en Parámetros, «Portal de conductores: teléfono de Tráfico» (nueve cifras). Sin él no sale el botón «Llamar a Tráfico» de los avisos y la Ayuda. Ver [[Portal de conductores#Las 10 heurísticas de Nielsen (24/11/2026)]].
 - **Portal: lo que queda para lanzarlo** (24/11/2026): el código está; faltan los 52 conductores en activo sin email o sin DNI (RRHH), mirarlo en un iPhone y, al final, el vídeo. Ver [[Portal de conductores#Lo que queda para lanzarlo (24/11/2026)]].
 - **Los dominios están pedidos**: `erptelecab.es` (el ERP) y `conductorestelecab.es` (el portal). Los gestiona otra persona. Cuando estén, hay que añadirlos en Render y pasarle a quien los gestiona los registros DNS que dé Render.
@@ -112,8 +107,7 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 - **La nómina base no se congela todavía**: se calcula al bajar el Excel. Cuando se cierre el periodo del 26 al 25 habrá que decidir si se guarda como las variables.
 - **Al desplegar, la letra cambia a muchos** (15/10/2026): la calificación pasa al modelo 2.2, con el [[Promedio de horas]] de la casa, en la pasada de las 05:40 o de las 12:00. Medido ese día: **37 de 205 cambian de letra** y las D pasan de 9 a 22, porque las libranzas, vacaciones y bajas ya no cuentan como 8 h. También se rehace la letra del mes cerrado (la que se ve los primeros días del mes).
 - **Desplegar y aplicar `db/202`**: las plazas, el turno y el inicio previsto de Daniela Durán (desde el 16/10) y Alejandro Duarte (desde el 14/10) pasan a empezar en su fecha de alta. Ver [[Conductores#Lo que colgaba del alta se mueve con ella (15/10/2026, db/202)]]. Quedan por decidir seis personas de septiembre con el turno de uno a tres días antes de su alta: Iván Martínez, Abdelkader Kourrit, José Alberto Polanco, Francisco Gómez Zamora, Anthony Adrián Rodríguez y Harroun Abdelhak (este, también con una plaza del 21 al 29/09). Y Franklyn de León, con el «Activo» un día antes.
-- **Aplicar `db/201`**: pone «De dónde sale» (la fila del Excel de RRHH) a las 28 vacaciones de la carga inicial. Solo el motivo; ni fechas ni días. Ver [[Vacaciones]].
-- **Aplicar `db/200`** (las altas y bajas de la exportación de nóminas de RRHH: 17 cambios). Y que RRHH conteste lo de «Altas RRHH - lo que no cuadra.xlsx»:
+- **`db/200`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (las altas y bajas de la exportación de nóminas de RRHH: 17 cambios). Y que RRHH conteste lo de «Altas RRHH - lo que no cuadra.xlsx»:
   - la fecha real de **11 bajas** que tienen el 04/09/2026 de relleno de la carga inicial (el 21/10/2026 siguen 11 en plantilla propia, 7 sin motivo; Wilson Santos Martínez ya se corrigió: suspendido del 04/09 al 21/10 y baja el 21/10). Su saldo de vacaciones a la baja sale cortado el 04/09 hasta que se corrija;
   - si **Apezteguía** estuvo suspendido de empleo y sueldo, para poner la suspensión con sus fechas (las suspensiones no generan vacaciones);
   - el DNI de Cristian Jefferson Medina Romero y las fechas de Pablo Molero;
@@ -126,12 +120,8 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 - **Los 16 contratos de ETT del alta rápida que siguen sin horas** (14/10/2026): el alta rápida ya las pide, pero los de antes se quedaron sin ellas. RRHH tendría que decir las de cada uno y ponerlas en Plantilla («Jornada»). Ver [[Seleccion#El alta rápida pide la jornada y el contrato (14/10/2026)]].
 - **Desplegar y aplicar `db/194`**: pone en la ficha de Chistel Carbajal las vacaciones del 15 al 17/10 que Laura aprobó por ticket (RH-20261013-10650) y deja el ticket «Ejecutado». Si no da tiempo antes del 15, Laura puede añadir el tramo a mano en Plantilla: db/194 entonces solo cierra el ticket, sin duplicar. Ver [[Ticketera#Un ticket que abre una ausencia no se aprueba: se aplica (13/10/2026)]].
 - **Desplegar y aplicar `db/191`** (la baja programada). Lionar Abreu (14/10) y Dylan Hernández (15/10) vuelven a estar de alta hasta su día. Si se aplica después de esas fechas, no hace nada con ellos. Ver [[Conductores#Una baja con fecha futura se programa (13/10/2026, db/191)]].
-- **Aplicar `db/193`** (el expediente de las bajas canceladas), con db/191: sin ella, «Cancelar la baja» avisa de que falta y no cancela, porque el expediente es obligatorio.
-- **Aplicar `db/192`**: corrige el contrato de Aaron Borja González (ficha 463) a plantilla propia, con la misma alta (13/10) y 40 h. Lo creó Victor el 07/10 con el «Alta rápida» de /ett. Desde el 13/10, Selección pregunta antes de dejar que la candidatura y el contrato digan cosas distintas ([[Seleccion#La candidatura y el contrato no dicen cosas distintas (13/10/2026)]]).
 
 ## Los descuentos de Tibus (13/10/2026)
-
-- **Aplicar `db/190`** desde /migraciones: anula los descuentos de septiembre que RRHH no hizo en Tibus y apunta los que hizo de menos. Vuelven a quedar pendientes 696,96 € entre seis conductores. Ver [[Administracion#Lo que Tibus no descontó: db/190 (13/10/2026)]].
 
 ## El corte de motor del 1067MJY (11/10/2026)
 
@@ -140,15 +130,10 @@ Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está 
 
 ## Las vacaciones, solo Laura (09/10/2026)
 
-- **Aplicar `db/189`** después de desplegar: le da a Laura Blanco la llave de aprobar vacaciones. Hasta entonces el candado ya está en el código y **nadie puede aprobar vacaciones**, ni ella: hay que desplegar y aplicar a la vez.
-
 ## El historial de estado de los coches (08/10/2026)
-
-- **Aplicar `db/188`** desde [[Migraciones]] después de desplegar: cuadra el historial de estado de los 20 coches que el planificador dejó descuadrados (el 0715MMZ entre ellos). Su estado actual vale desde el día en que se aplique: la fecha real del cambio no se guardó.
 
 ## Las citas del taller (08/10/2026)
 
-- **Aplicar `db/187`** desde [[Migraciones]] después de desplegar. Sin ella, la pestaña de citas y la pantalla de Control dan error al cargar.
 - **Mandar a revisión la plantilla `cita_taller`**: `node scripts/crear-plantillas-whatsapp.js --go cita_taller` en la consola de Render, o a mano en WhatsApp Manager con el texto de [[PLANTILLAS-WHATSAPP]]. Hasta que Meta la apruebe, el aviso de dos días antes falla y queda apuntado en la cita («No salió…»). Se avisa a mano con «Copiar» y el chat.
 - **Las de mañana (09/10) se avisan a mano**: 5736LGK (Andrés José Garrido), 0802MJY (Daniel Heredia) y 9528MMX (Alejandro Rivera), según el planificador del 08/10.
 - **Tres matrículas del Excel no se citan**: 1888LTJ y 0970LJJ (de Barcelona) y 7750KYT (no está en Vehículos). Camilo lo está mirando.

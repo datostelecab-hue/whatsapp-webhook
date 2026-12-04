@@ -123,7 +123,8 @@ async function coches(sedes, { diasMuerto = 7 } = {}) {
                              WHERE q.matricula = p.matricula AND q.mapon_unit <> p.mapon_unit
                                AND COALESCE(q.visto_at, '-infinity') > COALESCE(p.visto_at, '-infinity')))
       LEFT JOIN cat_estado_vehiculo ev ON ev.codigo = v.estado_operativo
-      LEFT JOIN fv_vehiculo fvv ON fvv.matricula = v.matricula
+      -- Sin los archivos de una matrícula que BOLT cambió: son historia (flotaViva/matriculas.js).
+      LEFT JOIN fv_vehiculo fvv ON fvv.matricula = v.matricula AND fvv.archivo_de IS NULL
       LEFT JOIN LATERAL (
         SELECT uc.nombre, l.ocurrido_at
           FROM bolt_state_log l

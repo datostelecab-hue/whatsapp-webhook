@@ -114,6 +114,16 @@ Camilo: *«Hay mucha gente haciendo KM por fuera, pero se meten con los que se l
 - **Medido contra producción** (solo lectura): una jornada entera, de 1 a 2,4 s. El 12/11 y el 16/11, el **85 %** de los km fuera eran suyos y el **14–15 %** por no desvincular (unos 750 km al día); menos del 1 % sin desglose. Francisco el 12/11: 148,4 en descanso y 35,4 por no desvincular, lo mismo que su ficha.
 - **Todo el banco se rehace** con esto (`km_banco_calculo.version` 3), solo y poco a poco. Sin db/269, la tarea no hace nada y la pantalla dice que falta.
 
+## Las matrículas que BOLT cruzó el 26/11 (04/12/2026, db/323)
+
+Camilo, con dos fichas de la semana del 23/11: Abdelhadi con **−748 km** («¿esto es real?») y Ruben con **1,6 km** fuera y **17,2 h de viaje** el jueves 26 («hizo como 6–7»). Ninguna era real:
+
+- El 26/11 BOLT le cambió la matrícula a dos coches (ver [[Flota viva#La matrícula de cada coche de BOLT, con fechas (04/12/2026, db/323)]]). Quien conducía el **5646MDM** salía en BOLT con el «5631LBW»: el ERP veía su coche sin nadie en BOLT y le cargaba **todos** sus km como «fichado sin BOLT» (viernes 363,9 km; eran 37,5). Quien comparte en BOLT el «9753LNT» con los del 2903LZH tenía sus descansos tapados por los viajes del otro coche (Ruben: 1,6 km; eran unos 210).
+- Las **17,2 h** eran de la foto, hecha el 27/11 con su viaje aún colgado (el que dejó BOLT al cambiar los coches; desde el 27/11 los cierra `cerrarHuerfanos`, en `services/flotaViva/motor.js`). Las horas ya se cuentan sin pisarse (`repartoTurnos`, cada segundo una vez): rehecha, la foto da 6,4 h de viaje.
+- **El desglose** mira todos los identificadores de BOLT de una matrícula (`repartir`): antes solo los tramos de uno.
+- **La foto pasa a la versión 4**, solo para las jornadas desde el **23/11** y solo cuando la corrección de db/323 está hecha (`fv_vehiculo_cambio` con origen `correccion`); la tarea las rehace sola. Las de antes se quedan con la 3: se hicieron con la matrícula buena. **Hasta aplicar db/323, no pulsar «Recalcular» en ninguna semana**: se volvería a leer con la matrícula equivocada. Después, cualquier semana se puede rehacer: lo de antes de cada cambio está en su archivo.
+- **Los descuentos por km** ([[Descuentos en nomina]]): si la semana se vuelve a calcular, los que siguen **por aprobar** se ponen al día con las cifras nuevas, y se anulan solos si la persona ya no se pasa. Lo aprobado o aplazado no se toca. Eran 9 de los 63 de la semana del 23/11 (2.081,30 €).
+
 ## Permisos
 
 La llave **`/operaciones/banco-km`** («Banco de KM»). db/267 se la da a quien ya veía la [[Auditoria de flota]].

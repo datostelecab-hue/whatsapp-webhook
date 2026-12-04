@@ -212,13 +212,23 @@ async function cerrarMes({ periodo } = {}, quien = {}) {
  * LOS KM DE UNA SEMANA CERRADA: a quien de la plantilla propia se pasó de su
  * límite, el exceso a `descuentos.km_euro` € por km, pendiente de aprobar. Una
  * por persona y semana. Si la semana aún no está calculada entera, no hace nada.
- * → { nuevos, semana } o { sinCalcular }
+ *
+ * SI LA SEMANA SE VUELVE A CALCULAR (04/12/2026): el banco de la semana del
+ * 23/11 salió mal por las matrículas que BOLT cambió (db/323), y sus descuentos
+ * con él. Los que siguen POR APROBAR se ponen al día con las cifras nuevas, y si
+ * la persona ya no se pasa, se anulan solos. Lo aprobado o aplazado no se toca:
+ * eso ya lo decidió una persona.
+ * → { nuevos, rehechos, anulados, semana } o { sinCalcular }
  */
 async function kmDeLaSemana(lunes, { cli = null } = {}) {
   if (!await repo.hayTabla()) return { nuevos: 0 };
   const banco = require('../Operaciones/bancoKm.service');
   const s = await banco.semana(lunes);
   if (s.sinMigracion || s.faltan.length || s.dias.some(d => !d.cerrada)) return { sinCalcular: true, lunes };
+  // Ni a medio rehacer (una regla nueva del banco): con unos días nuevos y otros
+  // viejos, la cuenta de la semana no es ninguna de las dos.
+  const porRehacer = await banco.pendientes();
+  if (porRehacer.some(d => d >= s.lunes && d <= s.domingo)) return { sinCalcular: true, lunes };
   const precio = Number(await parametros.valor('descuentos.km_euro').catch(() => 1));
   if (!(precio > 0)) return { nuevos: 0, sinPrecio: true };
   const propias = new Set((await db.consulta(
@@ -227,27 +237,54 @@ async function kmDeLaSemana(lunes, { cli = null } = {}) {
   const pasados = s.conductores.filter(x => x.conductorId && propias.has(String(x.conductorId)) && x.km > x.limite);
   const bot = await require('./firmas.repo').bot();
   const firma = { usuarioId: bot, origen: 'descuentos · km', accion: 'alta', motivo: `Km fuera de la aplicación, semana del ${s.lunes}` };
+  const eur = v => `${String(dosDec(v)).replace('.', ',')} €`;
   const hacer = async c => {
-    let nuevos = 0;
+    let nuevos = 0, rehechos = 0, anulados = 0;
+    const ya = new Map((await repo.kmDeLaSemana(c, s.lunes)).map(d => [d.origen_id, d]));
+    const siguen = new Set();
+    const cambios = [];
     for (const x of pasados) {
       const origenId = `${x.conductorId}|${s.lunes}`;
-      if (await repo.deOrigen(c, 'km', origenId)) continue;
+      siguen.add(origenId);
       const exceso = Math.round((x.km - x.limite) * 10) / 10;
       const importe = dosDec(exceso * precio);
+      const motivo = `Km fuera de la aplicación, semana del ${s.lunes.split('-').reverse().join('/')} al ${s.domingo.split('-').reverse().join('/')}: ${String(exceso).replace('.', ',')} km de más a ${String(precio).replace('.', ',')} €/km`;
+      const evidencia = { lunes: s.lunes, domingo: s.domingo, km: x.km, kmFuera: x.kmFuera, justificados: x.justificados, pendientesDeJustificar: x.pendientes,
+        limite: x.limite, horasViaje: x.horasViaje, exceso, precio, matriculas: (x.matriculas || []).slice(0, 5) };
+      const d = ya.get(origenId);
+      if (d) {
+        if (d.estado === 'pendiente' && importe > 0 && Math.abs(d.importe - importe) >= 0.005) {
+          cambios.push({ id: d.id, cambio: { importe, saldo: importe, motivo, evidencia: JSON.stringify(evidencia),
+            nota: `Rehecho al volver a calcular la semana: era ${eur(d.importe)}` } });
+        }
+        continue;
+      }
       if (!(importe > 0)) continue;
       await repo.insertar(c, {
         conductorId: Number(x.conductorId), origen: 'km', origenId, concepto: await conceptoDe('km'), importe,
-        periodo: await periodoDe(s.domingo), fecha: s.domingo, creadoPor: bot,
-        motivo: `Km fuera de la aplicación, semana del ${s.lunes.split('-').reverse().join('/')} al ${s.domingo.split('-').reverse().join('/')}: ${String(exceso).replace('.', ',')} km de más a ${String(precio).replace('.', ',')} €/km`,
-        evidencia: { lunes: s.lunes, domingo: s.domingo, km: x.km, kmFuera: x.kmFuera, justificados: x.justificados, pendientesDeJustificar: x.pendientes,
-          limite: x.limite, horasViaje: x.horasViaje, exceso, precio, matriculas: (x.matriculas || []).slice(0, 5) },
+        periodo: await periodoDe(s.domingo), fecha: s.domingo, creadoPor: bot, motivo, evidencia,
       });
       nuevos++;
     }
-    return { nuevos, semana: s.lunes };
+    // Por aprobar y, con la semana vuelta a calcular, ya sin pasarse del límite.
+    for (const d of ya.values()) {
+      if (siguen.has(d.origen_id) || d.estado !== 'pendiente' || !propias.has(String(d.conductor_id))) continue;
+      cambios.push({ id: d.id, anula: true, cambio: { estado: 'anulado', cerrado_at: 'now', cerrado_por: bot,
+        nota: 'Anulado solo: al volver a calcular la semana del Banco de KM ya no se pasa de su límite' } });
+    }
+    if (cambios.length) {
+      // Su propia firma: no son altas.
+      await libro.firmar(c, { usuarioId: bot, origen: 'descuentos · km', accion: 'cambio',
+        motivo: `Km fuera de la aplicación, semana del ${s.lunes}: rehechos al volver a calcular la semana` });
+      for (const x of cambios) {
+        await repo.cambiar(c, x.id, x.cambio);
+        if (x.anula) anulados++; else rehechos++;
+      }
+    }
+    return { nuevos, rehechos, anulados, semana: s.lunes };
   };
   const r = await (cli ? libro.firmar(cli, firma).then(() => hacer(cli)) : libro.conFirma(firma, hacer));
-  if (r.nuevos) avisarCambio();
+  if (r.nuevos || r.rehechos || r.anulados) avisarCambio();
   return r;
 }
 

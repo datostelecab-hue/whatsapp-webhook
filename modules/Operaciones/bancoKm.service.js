@@ -62,8 +62,19 @@ const POR_VUELTA = 3;
  * La regla con la que se calcula la foto. Un día de otra versión se rehace.
  *   2 = por horas de viaje (db/268)
  *   3 = además, el desglose por causa de cada coche (db/269)
+ *   4 = las matrículas de BOLT con fechas (04/12/2026, db/323): el 26/11 BOLT
+ *       le cambió la matrícula a dos coches y sus km salían en el coche que no
+ *       era (un conductor con 1.013 km fuera de BOLT; eran ~190). Solo se
+ *       rehacen las jornadas desde el lunes 23/11 (las semanas de los
+ *       descuentos por km), y no antes de que la corrección de db/323 esté
+ *       hecha: rehacerlas antes daría lo mismo de antes y ya no se volverían a
+ *       hacer. Las de antes se quedan con la 3: se hicieron con la matrícula
+ *       buena.
  */
-const VERSION = 3;
+const VERSION = 4;
+const V4_DESDE = '2026-11-23';
+/** La versión que tiene que tener la foto de un día. */
+const versionDe = (dia, corregidas) => (corregidas && dia >= V4_DESDE ? 4 : 3);
 const kmj = require('../../services/repo/kmJustificacion');
 
 function error(msg, status = 400) { const e = new Error(msg); e.status = status; return e; }
@@ -158,21 +169,29 @@ async function calcularDia(dia, { cli, usuarioId = null, ahora = new Date() } = 
   } catch (e) {
     console.warn(`⚠️ [Banco de KM] ${dia}: sin el desglose por causa (${e.message})`);
   }
-  const guardar = c => repo.guardarDia(c, dia, { filas, coches, milisegundos: Date.now() - t0, usuarioId, version: VERSION });
+  const version = versionDe(dia, await repo.matriculasCorregidas());
+  const guardar = c => repo.guardarDia(c, dia, { filas, coches, milisegundos: Date.now() - t0, usuarioId, version });
   if (cli) await guardar(cli);
   else await require('../../services/db').transaccion(guardar);
   return { personas: filas.length, km: r1(filas.reduce((s, f) => s + f.km_fuera, 0)) };
 }
 
-/** Las jornadas cerradas que faltan, la más nueva primero. */
-async function pendientes(ahora = new Date()) {
+/**
+ * Las jornadas cerradas que faltan, la más nueva primero. Con `conVersion`,
+ * [{ dia, version }]: la tarea pide cada una con la versión que le toca.
+ */
+async function pendientes(ahora = new Date(), { conVersion = false } = {}) {
   const hasta = ultimaCerrada(ahora);
   if (hasta < DESDE) return [];
   let hechos;
   try { hechos = await repo.calculados(DESDE, hasta); } catch (e) { if (repo.faltaMigracion(e)) return []; throw e; }
+  const corregidas = await repo.matriculasCorregidas();
   const faltan = [];
   // Los que faltan, y los calculados con una regla anterior (se rehacen).
-  for (let d = hasta; d >= DESDE; d = sumarDias(d, -1)) if ((hechos.get(d) || 0) < VERSION) faltan.push(d);
+  for (let d = hasta; d >= DESDE; d = sumarDias(d, -1)) {
+    const v = versionDe(d, corregidas);
+    if ((hechos.get(d) || 0) < v) faltan.push(conVersion ? { dia: d, version: v } : d);
+  }
   return faltan;
 }
 
@@ -189,12 +208,13 @@ tareasProgramadas.registrar({
   // si un día falla una y otra vez (la tarea lo deja tras cinco fallos), no
   // tapa a los que vienen detrás.
   toca: async ahora => {
-    const p = await pendientes(ahora);
-    if (p.length <= POR_VUELTA) return p.map(d => `${d}#v${VERSION}`);
+    const p = await pendientes(ahora, { conVersion: true });
+    const periodo = x => `${x.dia}#v${x.version}`;
+    if (p.length <= POR_VUELTA) return p.map(periodo);
     const resto = p.slice(1);
     const giro = Math.floor(+ahora / (10 * 60 * 1000)) % resto.length;
     const elegidos = [p[0], ...resto.slice(giro), ...resto.slice(0, giro)].slice(0, POR_VUELTA);
-    return elegidos.map(d => `${d}#v${VERSION}`);
+    return elegidos.map(periodo);
   },
   hacer: ({ periodo, cli }) => calcularDia(String(periodo).slice(0, 10), { cli }),
 });
@@ -385,15 +405,26 @@ const PERSONA = /^[a-z][^\u0000-\u001f]{1,79}$/i;
  * foto (toda la jornada).
  */
 function repartir(items, crudo, ahora = Date.now()) {
-  const fines = desg.finesKm(crudo.tramos, ahora);
+  // UN COCHE ES SU MATRÍCULA, no un identificador de BOLT (04/12/2026). Un coche
+  // puede tener varios —BOLT le da uno nuevo, o le cambió la matrícula y lo de
+  // antes quedó en un archivo (flotaViva/matriculas.js)— y antes solo se miraban
+  // los tramos de UNO: los de los demás no existían para el desglose. Ahora los
+  // tramos de los coches pedidos van por su matrícula (los de otros coches de
+  // esas cuentas siguen por su identificador: solo hace falta saber que es otro).
+  const matDe = new Map(crudo.vehiculos.map(v => [v.uuid, v.matricula]));
+  const tramos = crudo.tramos.map(t => ({ ...t, vehiculo: matDe.get(t.vehiculo) || t.vehiculo }));
+  const fines = desg.finesKm(tramos, ahora);
   const agrupar = (lista, k) => {
     const m = new Map();
     lista.forEach(x => { if (!m.has(x[k])) m.set(x[k], []); m.get(x[k]).push(x); });
     return m;
   };
-  const tramosDe = agrupar(crudo.tramos.map(t => ({ ...t, fin: fines.get(t.id) })), 'vehiculo');
+  const tramosDe = agrupar(tramos.map(t => ({ ...t, fin: fines.get(t.id) })), 'vehiculo');
   const odo = agrupar(crudo.odometro, 'unit'), rut = agrupar(crudo.rutas, 'unit');
-  const vehDe = new Map(crudo.vehiculos.map(v => [v.matricula, v]));
+  // El equipo de Mapon de cada matrícula: el del coche de BOLT visto más tarde
+  // que lo tenga (el repo los da en ese orden).
+  const vehDe = new Map();
+  crudo.vehiculos.forEach(v => { const y = vehDe.get(v.matricula); if (!y || (!y.unit && v.unit)) vehDe.set(v.matricula, v); });
   // Quién es cada cuenta un día (las prestadas, de quien la usaba) y su nombre.
   const base = new Map(crudo.cuentas.map(c => [c.cuenta, c]));
   const prestada = (cuenta, dia) => crudo.fantasmas.find(f => f.cuenta === cuenta && f.desde <= dia && (!f.hasta || f.hasta >= dia));
@@ -412,7 +443,7 @@ function repartir(items, crudo, ahora = Date.now()) {
     if (!v) return desg.escalar(new Map(), it.km);
     const [a, b] = ventana(it.dia, it.turno);
     const tz = desg.trozos({ odometro: odo.get(v.unit) || [], rutas: rut.get(v.unit) || [] }, a, b);
-    const delCoche = tramosDe.get(v.uuid) || [];
+    const delCoche = tramosDe.get(it.matricula) || [];
     const suyas = new Set(delCoche.map(t => t.cuenta).filter(cu => personaDe(cu, it.dia) === it.persona));
     const fichajes = crudo.fichajes.filter(f => (v.unit && f.unit === v.unit) || f.matricula === it.matricula);
     return desg.escalar(desg.clasificar(tz, { tramos: delCoche, fichajes, persona: it.persona, suyas, nombreDe: nombreDe(it.dia), ahora }), it.km);
@@ -503,7 +534,7 @@ async function desglose(persona, lunesPedido) {
 }
 
 module.exports = {
-  semana, historia, recalcular, calcularDia, pendientes, desglose, justificar, DESDE, VERSION,
+  semana, historia, recalcular, calcularDia, pendientes, desglose, justificar, DESDE, VERSION, _versionDe: versionDe, _repartir: repartir,
   _generado: generado, _columnasDeCausas: columnasDeCausas, _desglosarDia: desglosarDia,
   // Para las pruebas:
   _filasDelDia: filasDelDia, _lunesDe: lunesDe, _ultimaCerrada: ultimaCerrada,

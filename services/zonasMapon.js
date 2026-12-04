@@ -114,10 +114,13 @@ async function ingestar({ minutos = 60, ahora = new Date() } = {}) {
  * sin que nadie esté fichado con él.
  */
 async function salidasEntre(desde, hasta) {
+  // Una fila por equipo (04/12/2026): con varios identificadores de BOLT del
+  // mismo coche, cada alerta salía repetida una vez por identificador.
+  const { COCHE_DE_EQUIPO } = require('./flotaViva/rutas');
   const r = await db.consulta(
     `SELECT z.mapon_id, z.unit_id, z.tipo, z.zona, z.ocurrio_at, z.lat, z.lon, z.direccion,
             COALESCE(z.matricula, veh.matricula)            AS matricula,
-            veh.uuid                                        AS vehiculo_uuid,
+            t.vehiculo_uuid                                 AS vehiculo_uuid,
             -- ¿ES UNO DE LOS DEL CUADRANTE? El enlace entre flota viva y el
             -- núcleo es la MATRICULA (la tabla vehiculo no guarda la unidad de Mapon),
             -- y «estar en el planificador» es tener plaza y estar operativo:
@@ -135,15 +138,16 @@ async function salidasEntre(desde, hasta) {
             ce.conductor_id,
             tel.e164                                        AS telefono
        FROM mapon_zona_alerta z
-       LEFT JOIN fv_vehiculo veh ON veh.mapon_unit = z.unit_id
+       LEFT JOIN ${COCHE_DE_EQUIPO} veh ON veh.mapon_unit = z.unit_id
        LEFT JOIN vehiculo v ON v.matricula = veh.matricula AND v.baja_at IS NULL
        LEFT JOIN cat_estado_vehiculo cev ON cev.codigo = v.estado_operativo
        -- El tramo VIVO en el instante de la alerta. Uno solo: el más reciente
        -- que la envuelve.
        LEFT JOIN LATERAL (
-         SELECT tr.conductor_uuid, tr.situacion
+         SELECT tr.conductor_uuid, tr.situacion, tr.vehiculo_uuid
            FROM fv_tramo tr
-          WHERE tr.vehiculo_uuid = veh.uuid
+          -- De cualquiera de los identificadores de BOLT de ese equipo.
+          WHERE tr.vehiculo_uuid IN (SELECT fv.uuid FROM fv_vehiculo fv WHERE fv.mapon_unit = z.unit_id)
             AND tr.desde <= z.ocurrio_at
             AND (tr.hasta IS NULL OR tr.hasta > z.ocurrio_at)
           ORDER BY tr.desde DESC LIMIT 1) t ON TRUE

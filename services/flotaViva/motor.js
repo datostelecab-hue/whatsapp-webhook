@@ -28,6 +28,7 @@
 const db = require('./db');
 const fuentes = require('./fuentes');
 const desempate = require('./desempate');
+const matriculas = require('./matriculas');
 const { elegirEquipo } = require('../mapon');
 
 const VENTANA_H = Number(process.env.FLOTA_VIVA_VENTANA_H) || 2;
@@ -255,7 +256,21 @@ async function padronDeVerdad(desdeTs, hastaTs) {
   const cs = unicos(coches, 'uuid');
   const gs = unicos(gente, 'uuid');
 
+  // LOS CAMBIOS DE MATRÍCULA (04/12/2026, ver matriculas.js): si BOLT le ha
+  // cambiado la matrícula a un coche que ya teníamos, lo de antes se queda con
+  // la de antes en un archivo, ANTES de guardar la nueva. Sin esto, el pasado
+  // entero de ese coche se leía con la matrícula nueva.
+  const cambiados = [];
   await db.transaccion(async cli => {
+    if (cs.length) {
+      const previos = (await cli.query(
+        `SELECT uuid, matricula FROM fv_vehiculo WHERE uuid = ANY($1::text[]) AND archivo_de IS NULL`,
+        [cs.map(v => v.uuid)])).rows;
+      for (const c of matriculas.cambiosDe(previos, cs)) {
+        const hecho = await matriculas.partir(cli, { ...c, cuando: new Date() });
+        if (hecho) cambiados.push(hecho);
+      }
+    }
     if (cs.length) {
       await cli.query(
         `INSERT INTO fv_vehiculo (uuid, matricula, flota_id, visto_at)
@@ -281,9 +296,14 @@ async function padronDeVerdad(desdeTs, hastaTs) {
     }
   });
 
+  // El aviso a Operaciones, ya fuera de la transacción: si no sale, el archivo
+  // se queda hecho igual.
+  for (const c of cambiados) await matriculas.avisar(c);
+
   console.log(`👥 [FLOTA VIVA] Padrón: ${cs.length} de ${lista.size} vigilada(s) · ` +
-              `${gs.length} conductor(es) del padrón de la casa`);
-  return { coches: cs.length, conductores: gs.length, vigiladas: lista.size, sinCoche };
+              `${gs.length} conductor(es) del padrón de la casa` +
+              (cambiados.length ? ` · ${cambiados.length} matrícula(s) cambiada(s) en BOLT` : ''));
+  return { coches: cs.length, conductores: gs.length, vigiladas: lista.size, sinCoche, matriculasCambiadas: cambiados.length };
 }
 
 /**
@@ -351,7 +371,9 @@ async function pasada() {
     const coches = (await db.consulta(
       `SELECT v.uuid, v.matricula, v.mapon_unit, v.ultimo_log_at
          FROM fv_vehiculo v
-         JOIN fv_matricula m ON m.matricula = v.matricula AND m.activa`)).rows;
+         JOIN fv_matricula m ON m.matricula = v.matricula AND m.activa
+        -- Los archivos de una matrícula que BOLT cambió son historia (matriculas.js).
+        WHERE v.archivo_de IS NULL`)).rows;
 
     let conectados = 0, cambios = 0;
 

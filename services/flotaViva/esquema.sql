@@ -289,6 +289,45 @@ COMMENT ON COLUMN fv_tramo.km_m IS
 COMMENT ON COLUMN fv_tramo.senal_at IS
   'Cuando hablo el equipo por ultima vez, en su reloj. Es la base para saber si un salto de odometro es creible';
 
+-- ── LA MATRÍCULA DE CADA COCHE DE BOLT, CON FECHAS (04/12/2026) ─────────────
+-- El 26/11/2026 a las 09:35 BOLT le cambió la matrícula a dos de sus coches
+-- (el que era el 5646MDM pasó a llamarse 5631LBW, y el 2903LZH, 9753LNT), y el
+-- padrón la pisaba en `fv_vehiculo`: TODO el pasado de ese identificador pasó a
+-- leerse con la matrícula nueva. El banco de KM le cargó a un conductor 1.013 km
+-- de un coche que en BOLT «no tenía a nadie».
+--
+-- Ahora, cuando BOLT cambia la matrícula de un identificador, lo que ya pasó se
+-- queda con la de antes: se crea un coche ARCHIVO (`<uuid>@<aaaammddhhmm UTC>`)
+-- con la matrícula y el equipo de Mapon de antes, y los tramos CERRADOS de antes
+-- del cambio pasan a él (services/flotaViva/matriculas.js). Así todo lo que lee
+-- un tramo con su coche —el reporte, el banco, las horas por coche— sigue igual
+-- y ve la matrícula que tenía cuando se hizo. Un archivo no lo mira el motor ni
+-- sale en el ahora: es historia.
+ALTER TABLE fv_vehiculo ADD COLUMN IF NOT EXISTS archivo_de    VARCHAR(64);
+ALTER TABLE fv_vehiculo ADD COLUMN IF NOT EXISTS archivo_hasta TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS idx_fv_veh_archivo ON fv_vehiculo (archivo_de) WHERE archivo_de IS NOT NULL;
+COMMENT ON COLUMN fv_vehiculo.archivo_de IS
+  'Si es un ARCHIVO: el identificador de BOLT del que guarda la historia (con la matrícula que tenía hasta archivo_hasta). NULL = un coche de BOLT de verdad';
+
+-- Cada cambio de matrícula que se ha visto, con su archivo: lo lee el aviso a
+-- Operaciones (una tarjeta del tablero) y quien quiera saber desde cuándo.
+CREATE TABLE IF NOT EXISTS fv_vehiculo_cambio (
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  uuid          VARCHAR(64) NOT NULL,
+  de_matricula  VARCHAR(15) NOT NULL,
+  a_matricula   VARCHAR(15) NOT NULL,
+  cuando        TIMESTAMPTZ NOT NULL,
+  archivo       VARCHAR(64) NOT NULL REFERENCES fv_vehiculo(uuid),
+  tramos        INTEGER     NOT NULL DEFAULT 0,
+  -- 'padron': lo vio el padrón; 'correccion': arreglado después (db/323).
+  origen        VARCHAR(12) NOT NULL DEFAULT 'padron',
+  creado_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT ck_fv_vehiculo_cambio_origen CHECK (origen IN ('padron', 'correccion'))
+);
+CREATE INDEX IF NOT EXISTS idx_fv_vehiculo_cambio_uuid ON fv_vehiculo_cambio (uuid, cuando);
+COMMENT ON TABLE fv_vehiculo_cambio IS
+  'Cada vez que BOLT cambió la matrícula de uno de sus coches, y el archivo donde quedó lo de antes (04/12/2026)';
+
 -- ── Lo que pinta la pantalla ──────────────────────────────────────────────
 -- Se rehace entera: CREATE OR REPLACE no deja meter una columna en medio,
 -- solo aniadir al final.
@@ -348,7 +387,9 @@ SELECT v.uuid                                   AS vehiculo_uuid,
        AND x.conductor_uuid IS NOT NULL
        AND x.hasta IS NOT NULL
      ORDER BY x.hasta DESC LIMIT 1) ult ON TRUE
-  LEFT JOIN fv_conductor ultc   ON ultc.uuid = ult.conductor_uuid;
+  LEFT JOIN fv_conductor ultc   ON ultc.uuid = ult.conductor_uuid
+ -- Los archivos de una matrícula que BOLT cambió son historia, no coches.
+ WHERE v.archivo_de IS NULL;
 
 -- ============================================================
 -- LAS FRANJAS CRITICAS Y SUS INCIDENCIAS

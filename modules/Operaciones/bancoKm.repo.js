@@ -148,8 +148,12 @@ const ms = v => (v == null ? null : new Date(v).getTime());
  */
 async function crudoDesglose({ matriculas, ini, fin }) {
   const desde = new Date(ini).toISOString(), hasta = new Date(fin).toISOString();
+  // Todos los identificadores de BOLT de cada matrícula, también los archivos de
+  // una que BOLT cambió (flotaViva/matriculas.js): primero el coche de BOLT visto
+  // más tarde, que es el que da el equipo de Mapon (bancoKm.service, repartir).
   const veh = (await db.consulta(
-    `SELECT uuid, matricula, mapon_unit FROM fv_vehiculo WHERE matricula = ANY($1::text[])`, [matriculas])).rows;
+    `SELECT uuid, matricula, mapon_unit FROM fv_vehiculo WHERE matricula = ANY($1::text[])
+      ORDER BY (archivo_de IS NULL) DESC, visto_at DESC NULLS LAST`, [matriculas])).rows;
   const uuids = veh.map(v => v.uuid);
   const units = veh.filter(v => v.mapon_unit != null).map(v => String(v.mapon_unit));
   if (!uuids.length) return { vehiculos: [], tramos: [], odometro: [], rutas: [], fichajes: [], cuentas: [], fantasmas: [] };
@@ -210,6 +214,19 @@ async function crudoDesglose({ matriculas, ini, fin }) {
 }
 
 // 42P01: falta la tabla (db/267); 42703: falta una columna (db/268, db/269).
+/**
+ * ¿Está hecha la corrección de las matrículas que BOLT cambió el 26/11/2026
+ * (db/323)? Hasta entonces, rehacer esos días daría lo mismo de antes.
+ */
+async function matriculasCorregidas() {
+  try {
+    return (await db.consulta(`SELECT 1 FROM fv_vehiculo_cambio WHERE origen = 'correccion' LIMIT 1`)).rowCount > 0;
+  } catch (e) {
+    if (e && (e.code === '42P01' || e.code === '42703')) return false;
+    throw e;
+  }
+}
+
 const faltaMigracion = e => e && (e.code === '42P01' || e.code === '42703' || /km_banco_|horas_viaje/.test(String(e.message || '')));
 
-module.exports = { calculados, calculos, guardarDia, dias, semanasDe, diasDe, crudoDesglose, faltaMigracion };
+module.exports = { calculados, calculos, guardarDia, dias, semanasDe, diasDe, crudoDesglose, matriculasCorregidas, faltaMigracion };

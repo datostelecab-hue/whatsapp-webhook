@@ -90,7 +90,9 @@ const SQL_COCHES = `
        LIMIT 1) cru ON TRUE
     LEFT JOIN fv_estado_bolt eb ON eb.estado = cru.estado
     LEFT JOIN fv_cat_situacion s2 ON s2.codigo = eb.situacion
-    LEFT JOIN fv_conductor cc ON cc.uuid = cru.driver_uuid`;
+    LEFT JOIN fv_conductor cc ON cc.uuid = cru.driver_uuid
+   -- Los archivos de una matrícula que BOLT cambió son historia (matriculas.js).
+   WHERE v.archivo_de IS NULL`;
 
 // El último apunte de cada conductor en doce horas. Un conductor no es un
 // coche: se cambian de coche a diario, y En directo va por persona.
@@ -212,7 +214,8 @@ const SQL_TRAMOS = `
          v.mapon_unit  AS v_unit,
          (a.vehiculo_uuid IS NOT NULL) AS vigilado
     FROM fv_vehiculo v
-    LEFT JOIN fv_ahora a ON a.vehiculo_uuid = v.uuid`;
+    LEFT JOIN fv_ahora a ON a.vehiculo_uuid = v.uuid
+   WHERE v.archivo_de IS NULL`;
 const SQL_CATALOGO = `SELECT codigo, etiqueta, color, conectado, orden FROM fv_cat_situacion`;
 
 const segundosDesde = (desde, ahoraMs) =>

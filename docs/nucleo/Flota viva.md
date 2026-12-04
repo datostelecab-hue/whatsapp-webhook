@@ -145,6 +145,22 @@ La verdad de la flota es la tabla `vehiculo` del núcleo: si un coche está de a
 
 Antes la lista salía *solo* de `fv_matricula` y había que mantenerla a mano: **en agosto de 2026 se perdieron así 513 h del 3035LTX**, que rodaba con conductores y no aparecía en el panel porque nadie lo había apuntado. Ahora `vigiladas()` da de alta sola lo que falte.
 
+## La matrícula de cada coche de BOLT, con fechas (04/12/2026, db/323)
+
+BOLT no avisa cuando cambia la matrícula de uno de sus coches. El **26/11/2026 hacia las 09:35** dejó de dar cinco coches y a dos identificadores que ya existían les cambió la matrícula: el que era el **5646MDM** pasó a llamarse «5631LBW», y el del **2903LZH**, «9753LNT». El padrón pisaba la matrícula en `fv_vehiculo` y todo lee el coche de un tramo por su identificador, así que **el pasado entero de esos dos coches pasó a leerse con la matrícula nueva**. Además, del 26/11 al 01–02/12 sus conductores siguieron eligiendo esos coches en la app de BOLT, y sus viajes caían en otro coche. Lo vio Camilo en el [[Banco de KM]]: un conductor con 1.013 km fuera de BOLT (eran unos 190) y otro con 1,6 (eran unos 210).
+
+**Ahora** (`services/flotaViva/matriculas.js`), cuando el padrón ve que BOLT ha cambiado la matrícula de un identificador, ANTES de guardar la nueva:
+
+- crea un coche **archivo**, `<uuid>@<aaaammddhhmm en UTC>` (`fv_vehiculo.archivo_de`, `archivo_hasta`), con la matrícula y el equipo de Mapon de antes;
+- le pasa los tramos **cerrados** que empezaron antes del cambio, y las incidencias y los cortes de los días anteriores (el tramo abierto no se parte: se queda con la matrícula nueva);
+- lo apunta en `fv_vehiculo_cambio` y le pone una **tarjeta** en el [[Tablero de tareas]] a quien sube a BOLT la documentación de los coches (la función `documentacion_vehiculos`; sin nadie, «por asignar»): que compruebe en la flota de BOLT que cada coche tiene su ficha y su matrícula.
+
+Un archivo es historia: no lo mira el motor, no sale en el ahora ni en el mapa, y el padrón no lo toca. El backfill de tramos lo respeta (`matriculas.reaplicar`). Se eligió así, y no una tabla con fechas que cada consulta mire, porque hay más de veinte consultas que leen el coche de un tramo por su identificador: con el archivo siguen igual.
+
+**db/323** hizo lo mismo para los dos coches de entonces, y arregló lo de después del cambio tramo a tramo: al coche del **fichaje** de quien lo hizo (el que lo cubre o el más cercano a menos de 16 h) y, sin fichaje, al que **Mapon** vio rodar claramente más mientras esa cuenta estaba de viaje ese día. Probado contra producción en solo lectura: cuadra con Mapon en todos los casos en que Mapon lo dice claro.
+
+**Un coche puede tener varios identificadores** (BOLT le da uno nuevo, o hay un archivo). Lo que cruza los km de Mapon con `fv_vehiculo` **por equipo** va por `rutas.COCHE_DE_EQUIPO`, una fila por equipo: antes contaba los km una vez por fila, y el 27/11 el 5646MDM salía con 2.289 km en `kmPorCoche` cuando Mapon dio unos 750 (afectaba a 12 coches). Lo arreglado: `kmPorCoche`, `kmSinDuenio`, `diagnosticoKm`, los coches libres y las salidas de zona. Y lo que busca quién llevaba un coche en un momento (sanciones de velocidad, combustible) mira ya **todos** sus identificadores, no solo el último visto.
+
 ## Vocabulario: conectado ≠ trabajando
 
 `fv_cat_situacion` traduce lo que dice BOLT. Dos columnas que parecen lo mismo y no lo son:
@@ -198,6 +214,7 @@ Dos cotas que parecen arbitrarias y no lo son:
 | `services/flotaViva/franjas.js` | las franjas críticas y las incidencias |
 | `services/flotaViva/fuentes.js` | las llamadas a BOLT y a Mapon |
 | `services/flotaViva/esquema.sql` | todas las tablas `fv_*` (no están en `db/`) |
+| `services/flotaViva/matriculas.js` | los cambios de matrícula de BOLT: el archivo, el aviso y `reaplicar` |
 | `services/flotaViva/db.js` | su propio pool; la variable es `FLOTA_VIVA_DB_URL` |
 
 La conexión vive **solo** en esa variable de entorno (con `DATABASE_URL` como respaldo). Puede apuntar a la misma base que todo lo demás: las tablas empiezan por `fv_` y no pisan nada.

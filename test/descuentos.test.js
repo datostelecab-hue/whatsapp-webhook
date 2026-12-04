@@ -66,7 +66,8 @@ test('los km: el exceso de la semana del Banco de KM, a su precio, una vez por p
   const c = await fabrica.conductor({ nombre: 'KM' });
   const e = await fabrica.conductor({ nombre: 'KMETT', tipo: 'ett' });
   const banco = require('../modules/Operaciones/bancoKm.service');
-  const original = banco.semana;
+  const original = banco.semana, pendientes = banco.pendientes;
+  banco.pendientes = async () => [];
   banco.semana = async lunes => ({
     lunes, domingo: '2026-11-29', faltan: [], dias: Array.from({ length: 7 }, () => ({ cerrada: true })),
     conductores: [
@@ -81,5 +82,21 @@ test('los km: el exceso de la semana del Banco de KM, a su precio, una vez por p
     const J = { usuarioId: (await fabrica.usuario({ rol: 'superadmin', nombre: 'J' })).id, rol: 'superadmin' };
     const l = (await descuentos.lista(J)).filas.find(x => x.origen === 'km');
     assert.deepEqual([l.importe, l.estado, l.concepto, l.periodo], [32.4, 'pendiente', '758', '2026-12']);
-  } finally { banco.semana = original; }
+
+    // LA SEMANA SE VUELVE A CALCULAR (04/12/2026: las matrículas que BOLT cambió).
+    // Por aprobar: se pone al día; si ya no se pasa, se anula solo.
+    const conKm = km => async lunes => ({ ...(await semanaDe(lunes)), conductores: [{ conductorId: c.id, km, kmFuera: km, justificados: 0, pendientes: 0, limite: 100, horasViaje: 11.4, matriculas: [] }] });
+    const semanaDe = banco.semana;
+    banco.semana = conKm(120);
+    assert.deepEqual(await descuentos.kmDeLaSemana('2026-11-23'), { nuevos: 0, rehechos: 1, anulados: 0, semana: '2026-11-23' });
+    const l2 = (await descuentos.lista(J)).filas.find(x => x.origen === 'km');
+    assert.deepEqual([l2.importe, l2.estado], [20, 'pendiente']);
+    assert.match(l2.motivo, /20 km de más/);
+    assert.equal((await descuentos.kmDeLaSemana('2026-11-23')).rehechos, 0, 'con las mismas cifras, nada');
+    banco.semana = conKm(90);
+    assert.deepEqual(await descuentos.kmDeLaSemana('2026-11-23'), { nuevos: 0, rehechos: 0, anulados: 1, semana: '2026-11-23' });
+    assert.equal((await descuentos.lista(J)).filas.find(x => x.origen === 'km').estado, 'anulado');
+    banco.pendientes = async () => ['2026-11-25'];
+    assert.equal((await descuentos.kmDeLaSemana('2026-11-23')).sinCalcular, true, 'a medio rehacer, espera');
+  } finally { banco.semana = original; banco.pendientes = pendientes; }
 }));

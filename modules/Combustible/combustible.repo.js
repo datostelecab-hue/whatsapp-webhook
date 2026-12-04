@@ -513,13 +513,21 @@ async function boltMadridDe(ids) {
        LEFT JOIN LATERAL (
          SELECT fv.uuid FROM fv_vehiculo fv
           WHERE upper(regexp_replace(fv.matricula, '[^A-Za-z0-9]', '', 'g')) = rep.matricula_norm
-          ORDER BY fv.visto_at DESC NULLS LAST LIMIT 1) veh ON TRUE
+          ORDER BY (fv.archivo_de IS NULL) DESC, fv.visto_at DESC NULLS LAST LIMIT 1) veh ON TRUE
+       -- El tramo de CUALQUIERA de los identificadores de BOLT del coche
+       -- (04/12/2026): BOLT le da uno nuevo a veces y, si cambia la matrícula de
+       -- uno, lo de antes queda en un archivo (flotaViva/matriculas.js). Uno por
+       -- identificador, por su índice, y de ellos el último.
        LEFT JOIN LATERAL (
-         SELECT * FROM fv_tramo t
-          WHERE t.vehiculo_uuid = veh.uuid
-            AND t.conductor_uuid IS NOT NULL
-            AND t.desde <= rep.repostaje_at
-          ORDER BY t.desde DESC, COALESCE(t.hasta, t.senal_at, t.desde) DESC, t.id DESC LIMIT 1) t ON TRUE
+         SELECT x.* FROM fv_vehiculo fv
+          CROSS JOIN LATERAL (
+            SELECT * FROM fv_tramo t
+             WHERE t.vehiculo_uuid = fv.uuid
+               AND t.conductor_uuid IS NOT NULL
+               AND t.desde <= rep.repostaje_at
+             ORDER BY t.desde DESC, COALESCE(t.hasta, t.senal_at, t.desde) DESC, t.id DESC LIMIT 1) x
+          WHERE upper(regexp_replace(fv.matricula, '[^A-Za-z0-9]', '', 'g')) = rep.matricula_norm
+          ORDER BY x.desde DESC, COALESCE(x.hasta, x.senal_at, x.desde) DESC, x.id DESC LIMIT 1) t ON TRUE
        LEFT JOIN fv_cat_situacion cs ON cs.codigo = t.situacion
        LEFT JOIN conductor_externo ce ON ce.sistema = 'bolt' AND ce.externo_id = t.conductor_uuid
        LEFT JOIN conductor c ON c.id = ce.conductor_id

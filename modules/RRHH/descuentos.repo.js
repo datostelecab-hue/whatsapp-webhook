@@ -42,7 +42,13 @@ async function deOrigen(cli, origen, origenId) {
   return r.rows[0] || null;
 }
 
-const CAMPOS = new Set(['estado', 'importe', 'saldo', 'a_descontar', 'periodo', 'motivo', 'visto_legal', 'nota', 'concepto',
+/** Los descuentos por km de una semana (los que no están anulados): [{ id, origen_id, conductor_id, estado, importe }]. */
+async function kmDeLaSemana(cli, lunes) {
+  return (await q(cli, `SELECT id::text AS id, origen_id, conductor_id::text AS conductor_id, estado, importe::float AS importe
+     FROM descuento_nomina WHERE origen = 'km' AND origen_id LIKE '%|' || $1 AND estado <> 'anulado'`, [lunes])).rows;
+}
+
+const CAMPOS = new Set(['estado', 'importe', 'saldo', 'a_descontar', 'periodo', 'motivo', 'evidencia', 'visto_legal', 'nota', 'concepto',
   'aprobado_at', 'aprobado_por', 'cerrado_at', 'cerrado_por']);
 /** Cambia lo que se diga (`now` = ahora). */
 async function cambiar(cli, id, cambios) {
@@ -106,4 +112,4 @@ async function cuantos() {
   return r.rows[0];
 }
 
-module.exports = { hayTabla, personas, insertar, deOrigen, cambiar, aplicacion, lista, porId, delPeriodo, aplicaciones, cuantos };
+module.exports = { kmDeLaSemana, hayTabla, personas, insertar, deOrigen, cambiar, aplicacion, lista, porId, delPeriodo, aplicaciones, cuantos };

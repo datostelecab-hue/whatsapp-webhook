@@ -107,7 +107,24 @@ async function backfillTramos({ desde, hasta, chunkDias = 1, pausaMs = 800 } = {
     if (cur.desdeMs < corte) { await insertarTramo(uuid, cur, corte); insertados++; }
   }
 
-  const r = { desde: iso(desdeMs), hasta: iso(hastaMs), coches: vehSet.size, chunks, errores, borrados, insertados };
+  // 4) LAS MATRÍCULAS QUE BOLT CAMBIÓ (04/12/2026, matriculas.js). Los apuntes de
+  //    BOLT solo saben del identificador, así que lo reconstruido entra con la
+  //    matrícula de hoy: lo de antes de cada cambio vuelve a su archivo (los
+  //    archivos de este rango se borraron arriba, con todos los coches).
+  const matriculas = require('./matriculas');
+  const aArchivo = await matriculas.reaplicar();
+  // Lo que arregló a mano una migración (origen 'correccion', db/323) se pierde
+  // si el rango lo pisa: no se puede reconstruir desde los apuntes de BOLT.
+  const pisadas = (await db.consulta(
+    `SELECT DISTINCT uuid FROM fv_vehiculo_cambio
+      WHERE origen = 'correccion' AND cuando < $2::timestamptz AND cuando >= $1::timestamptz - interval '30 days'`,
+    [iso(desdeMs), iso(hastaMs)])).rows;
+  if (pisadas.length) {
+    console.warn(`⚠️  [FLOTA VIVA] Backfill tramos: el rango pisa la corrección de matrículas de db/323 (${pisadas.length} coche(s)); `
+      + 'los tramos de después del cambio quedan con la matrícula que da BOLT.');
+  }
+
+  const r = { desde: iso(desdeMs), hasta: iso(hastaMs), coches: vehSet.size, chunks, errores, borrados, insertados, aArchivo };
   console.log(`🧩 [FLOTA VIVA] Backfill tramos: ${JSON.stringify(r)}`);
   return r;
 }
