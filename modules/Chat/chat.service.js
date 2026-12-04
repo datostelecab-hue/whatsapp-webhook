@@ -539,9 +539,10 @@ function prepararEnlace(url, { canalId, para, id, padre }) {
 
 // ── Convertir en tarea (2b; el primer criterio del ítem 1) ─────────────────
 /**
- * Una tarjeta del tablero a partir de un mensaje: como una tarea a mano (con
- * responsable, plazo y, si quien la crea no aprueba, aprobación). Una por
- * mensaje. El mensaje lleva su sello y la tarjeta, el enlace al mensaje.
+ * Una tarjeta del tablero a partir de un mensaje: como una tarea a mano, con
+ * responsable y plazo, y le llega directamente a quien la hace (sin aprobación
+ * desde el 04/12/2026). Una por mensaje. El mensaje lleva su sello y la
+ * tarjeta, el enlace al mensaje.
  */
 async function convertirEnTarea(usuarioId, mensajeId, { titulo, descripcion, responsableId, plazoDias, venceEl } = {}) {
   const ctx = await contexto(usuarioId);
@@ -565,7 +566,7 @@ async function convertirEnTarea(usuarioId, mensajeId, { titulo, descripcion, res
 // mensaje, firmada por Telecab (quien la cierra puede no estar en el canal) y
 // mencionando a quien la creó, que así se entera.
 tablero.registrarTipo('mensaje', {
-  etiqueta: 'Mensaje del chat', aprobacion: true, abrir: 'Abrir el mensaje',
+  etiqueta: 'Mensaje del chat', abrir: 'Abrir el mensaje',
   verOrigen: mensajeDeTarea,
   async alCerrar(t, { quien, nota }) {
     const mid = entero(t.origen_id);

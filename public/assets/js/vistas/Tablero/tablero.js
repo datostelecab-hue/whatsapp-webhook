@@ -12,8 +12,9 @@
   const TRABAJANDO = ['por_hacer', 'en_curso', 'bloqueada'];
 
   const COLUMNAS = {
+    // Sin «Por aprobar» desde el 04/12/2026: las tareas le llegan directamente
+    // a quien las hace.
     trabajo: [
-      { id: 'por_aprobar', titulo: 'Por aprobar', vacia: 'Nada esperando aprobación' },
       { id: 'por_hacer', titulo: 'Por hacer', vacia: 'Nada por hacer' },
       { id: 'en_curso', titulo: 'En curso', vacia: 'Nada en curso' },
       { id: 'bloqueada', titulo: 'Bloqueada', vacia: 'Nada bloqueado' },
@@ -181,7 +182,7 @@
 
   /** Todas las que veo (para la lista): las de cada vista, sin repetir. */
   async function todas() {
-    const vistas = ['mias', 'equipo'].concat(yo.aprueba || yo.asigna ? ['pendientes'] : []);
+    const vistas = ['mias', 'equipo'].concat(yo.asigna ? ['pendientes'] : []);
     const grupos = await Promise.all(vistas.map(traer));
     const porId = new Map();
     grupos.flat().forEach(t => porId.set(t.id, t));
@@ -252,7 +253,6 @@
         { etiqueta: 'Abiertas', valor: filas.filter(t => !FINALES.includes(t.estado)).length, tono: 'gold' },
         { etiqueta: 'Vencidas', valor: filas.filter(t => t.plazo.semaforo === 'rojo').length,
           tono: filas.some(t => t.plazo.semaforo === 'rojo') ? 'red' : 'text', filtro: { id: 'semaforo', valor: 'rojo' } },
-        { etiqueta: 'Por aprobar', valor: filas.filter(t => t.estado === 'por_aprobar').length, filtro: { id: 'estado', valor: 'por_aprobar' } },
         { etiqueta: 'Por asignar', valor: filas.filter(t => t.estado === 'por_asignar').length, filtro: { id: 'estado', valor: 'por_asignar' } },
       ],
       filtros: [
@@ -388,13 +388,13 @@
       ...camposPlazo(2),
     ], {
       textoBoton: 'Crear la tarea',
-      nota: yo.aprueba ? 'La creas tú, que apruebas: empieza a contar ya.' : 'Si es para ti, empieza a contar ya. Si es para otra persona, estará a la espera de ser aprobada y el plazo empieza a contar cuando se apruebe.',
+      nota: 'Le llega directamente a quien la hace, y el plazo empieza a contar ya.',
     });
     if (!v) return;
     const r = await Api.post(`${API}/tarjetas`, { titulo: v.titulo, descripcion: v.descripcion, responsableId: Number(v.responsable), ...plazoDe(v) },
       { aviso: 'No se ha creado' });
     if (!r) return;
-    Dialogo.hecho(r.tarjeta.estado === 'por_aprobar' ? 'Pedida: espera la aprobación' : 'Tarea creada');
+    Dialogo.hecho('Tarea creada');
     recargarPronto();
     abrirFicha(r.tarjeta.id);
   }
@@ -840,11 +840,9 @@
       { icono: 'fa-table-columns', titulo: 'El tablero de tareas',
         texto: 'Todo lo que hay que hacer en la oficina, en un solo sitio: lo que te piden, lo que pides y lo que llega solo de otras pantallas. Te lo enseño en un minuto.' },
       { sel: '#t-pestanas', icono: 'fa-layer-group', titulo: 'Las vistas',
-        texto: '«Mi tablero»: lo que llevas, lo que pediste y donde colaboras. «Mi equipo»: lo de tu gente; arriba, una tarjeta por persona: púlsala y ves solo lo que lleva. «Por repartir», solo a quien aprueba o reparte. «Lista»: todo, con buscador, filtros y Excel.' },
+        texto: '«Mi tablero»: lo que llevas, lo que pediste y donde colaboras. «Mi equipo»: lo de tu gente; arriba, una tarjeta por persona: púlsala y ves solo lo que lleva. «Por repartir», solo a quien reparte. «Lista»: todo, con buscador, filtros y Excel.' },
       { sel: '#t-nueva', icono: 'fa-plus', titulo: 'Nueva tarea',
-        texto: 'Para ti o para otra persona: qué hay que hacer, quién la hace y el plazo en días hábiles (sin fines de semana ni festivos). También nace desde un mensaje del chat, con «Convertir en tarea».' },
-      { sel: '[data-columna="por_aprobar"]', icono: 'fa-user-check', titulo: 'Por aprobar',
-        texto: 'Si no apruebas tareas, la que pides para otra persona estará aquí a la espera de ser aprobada; su plazo empieza a contar cuando se apruebe. Si se rechaza, te llega el porqué. La que te pides a ti no espera.' },
+        texto: 'Para ti o para cualquier otra persona: qué hay que hacer, quién la hace y el plazo en días hábiles (sin fines de semana ni festivos). Le llega directamente, sin esperar a nadie, y el plazo cuenta ya. También nace desde un mensaje del chat, con «Convertir en tarea».' },
       { sel: '[data-columna="por_hacer"]', icono: 'fa-arrows-left-right', titulo: 'Por hacer y en curso',
         texto: 'Cuando empieces, arrastra la tarjeta a «En curso» (o ábrela y cámbiala). Con el teclado, Intro la abre.' },
       { sel: ['#t-tablero .tc-tarjeta', '[data-columna="en_curso"]'], icono: 'fa-traffic-light', titulo: 'El semáforo del plazo',
@@ -878,7 +876,7 @@
       { id: 'mias', texto: 'Mi tablero', icono: 'fa-table-columns', contador: 'tareas.mias' },
       { id: 'equipo', texto: textoTodos(), icono: 'fa-people-group' },
     ];
-    if (yo.aprueba || yo.asigna) pestanas.push({ id: 'pendientes', texto: 'Por repartir', icono: 'fa-inbox', contador: yo.asigna ? 'tareas.por_asignar' : 'tareas.por_aprobar' });
+    if (yo.asigna) pestanas.push({ id: 'pendientes', texto: 'Por repartir', icono: 'fa-inbox', contador: 'tareas.por_asignar' });
     pestanas.push({ id: 'lista', texto: 'Lista', icono: 'fa-list' });
     const p = Pestanas.montar(document.querySelector('#t-pestanas'), { pestanas, param: 'vista', alCambiar: v => cambiarVista(v) });
     cambiarVista(p.actual(), { conservarPersona: true });

@@ -44,7 +44,6 @@ async function ficheroEnBorrador(consulta, usuarioId, nombre = 'ticket.jpg', mim
 test('un comentario puede ir solo con un GIF o un fichero; los ficheros pasan del borrador al comentario', () => conBase(async h => {
   const p = await gente(h);
   const t = await tablero.crear(p.laura, { titulo: 'Revisar el taller', responsableId: p.diana, plazoDias: 3 });
-  await tablero.aprobar(p.ignacio, t.id, {});
 
   // Sin texto ni ficheros, no sale.
   await assert.rejects(tablero.comentar(p.diana, t.id, { texto: '' }), /Escribe el comentario o adjunta algo/);
@@ -75,7 +74,6 @@ test('un comentario puede ir solo con un GIF o un fichero; los ficheros pasan de
 test('los ficheros de la tarjeta: los sube quien la ve, no en una rechazada; quien no la ve no los ve', () => conBase(async h => {
   const p = await gente(h);
   const t = await tablero.crear(p.laura, { titulo: 'Contrato del proveedor', responsableId: p.diana, plazoDias: 3 });
-  await tablero.aprobar(p.ignacio, t.id, {});
   // La ficha enseña si puede adjuntar.
   assert.equal((await tablero.ficha(p.diana, t.id)).puede.adjuntar, true);
   assert.equal((await tablero.ficha(p.laura, t.id)).puede.adjuntar, true, 'quien la pidió también');
@@ -90,17 +88,16 @@ test('los ficheros de la tarjeta: los sube quien la ve, no en una rechazada; qui
   const f = await tablero.ficha(p.diana, t.id);
   assert.deepEqual(f.adjuntos.map(a => [a.nombre, a.clase]), [['contrato.pdf', 'pdf']]);
   assert.equal(f.yo, p.diana, 'la ficha dice quién mira, para el borrador');
-  // Una rechazada no admite ficheros: se rechaza una que espera aprobación.
+  // Una anulada no admite ficheros (las tareas ya no se rechazan: no esperan aprobación).
   const t2 = await tablero.crear(p.laura, { titulo: 'Propuesta duplicada', responsableId: p.diana, plazoDias: 3 });
-  await tablero.rechazar(p.ignacio, t2.id, { motivo: 'Duplicada' });
-  assert.equal((await tablero.ficha(p.ignacio, t2.id)).puede.adjuntar, false, 'una rechazada no admite ficheros');
+  await tablero.anular(p.ignacio, t2.id, { motivo: 'Duplicada' });
+  assert.equal((await tablero.ficha(p.ignacio, t2.id)).puede.adjuntar, false, 'una anulada no admite ficheros');
   await assert.rejects(adjuntos.exigirAdjuntar('tarea', t2.id, { id: p.laura, rol: 'oficina' }), e => e.status === 403);
 }));
 
 test('quitar un comentario quita sus ficheros de la vista; un GIF de otra persona, no se trae', () => conBase(async h => {
   const p = await gente(h);
   const t = await tablero.crear(p.laura, { titulo: 'Foto del siniestro', responsableId: p.diana, plazoDias: 3 });
-  await tablero.aprobar(p.ignacio, t.id, {});
   const b = await ficheroEnBorrador(h.consulta, p.diana, 'choque.jpg');
   const r = await tablero.comentar(p.diana, t.id, { texto: 'Así quedó', borrador: b });
   const c = r.comentariosLista[0];

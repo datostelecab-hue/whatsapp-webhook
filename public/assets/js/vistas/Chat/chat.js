@@ -623,10 +623,9 @@
     if (r) { ponerMensaje(r.mensaje); refrescarFijados(); }
   }
 
-  // Convertir en tarea: el mismo formulario que «Nueva tarea» del tablero.
-  let yoTablero = null;
+  // Convertir en tarea: el mismo formulario que «Nueva tarea» del tablero. Le
+  // llega directamente a quien la hace (sin aprobación desde el 04/12/2026).
   async function convertirEnTarea(m) {
-    if (!yoTablero) { const r = await Api.get('/tablero/api/yo').catch(() => null); yoTablero = r ? r.yo : { aprueba: false }; }
     const claro = enClaro(m.texto).replace(/[*_~`]/g, '').trim();
     const primera = claro.split('\n')[0].slice(0, 200);
     const gente = [...personas.values()];
@@ -641,15 +640,14 @@
       { id: 'fecha', etiqueta: 'O fecha límite', tipo: 'fecha' },
     ], {
       textoBoton: 'Crear la tarea',
-      nota: (yoTablero.aprueba ? 'La creas tú, que apruebas: empieza a contar ya.' : 'Si es para ti, empieza a contar ya. Si es para otra persona, estará a la espera de ser aprobada y el plazo empieza a contar cuando se apruebe.')
-        + ' El mensaje llevará el sello de la tarea y, al cerrarla, la respuesta saldrá en su hilo.',
+      nota: 'Le llega directamente a quien la hace, y el plazo empieza a contar ya. El mensaje llevará el sello de la tarea y, al cerrarla, la respuesta saldrá en su hilo.',
     });
     if (!v) return;
     const plazo = v.fecha ? { venceEl: v.fecha } : { plazoDias: v.dias === '' ? null : Number(String(v.dias).replace(',', '.')) };
     const r = await post(`${API}/mensajes/${m.id}/tarea`, { titulo: v.titulo, descripcion: v.descripcion, responsableId: Number(v.responsable), ...plazo }, 'No se ha creado la tarea');
     if (!r) return;
     ponerMensaje(r.mensaje);
-    Dialogo.hecho(r.tarea.estado === 'por_aprobar' ? 'Pedida: espera la aprobación' : 'Tarea creada');
+    Dialogo.hecho('Tarea creada');
   }
 
   // ── Escribir, con las menciones y los ficheros ───────────────────────────
@@ -1307,8 +1305,8 @@
         texto: `${tocar.matches ? 'Al tocar un mensaje' : 'Al pasar por encima de un mensaje'} sale su barra: reaccionar, responder en un hilo, guardarlo para luego, fijarlo en el canal, convertirlo en tarea y, si es tuyo, editarlo o anularlo.` }),
       enMensaje('[data-accion="tarea"]', { icono: 'fa-list-check', titulo: 'Convertir un mensaje en tarea',
         texto: 'Con el botón de la lista de la barra. El título y el detalle salen ya del mensaje; tú eliges quién la hace y el plazo, en días hábiles (sin fines de semana ni festivos).' }),
-      { icono: 'fa-user-check', titulo: 'A la espera de aprobación',
-        texto: 'Si es para otra persona, estará a la espera de ser aprobada, y el plazo empieza a contar cuando se apruebe. Si es para ti, o si tú apruebas tareas, empieza a contar ya.' },
+      { icono: 'fa-user-check', titulo: 'Le llega directamente',
+        texto: 'A ti o a cualquier otra persona: le llega sin esperar a nadie, y el plazo empieza a contar ya.' },
       { sel: '.tc-chat-mensajes .tc-chat-tarea', icono: 'fa-tag', titulo: 'El sello de la tarea',
         texto: 'El mensaje lleva el sello de su tarea: en qué estado está, quién la hace y cuándo vence. Pulsándolo vas a su tarjeta en el tablero.' },
       { icono: 'fa-circle-check', titulo: 'Cuando se cierra',

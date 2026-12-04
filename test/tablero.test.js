@@ -2,7 +2,8 @@
 // EL TABLERO DE TAREAS (ítem 1, entrega 1a, db/251)
 // ============================================================
 // Una prueba por cada cosa que decidieron Camilo e Ignacio el 16/11/2026:
-//   1. La tarea a mano espera la aprobación de Ignacio; el plazo cuenta al aprobarla.
+//   1. La tarea a mano le llega directamente a quien la hace (sin aprobación desde el
+//      04/12/2026); el plazo cuenta ya.
 //   2. Cada ticket nuevo crea su tarjeta «por asignar»; responsable y plazo, a mano.
 //   3. Cerrar no pide aprobación (pasado el plazo, con motivo de demora).
 //   + reasignar con motivo, quién ve qué, la historia intocable, el aviso de vencida.
@@ -45,43 +46,28 @@ async function ticket(consulta, { subtipo = 'INCIDENCIA_NOMINA', nombre = 'Luis 
   return { id: Number(r.rows[0].id), codigo: r.rows[0].codigo };
 }
 
-test('1. la tarea a mano espera la aprobación de Ignacio, y el plazo cuenta desde que la aprueba', () => conBase(async h => {
+test('1. la tarea a mano le llega directamente a quien la hace, sin aprobación, y el plazo cuenta ya (04/12/2026)', () => conBase(async h => {
   const p = await gente(h);
-  const t = await tablero.crear(p.laura, { titulo: 'Revisar las J de octubre', responsableId: p.diana, plazoDias: 3 });
-  assert.equal(t.estado, 'por_aprobar');
-  assert.equal(t.plazo.venceEl, null, 'por aprobar, el plazo aún no corre');
-  assert.deepEqual(enviadas.map(e => [e.ids, e.titulo]), [[[p.ignacio], 'Tarea por aprobar']], 'se le notifica a Ignacio');
-  assert.ok((await tablero.listar(p.ignacio, { vista: 'mias' })).some(x => x.id === t.id), 'y la tiene en «Mi tablero», por aprobar');
-  assert.equal((await tablero.listar(p.diana, { vista: 'mias' })).some(x => x.id === t.id), true, 'la lleva Diana: también la ve');
-  assert.equal((await tablero.listar(p.otra, { vista: 'mias' })).some(x => x.id === t.id), false, 'a otra persona, no');
-
-  await assert.rejects(tablero.aprobar(p.diana, t.id, {}), e => e.status === 403, 'solo quien tiene la función');
-  enviadas = [];
-  const a = await tablero.aprobar(p.ignacio, t.id, {});
   const cal = await calendario.de('madrid');
-  assert.equal(a.estado, 'por_hacer');
-  assert.equal(a.plazo.venceEl, cal.sumarDiasHabiles(calendario.hoy(), 3), '3 días hábiles desde hoy, que la aprueba');
-  assert.deepEqual(enviadas[0].ids, [p.laura, p.diana].sort((x, y) => x - y), 'a quien la lleva y a quien la pidió');
+  const t = await tablero.crear(p.laura, { titulo: 'Revisar las J de octubre', responsableId: p.diana, plazoDias: 3 });
+  assert.equal(t.estado, 'por_hacer');
+  assert.equal(t.plazo.venceEl, cal.sumarDiasHabiles(calendario.hoy(), 3), '3 días hábiles desde hoy');
+  assert.deepEqual(enviadas.map(e => [e.ids, e.titulo]), [[[p.diana], 'Tienes una tarea nueva']], 'le llega a Diana; a Ignacio, nada');
+  assert.ok((await tablero.listar(p.diana, { vista: 'mias' })).some(x => x.id === t.id), 'Diana la tiene en «Mi tablero»');
+  assert.ok((await tablero.listar(p.laura, { vista: 'mias' })).some(x => x.id === t.id), 'y quien la pidió, también');
+  assert.equal((await tablero.listar(p.otra, { vista: 'mias' })).some(x => x.id === t.id), false, 'a otra persona, no');
+  const ev = (await h.consulta(`SELECT tipo FROM tarea_evento WHERE tarea_id = $1 ORDER BY id`, [t.id])).rows.map(x => x.tipo);
+  assert.deepEqual(ev, ['creada'], 'nadie la aprueba: su historia no lo dice');
+  await assert.rejects(tablero.aprobar(p.ignacio, t.id, {}), /Ya no está por aprobar/);
 
-  // La que uno se pide a sí mismo no pasa por aprobación (17/11/2026), ni avisa a Ignacio.
+  // La que uno se pide a sí mismo, igual, y sin avisar a nadie.
   enviadas = [];
   const propia = await tablero.crear(p.laura, { titulo: 'Ordenar mis carpetas', responsableId: p.laura, plazoDias: 2 });
   assert.equal(propia.estado, 'por_hacer');
-  assert.equal(propia.plazo.venceEl, cal.sumarDiasHabiles(calendario.hoy(), 2), 'el plazo cuenta ya');
   assert.deepEqual(enviadas, [], 'ni a Ignacio ni a ella misma');
-  const ev = (await h.consulta(`SELECT datos FROM tarea_evento WHERE tarea_id = $1 AND tipo = 'aprobada'`, [propia.id])).rows;
-  assert.deepEqual(ev.map(x => x.datos), [{ paraSiMismo: true }], 'y su historia lo dice');
 
-  // Rechazar pide motivo y avisa a quien la pidió.
-  const t2 = await tablero.crear(p.laura, { titulo: 'Otra cosa', responsableId: p.diana, plazoDias: 1 });
-  await assert.rejects(tablero.rechazar(p.ignacio, t2.id, { motivo: '' }), /por qué/);
-  enviadas = [];
-  const r = await tablero.rechazar(p.ignacio, t2.id, { motivo: 'No es una tarea, es una duda' });
-  assert.equal(r.estado, 'rechazada');
-  assert.deepEqual(enviadas[0].ids, [p.laura]);
-
-  // La que crea quien aprueba no espera a nadie.
-  const t3 = await tablero.crear(p.ignacio, { titulo: 'Preparar el cierre', responsableId: p.laura, venceEl: cal.sumarDiasHabiles(calendario.hoy(), 5) });
+  // Cualquiera a cualquiera: quien no aprueba ni reparte, a quien no es de su equipo.
+  const t3 = await tablero.crear(p.otra, { titulo: 'Preparar el cierre', responsableId: p.ignacio, venceEl: cal.sumarDiasHabiles(calendario.hoy(), 5) });
   assert.equal(t3.estado, 'por_hacer');
   assert.ok(t3.plazo.semaforo, 'con su semáforo');
 }));
@@ -171,7 +157,7 @@ test('reasignar pide motivo y avisa a los dos; bloquear pide qué la bloquea; so
   const b = await tablero.mover(p.diana, t.id, { estado: 'bloqueada', motivo: 'Falta el contrato firmado' });
   assert.deepEqual([b.estado, b.bloqueoMotivo], ['bloqueada', 'Falta el contrato firmado']);
   const historia = (await tablero.ficha(p.diana, t.id)).historia.map(e => e.tipo);
-  assert.deepEqual(historia, ['creada', 'aprobada', 'reasignada', 'estado']);
+  assert.deepEqual(historia, ['creada', 'reasignada', 'estado'], 'sin «aprobada»: no pasa por nadie (04/12/2026)');
 }));
 
 test('quién ve qué: lo suyo, lo de su gente si lleva un área, y todo quien reparte', () => conBase(async h => {
@@ -266,7 +252,7 @@ test('quien tiene la llave /tablero/vencidas recibe también el aviso de todas l
   assert.deepEqual(enviadas.map(e => [...e.ids].sort((x, y) => x - y)), [[p.ignacio, p.laura].sort((x, y) => x - y)]);
 }));
 
-test('los números del menú: las suyas (en rojo si hay vencidas), y por aprobar y por asignar a quien le toca', () => conBase(async h => {
+test('los números del menú: las suyas (en rojo si hay vencidas), y por asignar a quien le toca', () => conBase(async h => {
   const p = await gente(h);
   await tablero.crear(p.laura, { titulo: 'Pedida', responsableId: p.diana, plazoDias: 1 });
   const t = await tablero.crear(p.ignacio, { titulo: 'Suya', responsableId: p.laura, plazoDias: 1 });
@@ -278,10 +264,10 @@ test('los números del menú: las suyas (en rojo si hay vencidas), y por aprobar
   assert.deepEqual([deLaura['tareas.mias'].n, deLaura['tareas.mias'].tono], [1, 'aviso']);
   assert.equal('tareas.por_aprobar' in deLaura, false);
   const deIgnacio = await contadores.recuentos({ id: p.ignacio, rol: 'oficina', permisos: [] });
-  assert.deepEqual([deIgnacio['tareas.por_aprobar'].n, deIgnacio['tareas.por_asignar'].n], [1, 1]);
+  assert.deepEqual([deIgnacio['tareas.por_aprobar'].n, deIgnacio['tareas.por_asignar'].n], [0, 1], 'nada espera aprobación');
   // La entrada «Tablero» del menú: las suyas y lo que espera por él, en rojo si hay algo.
   assert.deepEqual([deLaura['tareas.menu'].n, deLaura['tareas.menu'].tono], [1, 'aviso']);
-  assert.deepEqual([deIgnacio['tareas.menu'].n, deIgnacio['tareas.menu'].tono], [2, 'aviso']);
+  assert.deepEqual([deIgnacio['tareas.menu'].n, deIgnacio['tareas.menu'].tono], [1, 'aviso']);
 }));
 
 test('la pantalla: quién soy en el tablero, y no se añade a nadie a una tarjeta que nadie lleva', () => conBase(async h => {
@@ -312,10 +298,9 @@ test('por HTTP: la API responde con la tarjeta y los errores en JSON, sin enseñ
     const r = await post('/tarjetas', { titulo: 'Desde la API', responsableId: p.diana, plazoDias: 2 });
     const j = await r.json();
     assert.equal(r.status, 200, JSON.stringify(j));
-    assert.equal(j.tarjeta.estado, 'por_aprobar');
-    assert.equal((await post(`/tarjetas/${j.tarjeta.id}/aprobar`)).status, 403);
+    assert.equal(j.tarjeta.estado, 'por_hacer', 'directa a quien la hace');
+    assert.equal((await post(`/tarjetas/${j.tarjeta.id}/aprobar`)).status, 403, 'no hay nada que aprobar');
     yo = p.ignacio;
-    assert.equal((await (await post(`/tarjetas/${j.tarjeta.id}/aprobar`)).json()).tarjeta.estado, 'por_hacer');
     const lista = await (await fetch(`${base}/tarjetas?vista=equipo`)).json();
     assert.ok(lista.tarjetas.some(x => x.id === j.tarjeta.id));
     assert.equal((await fetch(`${base}/tarjetas/999999999`)).status, 404);

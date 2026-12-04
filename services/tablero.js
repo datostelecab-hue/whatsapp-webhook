@@ -78,7 +78,10 @@ function registrarTipo(tipo, { etiqueta, aprobacion = false, cierreManual = true
 }
 const tipoDe = t => TIPOS.get(t) || { tipo: t, etiqueta: t, aprobacion: false, cierreManual: true, abrir: 'Abrir' };
 
-registrarTipo('manual', { etiqueta: 'Tarea', aprobacion: true });
+// Sin aprobación desde el 04/12/2026 (Camilo: «todas las tareas que se crean no
+// necesitan aprobación, directamente se va a la persona; cualquiera puede
+// ponerle tareas a otro, desde el chat o desde el mismo tablero»).
+registrarTipo('manual', { etiqueta: 'Tarea' });
 
 // ── Quién es quién ─────────────────────────────────────────────────────────
 /** Lo que hace falta saber de quien mira para decidir qué ve y qué puede hacer. */
@@ -307,10 +310,13 @@ async function escribir(ctx, id, { accion, motivo } = {}, fn) {
 // ── Crear ──────────────────────────────────────────────────────────────────
 /**
  * Una tarea a mano: para otra persona o para uno mismo, con responsable y
- * plazo. Espera la aprobación de «tareas_aprueba», salvo que la cree él o
- * que sea para uno mismo (17/11/2026: la que uno se pide, nace aprobada).
- * Otro tipo con aprobación (un mensaje del chat, 2b) la crea igual, con su
- * `origenId` y el `enlace` a lo de origen.
+ * plazo. Le llega DIRECTAMENTE a quien la hace, «por hacer», y el plazo cuenta
+ * ya (04/12/2026, Camilo: «todas las tareas que se crean no necesitan
+ * aprobación, directamente se va a la persona; cualquiera puede ponerle tareas
+ * a otro, desde el chat o desde el mismo tablero»). Antes, la que era para otra
+ * persona esperaba a «tareas_aprueba». Un mensaje del chat (2b) la crea igual,
+ * con su `origenId` y el `enlace` al mensaje. Solo un tipo registrado con
+ * `aprobacion` (hoy, ninguno) seguiría esperando.
  *   → la tarjeta
  */
 async function crear(usuarioId, { titulo, descripcion, responsableId, plazoDias, venceEl } = {}, { tipo = 'manual', origenId = null, enlace = null } = {}) {
@@ -319,8 +325,6 @@ async function crear(usuarioId, { titulo, descripcion, responsableId, plazoDias,
   if (!tit) throw error('Ponle un título a la tarea');
   const resp = await exigirPersona(responsableId);
   const plazo = await plazoDe({ plazoDias, venceEl });
-  // La que uno se pide a sí mismo no pasa por aprobación (Camilo, 17/11/2026:
-  // «William le pide a William, entonces son preaprobadas de una vez»).
   const paraSi = resp.id === ctx.id;
   const conAprobacion = tipoDe(tipo).aprobacion && !ctx.aprueba && !paraSi;
   const id = await libro.conFirma({ usuarioId: ctx.id, origen: 'tablero', accion: 'alta' }, async cli => {
@@ -329,10 +333,15 @@ async function crear(usuarioId, { titulo, descripcion, responsableId, plazoDias,
       estado: conAprobacion ? 'por_aprobar' : 'por_hacer', responsableId: resp.id, creadaPor: ctx.id,
       // Por aprobar, el plazo queda pedido en días y cuenta al aprobarla.
       plazoDias: plazo.plazoDias, venceEl: conAprobacion ? null : plazo.venceEl, plazoDesde: conAprobacion ? null : new Date(),
-      aprobadaAt: conAprobacion ? null : new Date(), aprobadaPor: conAprobacion ? null : ctx.id,
+      // Sin aprobación no hay quien la apruebe: solo si el tipo la pide y no la espera.
+      aprobadaAt: !conAprobacion && tipoDe(tipo).aprobacion ? new Date() : null,
+      aprobadaPor: !conAprobacion && tipoDe(tipo).aprobacion ? ctx.id : null,
     });
     await repo.evento(cli, nueva, { tipo: 'creada', autorId: ctx.id, datos: { responsable: resp.nombre, plazoDias: plazo.plazoDias, venceEl: plazo.venceEl } });
-    if (!conAprobacion) await repo.evento(cli, nueva, { tipo: 'aprobada', autorId: ctx.id, datos: ctx.aprueba ? { porQuienLaCrea: true } : { paraSiMismo: true } });
+    // Con un tipo que aún pide aprobación, la que no la espera queda dicha.
+    if (!conAprobacion && tipoDe(tipo).aprobacion) {
+      await repo.evento(cli, nueva, { tipo: 'aprobada', autorId: ctx.id, datos: ctx.aprueba ? { porQuienLaCrea: true } : { paraSiMismo: true } });
+    }
     return nueva;
   });
   if (conAprobacion) {

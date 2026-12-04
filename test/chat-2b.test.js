@@ -106,48 +106,35 @@ test('reacciones, fijar y guardar', () => conBase(async h => {
   assert.deepEqual((await chat.guardados(p.b)).mensajes.map(x => x.id), [m.id], 'de un privado del que salió, ya no');
 }));
 
-test('quien solo aprueba ve el mensaje de la tarea aunque sea de un privado, y aprobarla o rechazarla no le dice «no existe» (17/11/2026)', () => conBase(async h => {
+test('quien lleva la tarea de un mensaje de un privado ve el mensaje en la ficha, sin abrir el canal (17/11/2026)', () => conBase(async h => {
   const p = await oficina(h);
-  // Como Carlos: aprueba tareas, pero no ve todos los tableros ni está en el canal.
-  const carlos = (await h.fabrica.usuario({ nombre: 'Carlos' })).id;
-  await h.consulta(`INSERT INTO usuario_funcion (usuario_id, funcion, suplente, creado_por) VALUES ($1, 'tareas_aprueba', FALSE, $1)`, [carlos]);
   const canalId = (await chat.crearCanal(p.a, { nombre: 'escalaciones', tipo: 'privado' })).id;
   await chat.anadir(p.a, canalId, { usuarioId: p.b });
   const m = await enviar(p.b, canalId, 'Revisar la caja con <@' + p.a + '>');
+  // Para alguien que no está en el canal: le llega directamente (sin aprobación desde el 04/12/2026).
   const r = await chat.convertirEnTarea(p.b, m.id, { titulo: 'Revisar la caja', responsableId: p.c, plazoDias: 2 });
-  assert.equal(r.tarea.estado, 'por_aprobar');
+  assert.equal(r.tarea.estado, 'por_hacer');
 
-  const f = await tablero.ficha(carlos, r.tarea.id);
+  const f = await tablero.ficha(p.c, r.tarea.id);
   assert.deepEqual(
     (({ texto, privado: pr, puedeAbrir, donde, autor }) => ({ texto, privado: pr, puedeAbrir, donde, autor }))(f.origen),
     { texto: 'Revisar la caja con @Ignacio P.', privado: true, puedeAbrir: false, donde: '#escalaciones', autor: 'Karen P.' },
     'el mensaje, con los nombres; y que el enlace no le sirve');
-  await assert.rejects(chat.uno(carlos, m.id), e => e.status === 404, 'el canal sigue siendo privado');
+  await assert.rejects(chat.uno(p.c, m.id), e => e.status === 404, 'el canal sigue siendo privado');
   assert.equal((await tablero.ficha(p.b, r.tarea.id)).origen.puedeAbrir, true, 'quien está en el canal, sí lo abre');
-
-  const rechazada = await tablero.rechazar(carlos, r.tarea.id, { motivo: 'Eso lo lleva el taller' });
-  assert.equal(rechazada.estado, 'rechazada', 'la tarjeta, no «no existe»');
-  const otra = await tablero.crear(p.b, { titulo: 'Otra cosa', responsableId: p.c, plazoDias: 1 });
-  assert.equal((await tablero.aprobar(carlos, otra.id, {})).estado, 'por_hacer');
-  assert.equal((await tablero.ficha(carlos, otra.id)).estado, 'por_hacer', 'y la sigue viendo después');
 }));
 
 test('convertir un mensaje en tarea: como una tarea a mano, con su sello y la respuesta en el hilo al cerrarla (ítem 1)', () => conBase(async h => {
   const p = await oficina(h);
-  const jefe = (await h.fabrica.usuario({ nombre: 'Jefe' })).id;
-  for (const f of ['tareas_aprueba', 'tareas_asigna']) {
-    await h.consulta('INSERT INTO usuario_funcion (usuario_id, funcion, suplente, creado_por) VALUES ($1, $2, FALSE, $1)', [jefe, f]);
-  }
   const m = await enviar(p.b, p.general, 'Hay que cambiar la rueda del 0101LTF');
 
   const r = await chat.convertirEnTarea(p.a, m.id, { titulo: 'Cambiar la rueda del 0101LTF', responsableId: p.c, plazoDias: 2 });
-  assert.equal(r.tarea.estado, 'por_aprobar', 'quien la crea no aprueba: pasa por quien aprueba');
+  assert.equal(r.tarea.estado, 'por_hacer', 'le llega directamente a quien la hace (sin aprobación desde el 04/12/2026)');
   const fila = (await h.consulta('SELECT tipo, origen_id, enlace, creada_por FROM tarea WHERE id = $1', [r.tarea.id])).rows[0];
   assert.deepEqual(fila, { tipo: 'mensaje', origen_id: String(m.id), enlace: `/chat?canal=${p.general}&mensaje=${m.id}`, creada_por: p.a });
-  assert.deepEqual([r.mensaje.tarea.id, r.mensaje.tarea.estado, r.mensaje.tarea.responsable], [r.tarea.id, 'por_aprobar', 'Laura P.'], 'el sello en el mensaje');
+  assert.deepEqual([r.mensaje.tarea.id, r.mensaje.tarea.estado, r.mensaje.tarea.responsable], [r.tarea.id, 'por_hacer', 'Laura P.'], 'el sello en el mensaje');
   await assert.rejects(chat.convertirEnTarea(p.b, m.id, { titulo: 'Otra', responsableId: p.c, plazoDias: 1 }), e => e.status === 409, 'una por mensaje');
 
-  await tablero.aprobar(jefe, r.tarea.id, {});
   await tablero.cerrar(p.c, r.tarea.id, { nota: 'Rueda cambiada en el taller' });
   const t = (await h.consulta('SELECT estado, cerrada_por, cierre_nota FROM tarea WHERE id = $1', [r.tarea.id])).rows[0];
   assert.deepEqual(t, { estado: 'cerrada', cerrada_por: p.c, cierre_nota: 'Rueda cambiada en el taller' });

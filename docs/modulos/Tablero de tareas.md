@@ -10,6 +10,17 @@ El **lugar único del trabajo pendiente** (ítem 1 de la [[Hoja de ruta]]). Una 
 - **1b — pantallas** (16/11/2026, rama `tablero/1b-pantallas`): ver «La pantalla» abajo.
 - **1c — las colas** (16/11/2026, rama `tablero/1c-colas`, db/252): J, −J, correcciones de fichaje y vacaciones, y el paso de lo abierto de una vez. Ver «Las colas» abajo.
 - **17/11/2026 — fuera las J, las −J y las correcciones de fichaje; la tarea para uno mismo, sin aprobación** (en `main`, db/261). Ver abajo.
+- **04/12/2026 — ninguna tarea espera aprobación.** Ver «Sin aprobación» abajo.
+
+## Sin aprobación (04/12/2026)
+
+Camilo: *«De ahora en adelante todas las tareas que se crean no necesitan aprobación, directamente se va a la persona; cualquiera puede ponerle tareas a otro, desde el chat o desde el mismo tablero»*.
+
+- La tarea a mano y la que nace de un mensaje del [[Chat]] nacen **«por hacer»**, a nombre de quien la hace, con el plazo contando ya, y le llega la notificación «Tienes una tarea nueva» (a quien se la pide a sí mismo, ninguna). Quien aprueba no recibe nada.
+- Su historia empieza en «creada»: ya no lleva un «aprobada» que nadie hizo, ni `aprobada_at`/`aprobada_por`.
+- **Cualquiera con sesión, a cualquiera** de la oficina (no a un conductor ni a alguien bloqueado), sea o no de su equipo.
+- La pantalla ya no tiene la columna «Por aprobar» ni su cifra, y «Por repartir» es solo de quien reparte (`tareas_asigna`). Las funciones `aprobar` y `rechazar` siguen en el servicio para una tarjeta que aún esperara (en producción no había ninguna el 04/12/2026), y un tipo nuevo que de verdad la necesite se puede registrar con `aprobacion: true`.
+- Lo de abajo sobre aprobar queda como historia de cómo era.
 
 ## Lo que decidieron Camilo e Ignacio (16/11/2026)
 
@@ -56,7 +67,7 @@ Camilo: *«sepárale a Diana el tablero por tareas: altas, bajas, etc.; todo se 
 
 | Estado | Qué es |
 |---|---|
-| **Por aprobar** | Una tarea a mano esperando a Ignacio |
+| *Por aprobar* | Ya no se usa (04/12/2026): las tareas no esperan aprobación |
 | **Por asignar** | La de un ticket, sin responsable ni plazo |
 | **Por hacer**, **En curso** | Con responsable y plazo |
 | **Bloqueada** | Con lo que la bloquea, obligatorio. Se avisa a quien reparte |
@@ -67,7 +78,7 @@ Camilo: *«sepárale a Diana el tablero por tareas: altas, bajas, etc.; todo se 
 
 | Quién | Qué |
 |---|---|
-| Cualquiera con sesión | Crear una tarea (para otro o para sí) y comentar lo que ve |
+| Cualquiera con sesión | Crear una tarea para cualquiera de la oficina o para sí (le llega directamente) y comentar lo que ve |
 | Quien la lleva | Moverla (por hacer, en curso, bloqueada), cerrarla y decidir quién colabora |
 | **Quien aprueba** (`tareas_aprueba`) | Aprobar o rechazar las tareas a mano; al aprobar puede cambiar el responsable o el plazo |
 | **Quien reparte** (`tareas_asigna`) | Asignar las de los tickets, reasignar (con motivo), cambiar el plazo (con motivo), anular, y todo lo de quien la lleva. Lo ve todo |
@@ -157,10 +168,10 @@ await tablero.nacer(cli, { tipo, origenId, titulo, enlace, responsableId, plazoD
 await tablero.cerrarPorOrigen(cli, { tipo, origenId, autorId, nota: 'Aprobada' });
 ```
 
-Una **tarea a mano que nace de otra cosa** (con su aprobación, responsable y plazo), como un mensaje del [[Chat]] (2b, 17/11/2026): se registra el tipo con `aprobacion: true` y se crea con `crear`, que admite el origen y el enlace. Con `alCerrar`, el tipo decide qué pasa en su origen al cerrarla desde el tablero (el chat la cierra con `cerrarPorOrigen` y deja la respuesta en el hilo del mensaje):
+Una **tarea a mano que nace de otra cosa** (con responsable y plazo; sin aprobación desde el 04/12/2026), como un mensaje del [[Chat]] (2b, 17/11/2026): se registra el tipo y se crea con `crear`, que admite el origen y el enlace. Con `alCerrar`, el tipo decide qué pasa en su origen al cerrarla desde el tablero (el chat la cierra con `cerrarPorOrigen` y deja la respuesta en el hilo del mensaje):
 
 ```js
-tablero.registrarTipo('mensaje', { etiqueta: 'Mensaje del chat', aprobacion: true, abrir: 'Abrir el mensaje', alCerrar });
+tablero.registrarTipo('mensaje', { etiqueta: 'Mensaje del chat', abrir: 'Abrir el mensaje', alCerrar });
 await tablero.crear(usuarioId, { titulo, descripcion, responsableId, plazoDias }, { tipo: 'mensaje', origenId, enlace });
 ```
 
@@ -185,9 +196,9 @@ Hay cuatro pestañas, y la elegida va en `?vista=` (en la del equipo, la persona
 
 | Pestaña | Qué enseña |
 |---|---|
-| **Mi tablero** | Lo que lleva, lo que pidió y donde colabora, en columnas: por aprobar, por hacer, en curso, bloqueada y cerrada (los últimos 14 días) |
+| **Mi tablero** | Lo que lleva, lo que pidió y donde colabora, en columnas: por hacer, en curso, bloqueada y cerrada (los últimos 14 días) |
 | **Mi equipo** / **Todo el equipo** | Lo mismo con lo de su gente (todo, si reparte o lo ve todo); encima, **una tarjeta por persona** que filtra el tablero. Ver «El equipo, persona a persona» |
-| **Por repartir** | Solo a quien aprueba o reparte: por aprobar y por asignar, con su contador |
+| **Por repartir** | Solo a quien reparte: por asignar, con su contador |
 | **Lista** | Todas las que ve, en el [[Componentes de la casa\|Listado]]: buscador, filtros (estado, responsable, tipo, plazo), KPIs y Excel |
 
 - **La tarjeta** lleva el título, el tipo, el semáforo («Quedan 3 días», «Vence hoy», «Vencida (14/11)»), los comentarios, quién colabora y las iniciales de quien la lleva. Las de datos sensibles, con un candado.
