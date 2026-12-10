@@ -748,7 +748,8 @@
     const previo = await Dialogo.confirmar({
       titulo: 'Poner al día lo que dice BOLT',
       texto: 'Se vuelve a sumar el efectivo de BOLT (los viajes pagados en mano y terminados) desde ' +
-             (D.corte || 'el corte') + ' hasta hoy. Lo anterior al corte lo manda el Excel y no se toca. ' +
+             (D.corte || 'el corte') + ' hasta hoy, y se releen en BOLT los viajes de las dos últimas quincenas ' +
+             'por si corrigió alguna tarifa. Lo anterior al corte lo manda el Excel y no se toca. ' +
              'Lo que esté corregido a mano tampoco.',
       tono: 'pregunta',
     });
@@ -773,7 +774,16 @@
             ? '<p class="mt-2 text-xs text-telecab-muted">Desde el corte el importe es el que mide BOLT. ' +
               'Si alguna de esas cifras tenía una corrección hecha a mano, ahora hay que ponerla como ' +
               '<b>ajuste</b>, que lleva su motivo y ningún recálculo lo toca.</p>'
-            : ''),
+            : '') +
+          // LA RELECTURA EN BOLT (10/12/2026): en segundo plano, de las dos últimas quincenas.
+          (r.relectura && r.relectura.enMarcha
+            ? '<p class="mt-2 text-xs text-telecab-muted">Además se están releyendo en BOLT los viajes desde el ' +
+              esc(String(r.relectura.desde).split('-').reverse().join('/')) + ' (' + r.relectura.dias + ' días), por si BOLT ' +
+              'corrigió alguna tarifa después. Tarda unos minutos y, al acabar, la deuda se pone al día sola.</p>'
+            : r.relectura && r.relectura.yaEnMarcha
+              ? '<p class="mt-2 text-xs text-telecab-muted">Ya se están releyendo en BOLT los viajes de las dos últimas ' +
+                'quincenas (' + r.relectura.hechos + ' de ' + r.relectura.total + ' días). Al acabar, la deuda se pone al día sola.</p>'
+              : ''),
       });
       // Un recálculo puede dejar obsoleto un arrastre: si lo que faltaba en una
       // quincena ya viene en su importe, el ajuste que lo cubría cobra dos

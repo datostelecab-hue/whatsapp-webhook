@@ -207,8 +207,26 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
 
   // ── El cierre de BOLT ──────────────────────────────────────────────────────
 
-  /** Poner al día lo que dice BOLT, de la quincena del corte hasta hoy. Ver la nota 4. */
-  const recalcular = usuarioId => repo.recalcularTodo({ usuarioId });
+  /**
+   * Poner al día lo que dice BOLT, de la quincena del corte hasta hoy. Ver la nota 4.
+   *
+   * Y DE VERDAD DESDE BOLT (10/12/2026): además de recalcular con los viajes
+   * guardados, relee en BOLT, en segundo plano, los viajes de las quincenas
+   * vivas de esta sede y al acabar vuelve a poner la deuda al día. Un viaje que
+   * BOLT corrigió pasadas 48 h (la tarifa final de Bolt Fleet) entra así sin
+   * esperar a la relectura de cada día. Ver services/repo/relecturaPedidos.js.
+   */
+  const recalcular = async usuarioId => {
+    const r = await repo.recalcularTodo({ usuarioId });
+    let relectura = null;
+    try {
+      relectura = require('../../services/repo/relecturaPedidos').releerYa(repo.SEDE,
+        { alAcabar: () => repo.recalcularReciente({ usuarioId }) });
+    } catch (e) {
+      relectura = { error: e.message };
+    }
+    return { ...r, relectura };
+  };
 
   /**
    * Lo mismo, pero SOLO las quincenas vivas (la de ahora y la anterior). Es lo que

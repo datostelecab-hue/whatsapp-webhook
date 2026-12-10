@@ -417,6 +417,23 @@ const TAREAS = {
       return { registros: tocados, detalle };
     },
   },
+
+  // LA TARIFA FINAL (10/12/2026). Las dos de arriba releen cada pedido solo 48 h,
+  // y BOLT puede corregir el precio de un viaje después: la deuda de efectivo se
+  // quedaba con la cifra vieja (un conductor de Barcelona, 250,30 € en el ERP y
+  // 246,33 € en Bolt Fleet). Esta relee en BOLT, de uno en uno, los días de las
+  // quincenas vivas (la de hoy y la anterior), cada uno como mucho cada 20 h, y
+  // solo escribe lo que cambió. Ver services/repo/relecturaPedidos.js.
+  relectura_pedidos_bolt: {
+    fuente: 'bolt',
+    etiqueta: 'Relectura de pedidos de las quincenas vivas',
+    cadaMin: Number(process.env.INGESTA_RELECTURA_MIN) || 15,
+    reintentoMin: 15,
+    critica: false,
+    async ejecutar() {
+      return require('./repo/relecturaPedidos').pasada();
+    },
+  },
 };
 
 /** Cuándo se ejecutó por última vez cada tarea, con acierto o sin él. */

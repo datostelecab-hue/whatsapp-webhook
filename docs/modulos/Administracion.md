@@ -77,6 +77,14 @@ Aun así la cifra **se congela** en `recaudacion_cierre` cuando se calcula: se e
 
 Lo anterior al corte lo manda el Excel que se importó, y **el repositorio se niega a tocarlo**: si no, un recálculo reescribiría un histórico que ya se cuadró con la gente.
 
+### La tarifa final: se relee en BOLT (10/12/2026)
+
+Camilo, con una cuenta de Barcelona: el ERP decía **250,30 €** y Bolt Fleet **246,33 €** (13 viajes en efectivo, los mismos). La ingesta releía cada pedido **solo 48 h**, y BOLT puede corregir una tarifa después: Bolt Fleet registra los ingresos «cuando la tarifa es final», y las revisiones de precio y los ajustes la cambian. Lo corregido más tarde se quedaba con la cifra vieja, y la deuda con él (Madrid tenía la misma ventana).
+
+- **Cada día**: la ingesta relee en BOLT, de uno en uno, los días de las **quincenas vivas** (la de hoy y la anterior), cada día como mucho cada 20 h, y solo escribe lo que cambió de dinero (estado, precio, descuento, reserva, propina, peaje, neto, forma de pago). El recálculo de cada media hora (`recalcularReciente`) pone la deuda al día con eso. Ver [[Ingesta#La relectura de las quincenas vivas (10/12/2026)]].
+- **«Recalcular desde BOLT»** además relee en BOLT, en segundo plano, todos los días de las quincenas vivas de su sede y, al acabar, vuelve a poner la deuda al día. La pantalla lo dice. Antes recalculaba solo con lo ya guardado.
+- Sospechoso del caso de Barcelona: un viaje del 04/12 a las 23:25 de 107,95 € con 20 € de descuento y un neto de 130,86 € (más que el precio), la huella de un ajuste posterior. Se confirma solo cuando la relectura esté en producción.
+
 `GET /recaudacion/api/cierre/bolt` enseña lo que dice BOLT **ahora mismo sin congelar nada**: es la vista previa de lo que haría "calcular", para mirar antes de tocar. Y hay además cierre manual conductor a conductor, ajuste con motivo, e importación del cierre pegando el Excel entero.
 
 ## Las diez comprobaciones

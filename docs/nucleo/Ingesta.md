@@ -44,6 +44,7 @@ Cada una declara `cadaMin`, si es `critica` y, las caras, un `reintentoMin`. Tod
 | `state_logs_otras_sedes` | BOLT | 10 min | no | `sede_bolt_state_log`: los cambios de estado de las empresas de **otras sedes** (Barcelona), aparte de los de Madrid. La primera vez, 7 días ([[Sedes]]) |
 | `vehiculos_otras_sedes` | BOLT | 360 min | no | `sede_bolt_vehiculo`: los coches de BOLT de otras sedes, para el planificador de Barcelona |
 | `pedidos_otras_sedes` | BOLT | 60 min | no | `sede_bolt_order` (db/182): los pedidos de otras sedes, 48 h de ventana como `orders_bolt`; el neto y los viajes de la Visibilidad de Barcelona |
+| `relectura_pedidos_bolt` | BOLT | 15 min | no | relee en BOLT **un día** de las quincenas vivas (Madrid y Barcelona) por pasada, cada día como mucho cada 20 h, y solo escribe lo que cambió de dinero. Ver abajo |
 | `tickets_formulario` | formulario | 10 min | no | tickets del formulario de conductores. **Solo lee lo nuevo** y no escribe en la hoja. No corrió hasta el 25/09/2026: estaba anidada por error dentro de `unidades_mapon` (ver [[Ticketera]]) |
 
 **`critica` no es decoración:** BOLT cayéndose es una alarma (`❌`), Mapon cayéndose es lo normal (`⚠️`). Que Mapon se caiga no puede teñir de rojo la ingesta de la que vive el cuadrante.
@@ -55,6 +56,18 @@ Parecen duplicadas y no lo son. `orders_bolt` trae **48 horas cada hora**: es pe
 `orders_recientes_bolt` trae **dos horas**: unas 2.000 órdenes por pasada en vez de las ~50.000 de la otra, veinticinco veces más barata, y por eso se puede pedir cada diez minutos. Escribe en la **misma tabla y por la misma puerta** (`guardarOrders` es idempotente), así que no duplica nada: solo adelanta el aterrizaje de lo recién ocurrido.
 
 Esa sí guarda la fila de descarga **pero sin el crudo**: el payload se repetiría cada diez minutos y serían cientos de MB al día de lo mismo.
+
+### La relectura de las quincenas vivas (10/12/2026)
+
+`orders_bolt` y `pedidos_otras_sedes` releen cada pedido **48 h**, pero BOLT puede corregir una tarifa más tarde (revisiones de precio, ajustes, propinas que llegan después). La deuda de efectivo de [[Administracion|Recaudación]] se quedaba con la cifra vieja: una cuenta de Barcelona debía 250,30 € en el ERP y 246,33 € en Bolt Fleet.
+
+`relectura_pedidos_bolt` (`services/repo/relecturaPedidos.js`) relee **un día cada vez**, el que más tiempo lleva sin releerse, de los días de la quincena de hoy y la anterior (los mismos que recalcula la recaudación), sin los dos últimos (esos ya los relee la de 48 h). Cada (sede, día) como mucho una vez cada 20 h (`RELECTURA_PEDIDOS_CADA_H`).
+
+- **De uno en uno para no parar el latido**: un día es una ventana de 00:00 a 00:00 de Madrid y unos pocos miles de pedidos.
+- **Solo escribe lo que cambió** de dinero, con un UPDATE en bloque contra la clave (`driver_uuid`, `creado_ts`). Medido en la copia local con el día de más pedidos (3.613): **40 ms y ninguna fila tocada** cuando nada cambió. Lo que no estaba lo guarda por la puerta de siempre.
+- **El estado se corta como su puerta**: TEXT en Madrid (db/60), 24 en Barcelona. La primera versión lo cortaba a 24 en las dos y daba por cambiado (y dejaba cortado) «driver_cancelled_after_accept».
+- Apunta en el detalle de la ejecución el día, la sede y el efectivo que cambió (antes y ahora); en el registro, `💶 [Relectura BOLT]` cuando se movió dinero en mano.
+- «Recalcular desde BOLT» lanza `releerYa`: todos los días vivos de su sede, en segundo plano, y al acabar la deuda al día. Mientras tanto la pasada de la ingesta espera.
 
 ### La auditoría de flota
 
