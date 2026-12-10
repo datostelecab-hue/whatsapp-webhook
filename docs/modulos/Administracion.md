@@ -83,7 +83,31 @@ Camilo, con una cuenta de Barcelona: el ERP decía **250,30 €** y Bolt Fleet *
 
 - **Cada día**: la ingesta relee en BOLT, de uno en uno, los días de las **quincenas vivas** (la de hoy y la anterior), cada día como mucho cada 20 h, y solo escribe lo que cambió de dinero (estado, precio, descuento, reserva, propina, peaje, neto, forma de pago). El recálculo de cada media hora (`recalcularReciente`) pone la deuda al día con eso. Ver [[Ingesta#La relectura de las quincenas vivas (10/12/2026)]].
 - **«Recalcular desde BOLT»** además relee en BOLT, en segundo plano, todos los días de las quincenas vivas de su sede y, al acabar, vuelve a poner la deuda al día. La pantalla lo dice. Antes recalculaba solo con lo ya guardado.
-- Sospechoso del caso de Barcelona: un viaje del 04/12 a las 23:25 de 107,95 € con 20 € de descuento y un neto de 130,86 € (más que el precio), la huella de un ajuste posterior. Se confirma solo cuando la relectura esté en producción.
+- Sospechoso del caso de Barcelona: un viaje del 04/12 a las 23:25 de 107,95 € con 20 € de descuento y un neto de 130,86 € (más que el precio), la huella de un ajuste posterior. **No era eso**: con la relectura ya en producción, BOLT seguía dando lo mismo (ver la sección siguiente).
+
+### La quincena se cierra con el informe de Bolt Fleet (10/12/2026, db/324)
+
+La relectura no cambió nada: **la fórmula no da el «Efectivo recaudado» de Bolt Fleet**, que es lo que BOLT le descuenta a la empresa en cada pago. Con el informe «Ingresos por conductor» del 1 al 10/12 de las dos empresas, persona a persona:
+
+- **Barcelona**: cuadraban 6 de 20, y el ERP pedía **44,50 € de más** en total. Hay dos diferencias: el bruto en efectivo de Bolt Fleet es a veces algo menor que la suma de los precios (Luis, +3,97 €), y a algunas personas Bolt Fleet les resta **8,59 €** más de descuento (cuatro casos, el mismo importe).
+- **Madrid**: cuadraban 7 de 22. En total casi igual, pero por persona iba de −31,12 € a +10,71 €.
+- **La API v2 tampoco lo trae.** No tiene «efectivo recaudado», y el efectivo de `getDriverActivitySummary` (`ride_earnings.by_method`, `cash`) es la fórmula **más las tasas de cancelación cobradas en efectivo** (32 de 33 conductores), todavía más lejos. Ver `Scripts de análisis/bolt-v2/probar-efectivo.js`.
+
+Camilo eligió cerrar cada quincena con el informe. **Cerrar con Bolt Fleet**, al lado de «Recalcular desde BOLT», en Madrid y en Barcelona:
+
+1. Se elige una quincena **terminada** (desde el corte, las doce últimas; el desplegable dice cuáles ya están cerradas) y se sube el CSV «Ingresos por conductor» de Bolt Fleet de esa quincena, tal cual se descarga.
+2. **Vista previa, sin escribir nada**: lo que hay ahora, lo que dice el informe y la diferencia, persona a persona.
+3. Al confirmar, en una transacción, la deuda de cada persona en esa quincena pasa a ser su **«Efectivo recaudado»** (origen `informe`). Quien tenía deuda y no sale en el informe se queda a cero: el informe es la quincena entera. **Los ajustes no se tocan.**
+
+Las reglas:
+
+- **Solo quincenas terminadas.** A medias, Bolt Fleet sigue sumando viajes y la cifra se quedaría corta. Hasta subir el informe, la deuda de la quincena es la de la fórmula: una **estimación**.
+- **Se niega** a lo que no es el informe (le faltan sus columnas, una cuenta repetida, un identificador que no lo es), a un fichero cuyo nombre trae **otras fechas** (Bolt Fleet las pone en el nombre: «…-1 dic 2026-15 dic 2026-…») y al informe de **la otra empresa** (sus cuentas son de las empresas de BOLT de la otra sede).
+- Se cruza por el **identificador del conductor**, como el cálculo. En Madrid va a la ficha (varias cuentas de la misma persona se suman); en Barcelona, a la cuenta. Tiene la misma **red de seguridad**: una cuenta sin enlazar que se llama igual que alguien de la plantilla se queda fuera y se avisa.
+- Desde entonces, **ni el botón ni el cron recalculan esa quincena**. Los dos escriben bajo el mismo candado (`pg_advisory_xact_lock`), así que el cron no puede pisarla justo mientras se sube. Si Bolt Fleet corrige algo, **se vuelve a subir**: manda el último y el anterior queda en `recaudacion_informe`.
+- `recaudacion_informe` guarda cada subida: sede, quincena, fichero, quién y cuándo, el total y el que había, y en `detalle` por cuenta el bruto en efectivo, el descuento y el efectivo recaudado. **Sin correos ni teléfonos**: del CSV solo se leen esas columnas.
+- **«¿Cuadra?»** compara una quincena cerrada con su informe, no con la fórmula. La ficha marca esas quincenas con la etiqueta «Bolt Fleet».
+- «Por fechas» (Barcelona) sigue siendo la fórmula: es una consulta sobre los viajes, no sobre los cierres.
 
 `GET /recaudacion/api/cierre/bolt` enseña lo que dice BOLT **ahora mismo sin congelar nada**: es la vista previa de lo que haría "calcular", para mirar antes de tocar. Y hay además cierre manual conductor a conductor, ajuste con motivo, e importación del cierre pegando el Excel entero.
 

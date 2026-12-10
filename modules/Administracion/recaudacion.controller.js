@@ -84,6 +84,13 @@ function crear(recaudacion, { titulo = 'Recaudación', seccion = 'recaudacion', 
   router.post('/api/cierre/importar', responde(async req =>
     recaudacion.importarCierre(req.body || {}, await quienEs(req))));
 
+  // EL INFORME DE BOLT FLEET (db/324): las quincenas que se pueden cerrar con él,
+  // y subirlo (sin `confirmar`, solo la vista previa; no escribe nada).
+  router.get('/api/cierre/informes', responde(() => recaudacion.quincenasParaInforme()));
+
+  router.post('/api/cierre/informe', responde(async req =>
+    recaudacion.importarInforme(req.body || {}, await quienEs(req))));
+
   return router;
 }
 

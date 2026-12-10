@@ -750,7 +750,7 @@
       texto: 'Se vuelve a sumar el efectivo de BOLT (los viajes pagados en mano y terminados) desde ' +
              (D.corte || 'el corte') + ' hasta hoy, y se releen en BOLT los viajes de las dos últimas quincenas ' +
              'por si corrigió alguna tarifa. Lo anterior al corte lo manda el Excel y no se toca. ' +
-             'Lo que esté corregido a mano tampoco.',
+             'Lo que esté corregido a mano tampoco, ni las quincenas cerradas con el informe de Bolt Fleet.',
       tono: 'pregunta',
     });
     if (!previo) return;
@@ -789,6 +789,114 @@
       // quincena ya viene en su importe, el ajuste que lo cubría cobra dos
       // veces. Por eso se comprueba justo después, no cuando alguien se acuerde.
       if (r.cambios.length) await cuadra({ callado: true });
+    } catch (e) { fallo(e); }
+  }
+
+  // ── Cerrar una quincena con el informe de Bolt Fleet (db/324) ────────
+  // La fórmula del ERP no da el «Efectivo recaudado» de Bolt Fleet, que es lo
+  // que BOLT descuenta a la empresa. Al terminar la quincena se sube su informe
+  // «Ingresos por conductor» y la deuda de cada uno pasa a ser la suya. Primero
+  // se enseña lo que cambia; no se guarda nada hasta confirmarlo.
+  const claveQ = q => q.anio + '-' + q.mes + '-' + q.quincena;
+
+  function vistaInforme(r) {
+    const signo = n => (n > 0.005 ? '+' : n < -0.005 ? '−' : '') + eur(Math.abs(n));
+    const tonoDif = n => (Math.abs(n) < 0.005 ? 'text-telecab-muted' : 'text-telecab-warn');
+    const filas = r.cambios.slice(0, 80).map(c =>
+      '<tr class="border-t border-telecab-border/50">' +
+        '<td class="py-1 pr-3">' + esc(c.conductor) + '</td>' +
+        '<td class="py-1 pr-3 text-right tabular-nums text-telecab-muted">' + eur(c.antes) + '</td>' +
+        '<td class="py-1 pr-3 text-right tabular-nums">' + eur(c.importe) + '</td>' +
+        '<td class="py-1 text-right tabular-nums ' + tonoDif(c.diferencia) + '">' + signo(c.diferencia) + '</td>' +
+      '</tr>').join('');
+    const lista = (titulo, arr, fn) => (arr && arr.length
+      ? '<p class="mt-3 text-xs text-telecab-warn">' + titulo + '</p><ul class="mt-1 text-xs space-y-0.5 text-telecab-muted max-h-28 overflow-auto">' +
+        arr.slice(0, 30).map(x => '<li>· ' + fn(x) + '</li>').join('') + '</ul>'
+      : '');
+    return '<p class="text-sm"><b>' + esc(r.quincena.etiqueta) + '</b> <span class="text-telecab-muted">(del ' +
+        fecha(r.quincena.desde) + ' al ' + fecha(r.quincena.hasta) + ')</span></p>' +
+      (r.fichero ? '<p class="text-[11px] text-telecab-muted break-all">' + esc(r.fichero) + '</p>' : '') +
+      (r.fechasDelFichero ? '' : '<p class="mt-1 text-xs text-telecab-warn">El nombre del fichero no trae las fechas: ' +
+        'comprueba que el informe es justo de esos días.</p>') +
+      (r.anterior ? '<p class="mt-2 text-xs text-telecab-warn">Esta quincena ya se cerró con Bolt Fleet el ' + esc(hora(r.anterior.hechoAt)) +
+        (r.anterior.quien ? ' (' + esc(r.anterior.quien) + ')' : '') + '. Este informe lo sustituye.</p>' : '') +
+      '<div class="mt-3 grid grid-cols-3 gap-2 text-center">' +
+        '<div class="rounded-lg bg-telecab-card2 px-2 py-2"><p class="text-[10px] uppercase tracking-wide text-telecab-muted">Ahora en el ERP</p>' +
+          '<p class="font-bold tabular-nums">' + eur(r.totalAntes) + '</p></div>' +
+        '<div class="rounded-lg bg-telecab-card2 px-2 py-2"><p class="text-[10px] uppercase tracking-wide text-telecab-muted">Bolt Fleet</p>' +
+          '<p class="font-bold tabular-nums">' + eur(r.total) + '</p></div>' +
+        '<div class="rounded-lg bg-telecab-card2 px-2 py-2"><p class="text-[10px] uppercase tracking-wide text-telecab-muted">Diferencia</p>' +
+          '<p class="font-bold tabular-nums ' + tonoDif(r.diferencia) + '">' + signo(r.diferencia) + '</p></div>' +
+      '</div>' +
+      '<p class="mt-2 text-xs text-telecab-muted">' + r.personas + (r.personas === 1 ? ' persona' : ' personas') + ' con efectivo en el informe; ' +
+        r.iguales + ' ya cuadraban al céntimo.</p>' +
+      (r.cambios.length
+        ? '<p class="mt-3 text-xs font-semibold">Cambia la deuda de ' + r.cambios.length + (r.cambios.length === 1 ? ' persona' : ' personas') + ' en esta quincena:</p>' +
+          '<div class="mt-1 max-h-64 overflow-auto"><table class="w-full text-xs"><thead><tr class="text-telecab-muted">' +
+            '<th class="text-left font-normal pb-1">Persona</th><th class="text-right font-normal pb-1 pr-3">Ahora</th>' +
+            '<th class="text-right font-normal pb-1 pr-3">Bolt Fleet</th><th class="text-right font-normal pb-1">Diferencia</th></tr></thead>' +
+            '<tbody>' + filas + '</tbody></table>' +
+            (r.cambios.length > 80 ? '<p class="mt-1 text-[11px] text-telecab-muted">… y ' + (r.cambios.length - 80) + ' más.</p>' : '') + '</div>'
+        : '<p class="mt-3 text-xs text-telecab-green">No cambia la deuda de nadie: el ERP ya decía lo mismo.</p>') +
+      lista('Se quedan fuera porque son cuentas sin enlazar que se parecen a alguien de la plantilla. Enlázalas en su ficha y vuelve a subir el informe:',
+        r.sospechosas, s => esc(s.conductor) + ' (' + eur(s.importe) + ') — se parece a ' + esc(s.pareceA)) +
+      lista('El informe da un efectivo recaudado negativo; se deja en cero:', r.negativos, n => esc(n.conductor) + ' (' + eur(n.importe) + ')') +
+      (r.sinPadron ? '<p class="mt-2 text-xs text-telecab-muted">' + r.sinPadron + (r.sinPadron === 1 ? ' cuenta del informe no está' : ' cuentas del informe no están') +
+        ' todavía en el padrón de BOLT del ERP: entra' + (r.sinPadron === 1 ? '' : 'n') + ' como cuenta sin ficha.</p>' : '') +
+      '<p class="mt-3 text-[11px] text-telecab-muted">Los ajustes no se tocan. Después, «Recalcular desde BOLT» ya no cambia esta quincena; ' +
+        'si Bolt Fleet corrige algo, se vuelve a subir el informe.</p>';
+  }
+
+  async function cerrarConInforme() {
+    let quincenas;
+    try { quincenas = (await pedir(BASE + '/api/cierre/informes')).quincenas || []; } catch (e) { return fallo(e); }
+    if (!quincenas.length) {
+      return Dialogo.aviso({ titulo: 'Aún no ha terminado ninguna quincena',
+        texto: 'El informe se sube cuando la quincena ha terminado: a medias, Bolt Fleet todavía suma viajes.' });
+    }
+    const elegida = quincenas.find(q => !q.informe) || quincenas[0];
+    const v = await Dialogo.formulario('Cerrar una quincena con Bolt Fleet', [
+      { id: 'q', etiqueta: 'Quincena', tipo: 'lista', obligatorio: true, valor: claveQ(elegida),
+        opciones: quincenas.map(q => ({ valor: claveQ(q), texto: q.etiqueta + (q.informe
+          ? ' · cerrada con Bolt Fleet el ' + hora(q.informe.hechoAt)
+          : ' · estimada por el ERP') })) },
+      { id: 'fichero', etiqueta: 'El informe «Ingresos por conductor» de esa quincena', tipo: 'ficheros', multiple: false,
+        accept: '.csv,text/csv', obligatorio: true,
+        ayuda: 'En Bolt Fleet, «Ingresos por conductor» de la empresa de ' + (DEL_SERVIDOR.sedeNombre || 'Madrid') +
+          ', justo de los días de la quincena. Se descarga en CSV y se sube tal cual, sin abrirlo en Excel.' },
+    ], { textoBoton: 'Ver qué cambia', ancho: 'max-w-lg',
+      nota: 'Primero se enseña lo que cambiaría. No se guarda nada hasta que lo confirmes.' });
+    if (!v) return;
+    const f = (v.fichero || [])[0];
+    if (!f) return;
+    if (f.size > 2.5e6) return fallo(new Error('Ese fichero es demasiado grande para ser el informe de una quincena'));
+    const [anio, mes, quincena] = String(v.q).split('-').map(Number);
+    let cuerpo, r;
+    try {
+      cuerpo = { anio, mes, quincena, fichero: f.name, texto: await f.text() };
+      r = await pedir(BASE + '/api/cierre/informe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo),
+      });
+    } catch (e) { return fallo(e); }
+    const si = await Dialogo.confirmar({
+      titulo: 'Esto es lo que cambiaría', html: vistaInforme(r), ancho: 'max-w-2xl', enterCancela: true,
+      si: 'Cerrar la quincena con este informe', no: 'Cancelar',
+    });
+    if (!si) return;
+    try {
+      const g = await pedir(BASE + '/api/cierre/informe', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...cuerpo, confirmar: true }),
+      });
+      await cargar();
+      if (fichaAbierta) await abrirFicha(fichaAbierta);
+      await Dialogo.aviso({
+        titulo: g.quincena.etiqueta + ', cerrada con Bolt Fleet', tono: 'ok',
+        html: '<p>' + g.personas + (g.personas === 1 ? ' persona' : ' personas') + ' con efectivo, <b>' + eur(g.total) + '</b> en total.</p>' +
+          (g.cambios.length ? '<p class="mt-1 text-sm text-telecab-muted">Ha cambiado la deuda de ' + g.cambios.length +
+            (g.cambios.length === 1 ? ' persona.' : ' personas.') + '</p>' : ''),
+      });
+      // Un cambio de cifra puede dejar obsoleto un arrastre: se comprueba ya.
+      if (g.cambios.length) await cuadra({ callado: true });
     } catch (e) { fallo(e); }
   }
 
@@ -911,6 +1019,11 @@
               '<div class="border-b border-telecab-border/50">' +
                 '<div class="px-4 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 bg-telecab-card2/30">' +
                   '<span class="font-semibold text-sm">' + esc(q.etiqueta) + '</span>' +
+                  // Cerrada con el informe de Bolt Fleet (db/324): la cifra es la buena.
+                  (q.origen === 'informe'
+                    ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-telecab-border text-telecab-muted" ' +
+                      'title="Es el «Efectivo recaudado» del informe de Bolt Fleet de esta quincena">Bolt Fleet</span>'
+                    : '') +
                   '<span class="text-xs text-telecab-muted">efectivo <b class="text-telecab-text tabular-nums">' + eur(q.deuda) + '</b>' +
                     (q.ajuste ? ' <span class="text-telecab-gold" title="' + esc(q.ajusteMotivo) + '">(' +
                       eur(q.bolt) + ' de BOLT + ' + eur(q.ajuste) + ' arrastrados)</span>' : '') + '</span>' +
@@ -999,6 +1112,7 @@
     $(s).addEventListener('input', () => { if (D) pintarCuadro(); }));
   $('#r-salida').addEventListener('click', salidaCaja);
   $('#r-calcular').addEventListener('click', recalcular);
+  if ($('#r-informe')) $('#r-informe').addEventListener('click', cerrarConInforme);
   $('#r-cuadra').addEventListener('click', ev => cuadra({ boton: ev.currentTarget }));
   // En Barcelona no hay histórico anterior al corte que pegar: no hay botón.
   if ($('#r-cierre')) $('#r-cierre').addEventListener('click', cargarCierre);

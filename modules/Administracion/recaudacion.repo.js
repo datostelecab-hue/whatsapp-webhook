@@ -116,6 +116,113 @@ const cortaQuincena = q => `Q${q.quincena} ${MESES[q.mes - 1]} ${String(q.anio).
  */
 const CORTE_MADRID = { anio: 2026, mes: 8, quincena: 1 };
 
+// ── EL INFORME DE BOLT FLEET (10/12/2026, db/324) ──────────────────────────
+// La fórmula de arriba (ride_price − cash_discount + booking_fee) NO da el
+// «Efectivo recaudado» de Bolt Fleet, que es lo que BOLT le descuenta a la
+// empresa en cada pago. Con el informe «Ingresos por conductor» del 1 al 10/12:
+// en Barcelona cuadraban 6 de 20 (el ERP pedía 44,50 € de más) y en Madrid 7 de
+// 22. La API v2 tampoco lo trae (su efectivo es esta fórmula más las tasas de
+// cancelación cobradas en efectivo). Por eso, cuando una quincena termina, se
+// sube ese CSV y la deuda de la quincena pasa a ser la suya, al céntimo
+// (importarInforme). Mientras no se sube, la fórmula es la estimación.
+//
+// Del CSV solo se leen estas columnas, por su nombre (trae también correo y
+// teléfono, que ni se leen ni se guardan).
+const INFORME_COLUMNAS = {
+  uuid: 'Identificador del conductor',
+  nombre: 'Conductor/a',
+  bruto: 'Ingresos brutos (pagos en efectivo)|€',
+  descuento: 'Descuento en la comisión (efectivo)|€',
+  recaudado: 'Efectivo recaudado|€',
+};
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Las filas de un CSV con comillas (el de Bolt Fleet: comas, campos entre comillas, "" dentro). */
+function filasCsv(texto) {
+  const t = String(texto == null ? '' : texto).replace(/^﻿/, '');
+  const filas = [];
+  let fila = [], campo = '', dentro = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (dentro) {
+      if (ch === '"') { if (t[i + 1] === '"') { campo += '"'; i++; } else dentro = false; } else campo += ch;
+    } else if (ch === '"') dentro = true;
+    else if (ch === ',') { fila.push(campo); campo = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && t[i + 1] === '\n') i++;
+      fila.push(campo); filas.push(fila); fila = []; campo = '';
+    } else campo += ch;
+  }
+  if (campo || fila.length) { fila.push(campo); filas.push(fila); }
+  return filas.filter(f => f.some(x => String(x).trim()));
+}
+
+/**
+ * Un importe del informe a euros con dos decimales. Bolt Fleet lo da con punto
+ * ("246.33"); por si un día sale en formato español, también "1.246,33".
+ */
+function eurosDelInforme(v) {
+  const s = String(v == null ? '' : v).trim().replace(/\s|€/g, '');
+  if (!s) return 0;
+  let n;
+  if (/^-?\d+(\.\d+)?$/.test(s)) n = Number(s);
+  else if (/^-?\d{1,3}(\.\d{3})*(,\d+)?$/.test(s) || /^-?\d+,\d+$/.test(s)) n = Number(s.replace(/\./g, '').replace(',', '.'));
+  else throw new Error(`«${s.slice(0, 20)}» no es un importe`);
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * Lee el CSV «Ingresos por conductor» de Bolt Fleet: una fila por cuenta de BOLT,
+ * con su bruto en efectivo, su descuento en efectivo y su «Efectivo recaudado».
+ * Se niega a todo lo que no sea ese informe: sin sus columnas, con una cuenta
+ * repetida o con un identificador que no lo es, no se adivina nada.
+ */
+function leerInformeCsv(texto) {
+  const filas = filasCsv(texto);
+  if (filas.length < 2) throw new Error('El fichero está vacío: no trae ningún conductor');
+  const cab = filas[0].map(s => String(s).trim());
+  const col = k => cab.indexOf(INFORME_COLUMNAS[k]);
+  const falta = ['uuid', 'recaudado'].filter(k => col(k) < 0);
+  if (falta.length) {
+    throw new Error('Este no es el informe «Ingresos por conductor» de Bolt Fleet: le falta la columna «' +
+      INFORME_COLUMNAS[falta[0]].split('|')[0] + '». Descárgalo tal cual sale, sin abrirlo en Excel.');
+  }
+  const [iU, iN, iB, iD, iR] = ['uuid', 'nombre', 'bruto', 'descuento', 'recaudado'].map(col);
+  const vistos = new Set();
+  const out = [];
+  for (const f of filas.slice(1)) {
+    const nombre = iN >= 0 ? String(f[iN] || '').trim().slice(0, 120) : '';
+    const uuid = String(f[iU] || '').trim().toLowerCase();
+    if (!UUID_RE.test(uuid)) throw new Error(`La fila de «${nombre || '¿?'}» no trae un identificador de conductor válido`);
+    if (vistos.has(uuid)) throw new Error(`La cuenta de «${nombre || uuid.slice(0, 8)}» sale dos veces en el informe`);
+    vistos.add(uuid);
+    const importe = i => {
+      if (i < 0) return 0;
+      try { return eurosDelInforme(f[i]); } catch (e) { throw new Error(`En la fila de «${nombre || uuid.slice(0, 8)}»: ${e.message}`); }
+    };
+    out.push({ uuid, nombre, bruto: importe(iB), descuento: importe(iD), recaudado: importe(iR) });
+  }
+  if (out.length > 5000) throw new Error('Demasiadas filas para ser el informe de una empresa');
+  return out;
+}
+
+/**
+ * Las fechas que Bolt Fleet pone en el nombre del fichero:
+ * «Ingresos por conductor-1 dic 2026-15 dic 2026-TIBUS ….csv» → 2026-12-01 / 2026-12-15.
+ * null si el nombre no las trae (se renombró): entonces manda la quincena elegida.
+ */
+const MESES_FICHERO = { ene: 1, feb: 2, mar: 3, abr: 4, may: 5, jun: 6, jul: 7, ago: 8, sep: 9, sept: 9, set: 9, oct: 10, nov: 11, dic: 12 };
+function rangoDelFichero(nombre) {
+  const m = String(nombre || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .match(/(\d{1,2})\s+([a-z]{3,4})\.?\s+(\d{4})\s*-\s*(\d{1,2})\s+([a-z]{3,4})\.?\s+(\d{4})/);
+  if (!m || !MESES_FICHERO[m[2]] || !MESES_FICHERO[m[5]]) return null;
+  const dd = n => String(n).padStart(2, '0');
+  return {
+    desde: `${m[3]}-${dd(MESES_FICHERO[m[2]])}-${dd(m[1])}`,
+    hasta: `${m[6]}-${dd(MESES_FICHERO[m[5]])}-${dd(m[4])}`,
+  };
+}
+
 // ── UNA RECAUDACIÓN POR SEDE (05/11/2026) ──────────────────────────────────
 // Barcelona lleva su recaudación con la MISMA lógica pero en sus tablas
 // (sede_recaudacion_cierre y sede_recaudacion_movimiento, db/230) y con su
@@ -637,6 +744,8 @@ function crear(cfg) {
       f.bolt = Number(x.importe);
       f.ajuste = Number(x.ajuste) || 0;
       f.ajusteMotivo = x.ajuste_motivo || '';
+      // De dónde sale la cifra: 'informe' es el de Bolt Fleet (db/324), la buena.
+      f.origen = x.origen || '';
     });
     movimientos.forEach(m => { if (m.fecha) meter(quincenaDe(m.fecha)).movimientos.push(m); });
 
@@ -1075,6 +1184,295 @@ function crear(cfg) {
     };
   }
 
+  // ── LAS PIEZAS QUE COMPARTEN EL CÁLCULO Y EL INFORME ───────────────────────
+
+  /**
+   * RED DE SEGURIDAD. Una cuenta sin enlazar cuyo nombre es EL MISMO que el de
+   * alguien de la plantilla casi siempre es esa persona con el enlace sin hacer;
+   * darla de alta por su cuenta le apuntaría la deuda DOS VECES, una por su ficha
+   * y otra por su cuenta. Se deja fuera y se avisa para que alguien enlace la
+   * cuenta, que es el arreglo de verdad.
+   *
+   * La plantilla sirve además para los nombres. Sin fichas (Barcelona) no hay a
+   * quién parecerse: la de Madrid sacaría como «sospechosa» a cualquier cuenta de
+   * Barcelona con un nombre igual.
+   *
+   * `lista`: líneas como las de efectivoEntre ({ conductorId } o { boltUuid, nombre },
+   * con su importe). A cada una le pone su `clave`: la ficha si la tiene, y si no
+   * su cuenta de BOLT.
+   */
+  async function separarSospechosas(lista) {
+    const conductores = SOLO_CUENTAS ? [] : (await db.consulta(
+      `SELECT id, COALESCE(NULLIF(btrim(nombre_bolt), ''), trim(nombre || ' ' || COALESCE(apellidos, ''))) AS n
+         FROM conductor WHERE TRUE${await sedeFicha.deMadrid('conductor')}`)).rows;
+    const nombres = new Map(conductores.map(x => [String(x.id), x.n]));
+    const llave = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+    const porNombre = new Map();
+    conductores.forEach(c => { const k = llave(c.n); porNombre.set(k, porNombre.has(k) ? null : c); });
+    const sospechosas = [];
+    lista.forEach(c => { c.clave = c.conductorId || c.boltUuid; });
+    const seguras = lista.filter(c => {
+      if (!c.boltUuid) return true;
+      const p = porNombre.get(llave(c.nombre));
+      if (p) { sospechosas.push({ ...c, pareceA: p.n, conductorId: String(p.id) }); return false; }
+      return true;
+    });
+    return { seguras, sospechosas, nombres };
+  }
+
+  /**
+   * Escribe el importe de una línea en el cierre de la quincena, PISANDO el que
+   * hubiera (nunca sumando) y sin tocar su ajuste. Dos índices únicos, uno por
+   * ficha y otro por cuenta: el ON CONFLICT tiene que apuntar al que toca.
+   */
+  async function escribirCierre(cli, q, c, origen, usuarioId) {
+    const [col, id] = c.conductorId ? ['conductor_id', c.conductorId] : ['bolt_uuid', c.boltUuid];
+    await cli.query(
+      `INSERT INTO ${TC} (${col}, anio, mes, quincena, importe, origen, usuario_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (${col}, anio, mes, quincena) WHERE ${col} IS NOT NULL
+       DO UPDATE SET importe = EXCLUDED.importe, origen = EXCLUDED.origen,
+                     usuario_id = EXCLUDED.usuario_id, actualizado_at = now()`,
+      [id, q.anio, q.mes, q.quincena, c.importe.toFixed(2), origen, usuarioId || null]);
+  }
+
+  // ── EL INFORME DE BOLT FLEET (db/324) ──────────────────────────────────────
+  // Ver INFORME_COLUMNAS arriba: cuando una quincena termina, su deuda es el
+  // «Efectivo recaudado» del informe «Ingresos por conductor» de Bolt Fleet.
+
+  // Un candado por sede para escribir cierres: la subida del informe y el
+  // recálculo (el del botón y el del cron) no se pisan.
+  const LLAVE_CIERRE = `recaudacion-cierre:${cfg.sede}`;
+  const SEDE_NOMBRE = cfg.sede.charAt(0).toUpperCase() + cfg.sede.slice(1);
+  const ddmm = iso => String(iso).split('-').reverse().join('/');
+  const diaSiguiente = iso => new Date(Date.parse(iso + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+  // Antes de aplicar db/324 la tabla no existe: no hay informes y todo sigue como antes.
+  const sinTabla = e => e && e.code === '42P01';
+
+  /** El informe que manda en una quincena (el último subido), o null. */
+  async function informeVigente(q) {
+    try {
+      const r = await db.consulta(
+        `SELECT i.id, i.fichero, i.personas, i.total::float AS total, i.total_erp::float AS total_erp,
+                i.detalle, i.hecho_at, u.nombre AS quien
+           FROM recaudacion_informe i
+           LEFT JOIN usuario u ON u.id = i.usuario_id
+          WHERE i.sede = $1 AND i.anio = $2 AND i.mes = $3 AND i.quincena = $4
+          ORDER BY i.hecho_at DESC, i.id DESC LIMIT 1`,
+        [cfg.sede, q.anio, q.mes, q.quincena]);
+      return r.rows[0] || null;
+    } catch (e) { if (sinTabla(e)) return null; throw e; }
+  }
+
+  /** Lo mismo dentro de una transacción, sin romperla si la tabla aún no existe. */
+  async function hayInforme(cli, q) {
+    const t = await cli.query(`SELECT to_regclass('public.recaudacion_informe') IS NOT NULL AS hay`);
+    if (!t.rows[0].hay) return false;
+    const r = await cli.query(
+      `SELECT 1 FROM recaudacion_informe WHERE sede = $1 AND anio = $2 AND mes = $3 AND quincena = $4 LIMIT 1`,
+      [cfg.sede, q.anio, q.mes, q.quincena]);
+    return r.rows.length > 0;
+  }
+
+  /** Lo que devuelve el cálculo de una quincena que ya cerró el informe: nada que cambiar. */
+  const cerradaConInforme = (q, inf) => ({
+    quincena: { ...q, etiqueta: etiquetaQuincena(q) },
+    conductores: inf ? inf.personas : 0,
+    total: inf ? +Number(inf.total).toFixed(2) : 0,
+    nuevos: [], cambios: [], sospechosas: [], sinFicha: 0,
+    informe: inf ? { hechoAt: inf.hecho_at, quien: inf.quien || '' } : true,
+  });
+
+  /** Lo que tiene que haber guardado en una quincena cerrada con su informe, por clave. */
+  function esperadoDelInforme(inf) {
+    const m = new Map();
+    ((inf.detalle || {}).filas || []).forEach(f => {
+      if (!f.clave || f.fuera) return;
+      m.set(String(f.clave), +((m.get(String(f.clave)) || 0) + Math.max(0, Number(f.recaudado) || 0)).toFixed(2));
+    });
+    return m;
+  }
+
+  /**
+   * Las quincenas que se pueden cerrar con el informe —las terminadas desde el
+   * corte, de la más nueva a la más vieja, doce como mucho— y de cada una si ya
+   * se cerró, cuándo y quién. Es el desplegable del botón.
+   */
+  async function quincenasParaInforme() {
+    const hoy = hoyIso();
+    const lista = quincenasDesdeCorte().filter(q => rangoQuincena(q).hasta < hoy).reverse().slice(0, 12);
+    let subidos = [];
+    try {
+      subidos = (await db.consulta(
+        `SELECT DISTINCT ON (i.anio, i.mes, i.quincena) i.anio, i.mes, i.quincena, i.hecho_at,
+                i.total::float AS total, i.personas, u.nombre AS quien
+           FROM recaudacion_informe i
+           LEFT JOIN usuario u ON u.id = i.usuario_id
+          WHERE i.sede = $1
+          ORDER BY i.anio, i.mes, i.quincena, i.hecho_at DESC, i.id DESC`, [cfg.sede])).rows;
+    } catch (e) { if (!sinTabla(e)) throw e; }
+    const clave = q => `${q.anio}-${q.mes}-${q.quincena}`;
+    const porQ = new Map(subidos.map(s => [clave(s), s]));
+    return lista.map(q => {
+      const s = porQ.get(clave(q));
+      return {
+        ...q, etiqueta: etiquetaQuincena(q), ...rangoQuincena(q),
+        informe: s ? { hechoAt: s.hecho_at, quien: s.quien || '', total: s.total, personas: s.personas } : null,
+      };
+    });
+  }
+
+  /**
+   * CERRAR UNA QUINCENA CON EL INFORME DE BOLT FLEET.
+   *
+   * `texto` es el CSV «Ingresos por conductor» tal cual sale de Bolt Fleet, de
+   * esa quincena exacta y de la empresa de esta sede. Sin `confirmar` no escribe
+   * nada: devuelve lo que pasaría (persona a persona, lo que hay y lo que
+   * quedaría). Con `confirmar`, en una sola transacción:
+   *   · la deuda de cada persona en esa quincena pasa a ser su «Efectivo
+   *     recaudado» (origen 'informe'), con la misma red de seguridad que el
+   *     cálculo para las cuentas sin enlazar que se parecen a alguien;
+   *   · quien tenía deuda en la quincena y no sale en el informe se queda a cero:
+   *     el informe es la quincena entera;
+   *   · los ajustes no se tocan;
+   *   · queda apuntado en `recaudacion_informe` (si se vuelve a subir, manda el
+   *     último) y desde entonces el recálculo no toca esa quincena.
+   *
+   * Solo quincenas TERMINADAS: a medias, Bolt Fleet todavía suma viajes y la
+   * cifra se quedaría corta.
+   */
+  async function importarInforme({ anio, mes, quincena, fichero, texto, usuarioId, confirmar = false } = {}) {
+    const q = quincenaValida({ anio, mes, quincena });
+    if (q.anio !== Number(anio) || q.mes !== Number(mes) || q.quincena !== Number(quincena)) {
+      throw new Error('Elige la quincena del informe');
+    }
+    const etq = etiquetaQuincena(q);
+    if (antesDelCorte(q)) {
+      throw new Error(`${etq} es anterior al ${etiquetaQuincena(CORTE)}: ahí la deuda no sale de BOLT y no se cierra con su informe.`);
+    }
+    const { desde, hasta } = rangoQuincena(q);
+    if (hasta >= hoyIso()) {
+      throw new Error(`${etq} todavía no ha terminado: Bolt Fleet seguirá sumando viajes hasta el ${ddmm(hasta)}. ` +
+        `Súbelo a partir del ${ddmm(diaSiguiente(hasta))}.`);
+    }
+    const nombreFichero = String(fichero || '').trim().slice(0, 255);
+    const rango = rangoDelFichero(nombreFichero);
+    if (rango && (rango.desde !== desde || rango.hasta !== hasta)) {
+      throw new Error(`Ese informe va del ${ddmm(rango.desde)} al ${ddmm(rango.hasta)}, y ${etq} es del ${ddmm(desde)} ` +
+        `al ${ddmm(hasta)}. En Bolt Fleet, saca «Ingresos por conductor» justo de esos días.`);
+    }
+    if (String(texto || '').length > 3e6) throw new Error('Ese fichero es demasiado grande para ser el informe de una quincena');
+    const filas = leerInformeCsv(texto);
+
+    // ¿ES DE ESTA SEDE? Sus cuentas tienen que ser de las empresas de BOLT de
+    // aquí: el de la otra empresa cerraría la quincena con la gente equivocada.
+    const cuentas = (await db.consulta(
+      `SELECT e.externo_id, e.conductor_id::text AS conductor_id, e.externo_nombre, f.sede
+         FROM conductor_externo e
+         LEFT JOIN flota f ON f.company_id = e.bolt_company_id
+        WHERE e.sistema = 'bolt' AND e.externo_id = ANY($1::text[])`, [filas.map(f => f.uuid)])).rows;
+    const deOtra = cuentas.filter(c => c.sede && c.sede !== cfg.sede);
+    if (deOtra.length) {
+      throw new Error(`Este informe no es de ${SEDE_NOMBRE}: ${deOtra.length} de sus cuentas son de la empresa de ` +
+        `${deOtra[0].sede.charAt(0).toUpperCase() + deOtra[0].sede.slice(1)}. Sube el de la empresa de ${SEDE_NOMBRE}.`);
+    }
+    const porUuid = new Map(cuentas.map(c => [c.externo_id, c]));
+
+    // Las líneas, como las del cálculo: varias cuentas de la misma ficha, sumadas.
+    // Un «Efectivo recaudado» negativo no es deuda: se queda en cero y se avisa.
+    const porConductor = new Map(), sinFicha = [], negativos = [];
+    let sinPadron = 0;
+    for (const f of filas) {
+      if (f.recaudado < -0.005) negativos.push({ conductor: f.nombre || ('Cuenta ' + f.uuid.slice(0, 8)), importe: f.recaudado });
+      if (f.recaudado < 0.005) continue;
+      const c = porUuid.get(f.uuid);
+      if (!c) sinPadron++;
+      if (c && c.conductor_id && !SOLO_CUENTAS) {
+        const a = porConductor.get(c.conductor_id) || { conductorId: c.conductor_id, importe: 0 };
+        a.importe = +(a.importe + f.recaudado).toFixed(2);
+        porConductor.set(c.conductor_id, a);
+      } else {
+        sinFicha.push({ boltUuid: f.uuid, nombre: (c && c.externo_nombre) || f.nombre || ('Cuenta ' + f.uuid.slice(0, 8)), importe: f.recaudado });
+      }
+    }
+    const { seguras, sospechosas, nombres } = await separarSospechosas([...porConductor.values(), ...sinFicha]);
+
+    // Lo que hay ahora en la quincena, con su nombre, para enseñar qué cambia.
+    const previos = new Map((await db.consulta(
+      `SELECT COALESCE(t.conductor_id::text, t.bolt_uuid) AS quien, t.importe::float AS importe,
+              COALESCE(NULLIF(btrim(co.nombre_bolt), ''), NULLIF(btrim(co.nombre || ' ' || COALESCE(co.apellidos, '')), ''),
+                       e.externo_nombre, 'Cuenta ' || left(t.bolt_uuid, 8)) AS nombre
+         FROM ${TC} t
+         LEFT JOIN conductor co ON co.id = t.conductor_id
+         LEFT JOIN conductor_externo e ON e.sistema = 'bolt' AND e.externo_id = t.bolt_uuid
+        WHERE t.anio = $1 AND t.mes = $2 AND t.quincena = $3`,
+      [q.anio, q.mes, q.quincena])).rows.map(x => [String(x.quien), x]));
+
+    const dos = n => +Number(n).toFixed(2);
+    const cambios = [];
+    let iguales = 0;
+    for (const c of seguras) {
+      const antes = previos.has(String(c.clave)) ? previos.get(String(c.clave)).importe : 0;
+      const conductor = (previos.get(String(c.clave)) || {}).nombre || nombreDe(c, nombres);
+      if (Math.abs(antes - c.importe) < 0.005) { iguales++; continue; }
+      cambios.push({ clave: String(c.clave), conductor, antes: dos(antes), importe: dos(c.importe), diferencia: dos(c.importe - antes) });
+    }
+    const claves = new Set(seguras.map(c => String(c.clave)));
+    previos.forEach((p, k) => {
+      if (claves.has(k) || Math.abs(p.importe) < 0.005) return;
+      cambios.push({ clave: k, conductor: p.nombre, antes: dos(p.importe), importe: 0, diferencia: dos(-p.importe) });
+    });
+    cambios.sort((a, b) => Math.abs(b.diferencia) - Math.abs(a.diferencia) || String(a.conductor).localeCompare(String(b.conductor), 'es'));
+
+    const total = dos(seguras.reduce((a, c) => a + c.importe, 0));
+    const totalAntes = dos([...previos.values()].reduce((a, p) => a + p.importe, 0));
+    const anterior = await informeVigente(q);
+    const resumen = {
+      quincena: { ...q, etiqueta: etq, desde, hasta },
+      fichero: nombreFichero,
+      fechasDelFichero: !!rango,
+      personas: seguras.length,
+      total, totalAntes, diferencia: dos(total - totalAntes),
+      iguales, cambios,
+      sospechosas: sospechosas.map(s => ({ conductor: s.nombre, pareceA: s.pareceA, importe: dos(s.importe) })),
+      sinPadron, negativos,
+      anterior: anterior ? { hechoAt: anterior.hecho_at, quien: anterior.quien || '', total: anterior.total } : null,
+    };
+    if (!confirmar) return { ...resumen, guardado: false };
+
+    const fuera = new Set(sospechosas.map(s => s.boltUuid));
+    const claveDe = uuid => {
+      if (fuera.has(uuid)) return null;
+      const c = porUuid.get(uuid);
+      return c && c.conductor_id && !SOLO_CUENTAS ? c.conductor_id : uuid;
+    };
+    const detalle = {
+      filas: filas.filter(f => f.bruto || f.descuento || f.recaudado).map(f => ({
+        uuid: f.uuid, nombre: f.nombre, bruto: f.bruto, descuento: f.descuento, recaudado: f.recaudado,
+        clave: claveDe(f.uuid), fuera: fuera.has(f.uuid) || undefined,
+      })),
+      cambios: cambios.map(c => ({ clave: c.clave, antes: c.antes, importe: c.importe })),
+    };
+    await db.transaccion(async cli => {
+      await cli.query('SELECT pg_advisory_xact_lock(hashtext($1))', [LLAVE_CIERRE]);
+      for (const c of seguras) await escribirCierre(cli, q, c, 'informe', usuarioId);
+      // Quien no sale en el informe no cobró nada en efectivo esa quincena.
+      await cli.query(
+        `UPDATE ${TC} SET importe = 0, origen = 'informe', usuario_id = $5, actualizado_at = now()
+          WHERE anio = $1 AND mes = $2 AND quincena = $3
+            AND NOT (COALESCE(conductor_id::text, bolt_uuid) = ANY($4::text[]))
+            AND (importe <> 0 OR origen <> 'informe')`,
+        [q.anio, q.mes, q.quincena, [...claves], usuarioId || null]);
+      await cli.query(
+        `INSERT INTO recaudacion_informe (sede, anio, mes, quincena, fichero, personas, total, total_erp, detalle, usuario_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)`,
+        [cfg.sede, q.anio, q.mes, q.quincena, nombreFichero || null, seguras.length,
+          total.toFixed(2), totalAntes.toFixed(2), JSON.stringify(detalle), usuarioId || null]);
+    });
+    return { ...resumen, guardado: true };
+  }
+
   /**
    * Congela en `recaudacion_cierre` lo que dice BOLT de esa quincena.
    *
@@ -1089,31 +1487,17 @@ function crear(cfg) {
       throw new Error(
         `${etiquetaQuincena(q)} es anterior al ${etiquetaQuincena(CORTE)}: eso lo manda el Excel, no BOLT.`);
     }
+    // CERRADA CON EL INFORME DE BOLT FLEET (db/324): esa quincena ya tiene la
+    // cifra buena, la del informe, y la fórmula no la vuelve a pisar.
+    const informe = await informeVigente(q);
+    if (informe) return cerradaConInforme(q, informe);
+
     const calculado = await efectivoBolt(q);
     const previos = new Map((await db.consulta(
       `SELECT COALESCE(conductor_id::text, bolt_uuid) AS quien, importe, origen
          FROM ${TC} WHERE anio = $1 AND mes = $2 AND quincena = $3`,
       [q.anio, q.mes, q.quincena]))
       .rows.map(x => [String(x.quien), { importe: Number(x.importe), origen: x.origen }]));
-
-    // La plantilla, para los nombres y para la red de seguridad de abajo. Sin
-    // fichas (Barcelona) no hay a quién parecerse: la de Madrid sacaría como
-    // «sospechosa» a cualquier cuenta de Barcelona con un nombre igual.
-    const conductores = SOLO_CUENTAS ? [] : (await db.consulta(
-      `SELECT id, COALESCE(NULLIF(btrim(nombre_bolt), ''), trim(nombre || ' ' || COALESCE(apellidos, ''))) AS n
-         FROM conductor WHERE TRUE${await sedeFicha.deMadrid('conductor')}`)).rows;
-    const nombres = new Map(conductores.map(x => [String(x.id), x.n]));
-
-    // RED DE SEGURIDAD. Una cuenta sin enlazar cuyo nombre es EL MISMO que el de
-    // alguien de la plantilla casi siempre es esa persona con el enlace sin
-    // hacer; darla de alta por su cuenta le apuntaría la deuda DOS VECES, una
-    // por su ficha y otra por su cuenta. Se deja fuera y se avisa para que
-    // alguien enlace la cuenta, que es el arreglo de verdad.
-    const llave = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-    const porNombre = new Map();
-    conductores.forEach(c => { const k = llave(c.n); porNombre.set(k, porNombre.has(k) ? null : c); });
-    const sospechosas = [];
 
     // DESDE EL CORTE, EL IMPORTE ES EL DE BOLT Y NO SE NEGOCIA.
     //
@@ -1128,16 +1512,8 @@ function crear(cfg) {
     // además obliga a escribir un motivo. Antes del corte no se llega aquí: el
     // guardia de arriba lo impide.
     const cambios = [], nuevos = [];
-    // La clave de cada línea: la ficha si la tiene, y si no su cuenta de BOLT.
-    calculado.forEach(c => { c.clave = c.conductorId || c.boltUuid; });
-
     // Las cuentas sin ficha que se parecen a alguien de la plantilla, fuera.
-    const seguras = calculado.filter(c => {
-      if (!c.boltUuid) return true;
-      const p = porNombre.get(llave(c.nombre));
-      if (p) { sospechosas.push({ ...c, pareceA: p.n, conductorId: String(p.id) }); return false; }
-      return true;
-    });
+    const { seguras, sospechosas, nombres } = await separarSospechosas(calculado);
 
     for (const c of seguras) {
       const antes = previos.get(c.clave);
@@ -1149,29 +1525,17 @@ function crear(cfg) {
 
     const aGuardar = seguras;
     if (aGuardar.length) {
+      let cerrada = false;
       await db.transaccion(async cli => {
-        for (const c of aGuardar) {
-          // Dos índices únicos, uno por ficha y otro por cuenta: el ON CONFLICT
-          // tiene que apuntar al que toca en cada caso.
-          if (c.conductorId) {
-            await cli.query(
-              `INSERT INTO ${TC} (conductor_id, anio, mes, quincena, importe, origen, usuario_id)
-               VALUES ($1, $2, $3, $4, $5, 'bolt', $6)
-               ON CONFLICT (conductor_id, anio, mes, quincena) WHERE conductor_id IS NOT NULL
-               DO UPDATE SET importe = EXCLUDED.importe, origen = 'bolt',
-                             usuario_id = EXCLUDED.usuario_id, actualizado_at = now()`,
-              [c.conductorId, q.anio, q.mes, q.quincena, c.importe.toFixed(2), usuarioId || null]);
-          } else {
-            await cli.query(
-              `INSERT INTO ${TC} (bolt_uuid, anio, mes, quincena, importe, origen, usuario_id)
-               VALUES ($1, $2, $3, $4, $5, 'bolt', $6)
-               ON CONFLICT (bolt_uuid, anio, mes, quincena) WHERE bolt_uuid IS NOT NULL
-               DO UPDATE SET importe = EXCLUDED.importe, origen = 'bolt',
-                             usuario_id = EXCLUDED.usuario_id, actualizado_at = now()`,
-              [c.boltUuid, q.anio, q.mes, q.quincena, c.importe.toFixed(2), usuarioId || null]);
-          }
-        }
+        // El mismo candado que la subida del informe: si alguien la está subiendo
+        // justo ahora, se espera a que acabe y, si la quincena quedó cerrada con
+        // ella, no se pisa (el cron pasa cada media hora por la quincena anterior,
+        // que es justo la que se cierra).
+        await cli.query('SELECT pg_advisory_xact_lock(hashtext($1))', [LLAVE_CIERRE]);
+        if (await hayInforme(cli, q)) { cerrada = true; return; }
+        for (const c of aGuardar) await escribirCierre(cli, q, c, 'bolt', usuarioId);
       });
+      if (cerrada) return cerradaConInforme(q, await informeVigente(q));
     }
     return {
       quincena: { ...q, etiqueta: etiquetaQuincena(q) },
@@ -1293,9 +1657,14 @@ function crear(cfg) {
 
     // 2. Desde el corte, el importe TIENE que ser el de BOLT. Si alguien lo
     //    tecleó por otra vía, o un recálculo se quedó a medias, aquí sale.
+    //    En una quincena cerrada con el informe de Bolt Fleet (db/324), el que
+    //    manda es el informe: se compara con lo que se subió.
     const desviados = [];
     for (const q of quincenasDesdeCorte()) {
-      const api = new Map((await efectivoBolt(q)).map(c => [String(c.conductorId || c.boltUuid), c.importe]));
+      const informe = await informeVigente(q);
+      const api = informe ? esperadoDelInforme(informe)
+        : new Map((await efectivoBolt(q)).map(c => [String(c.conductorId || c.boltUuid), c.importe]));
+      const quien = informe ? 'el informe de Bolt Fleet' : 'BOLT';
       const guard = (await db.consulta(
         `SELECT COALESCE(conductor_id::text, bolt_uuid) AS k, importe
            FROM ${TC} WHERE anio = $1 AND mes = $2 AND quincena = $3`,
@@ -1303,13 +1672,13 @@ function crear(cfg) {
       guard.forEach(g => {
         const dice = api.get(String(g.k)) || 0;
         if (!casi(dice, g.importe)) {
-          desviados.push(`${etiquetaQuincena(q)} · ${g.k}: guardado ${dosDec(g.importe)} € y BOLT dice ${dosDec(dice)} €`);
+          desviados.push(`${etiquetaQuincena(q)} · ${g.k}: guardado ${dosDec(g.importe)} € y ${quien} dice ${dosDec(dice)} €`);
         }
         api.delete(String(g.k));
       });
-      api.forEach((v, k) => desviados.push(`${etiquetaQuincena(q)} · ${k}: BOLT dice ${dosDec(v)} € y no hay cierre`));
+      api.forEach((v, k) => desviados.push(`${etiquetaQuincena(q)} · ${k}: ${quien} dice ${dosDec(v)} € y no hay cierre`));
     }
-    mete('Desde el corte, cada importe es el que dice BOLT', !desviados.length,
+    mete('Desde el corte, cada importe es el que dice BOLT (o su informe de Bolt Fleet)', !desviados.length,
       desviados.length ? `${desviados.length} fila(s) desviadas` : 'todas coinciden', desviados);
 
     // 3. Antes del corte manda el Excel: ahí no puede haber nada venido de BOLT.
@@ -1527,6 +1896,9 @@ function crear(cfg) {
     anular, esDeRemesa,
     guardarCierre,
     importarCierre,
+    importarInforme,
+    quincenasParaInforme,
+    informeVigente,
     efectivoBolt,
     calcularDesdeBolt,
     recalcularTodo,
@@ -1544,4 +1916,4 @@ const MADRID = {
   soloCuentas: false,
 };
 
-module.exports = { ...crear(MADRID), crear };
+module.exports = { ...crear(MADRID), crear, leerInformeCsv, rangoDelFichero };

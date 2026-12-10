@@ -7,8 +7,8 @@ actualizado: 2026-12-04
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
-- **Aplicar `db/323`** (04/12/2026), después de desplegar: las dos matrículas que BOLT cruzó el 26/11 (el 5646MDM salía como «5631LBW» y el 2903LZH como «9753LNT»). Al aplicarla, el [[Banco de KM]] rehace solo las jornadas desde el 23/11 (unas tres cada diez minutos) y, al día siguiente a las 11:00, los descuentos por km que siguen por aprobar se ponen al día o se anulan solos. **Hasta aplicarla, no pulsar «Recalcular» en ninguna semana**: se volvería a leer con la matrícula equivocada. Ver [[Flota viva#La matrícula de cada coche de BOLT, con fechas (04/12/2026, db/323)]].
-- Comprobado el 04/12/2026 en producción (solo lectura): todas las migraciones hasta la 322 están aplicadas.
+- **Aplicar `db/324`** (10/12/2026), después de desplegar: Recaudación cierra cada quincena con el informe «Ingresos por conductor» de Bolt Fleet (botón «Cerrar con Bolt Fleet», en Madrid y en Barcelona). Hasta aplicarla, la vista previa funciona pero confirmar da error, y todo sigue como antes. La primera quincena para subir: **1–15 dic 2026, a partir del 16/12**. Ver [[Administracion#La quincena se cierra con el informe de Bolt Fleet (10/12/2026, db/324)]].
+- `db/323` la aplicó Camilo el 04/12/2026; las de antes, comprobadas en producción ese día.
 
 - **`db/280`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (24/11/2026): el conductor de pruebas. Después, en Plantilla, a la ficha «… (PRUEBAS)»: tu teléfono, tu email y, como número de documento, el teléfono. Ver [[Portal de conductores#El conductor de pruebas (24/11/2026, db/280)]].
 - **`db/279`, ya aplicada** (comprobado el 04/12/2026; queda lo de después) (24/11/2026): la situación «Libranza excepcional». Después, Laura pasa las vacaciones de Tarik Lajane Aamara (ficha 113, del 30/10 al 04/11) a libranza excepcional desde Vacaciones → su ficha → «Corregir», con el motivo. Ver [[Vacaciones#Corregir las que ya pasaron, auditado (24/11/2026, db/279)]].

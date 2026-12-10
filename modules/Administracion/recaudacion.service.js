@@ -252,6 +252,21 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
     anio: b.anio, mes: b.mes, quincena: b.quincena, texto: b.texto, usuarioId,
   });
 
+  /**
+   * CERRAR UNA QUINCENA CON EL INFORME DE BOLT FLEET (db/324, 10/12/2026).
+   * La fórmula del ERP no da el «Efectivo recaudado» de Bolt Fleet, que es lo que
+   * BOLT descuenta a la empresa: al terminar la quincena se sube el CSV
+   * «Ingresos por conductor» y la deuda de cada uno pasa a ser la suya. Sin
+   * `confirmar`, solo enseña lo que cambiaría. Ver recaudacion.repo.importarInforme.
+   */
+  const importarInforme = (b, usuarioId) => repo.importarInforme({
+    anio: b.anio, mes: b.mes, quincena: b.quincena, fichero: b.fichero, texto: b.texto,
+    confirmar: b.confirmar === true, usuarioId,
+  });
+
+  /** Las quincenas terminadas que se pueden cerrar con el informe, y cuáles ya lo están. */
+  const quincenasParaInforme = async () => ({ quincenas: await repo.quincenasParaInforme() });
+
   return {
     puedeNomina,
     paraLaPantalla,
@@ -268,6 +283,8 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
     ajustarCierre,
     guardarCierre,
     importarCierre,
+    importarInforme,
+    quincenasParaInforme,
   };
 }
 

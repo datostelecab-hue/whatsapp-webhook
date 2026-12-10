@@ -9,6 +9,7 @@ una deuda con la empresa, y aquí se lleva.
 /recaudacion/api/comprobar        diez comprobaciones que pueden fallar de verdad
 /recaudacion/api/movimiento POST  apuntar una entrega (en mano, por nómina o por transferencia)
 /recaudacion/api/cierre/*         lo que dice BOLT, calculado y congelado
+/recaudacion/api/cierre/informe    cerrar una quincena terminada con el informe de Bolt Fleet (db/324)
 ```
 
 ## La caja (ítem 12, db/314)

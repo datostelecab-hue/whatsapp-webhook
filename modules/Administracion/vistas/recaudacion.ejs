@@ -48,6 +48,12 @@
       <button id="r-calcular" class="px-3 py-2 rounded-lg bg-telecab-card border border-telecab-border text-sm text-telecab-muted hover:text-telecab-text">
         <i class="fa-solid fa-rotate mr-1"></i> Recalcular desde BOLT
       </button>
+      <%# EL INFORME DE BOLT FLEET (db/324, 10/12/2026): al terminar la quincena,
+          su deuda es el «Efectivo recaudado» de Bolt Fleet, al céntimo. %>
+      <button id="r-informe" class="px-3 py-2 rounded-lg bg-telecab-card border border-telecab-border text-sm text-telecab-muted hover:text-telecab-text"
+              title="Cuando termina una quincena: sube el informe «Ingresos por conductor» de Bolt Fleet y la deuda de cada uno pasa a ser su «Efectivo recaudado».">
+        <i class="fa-solid fa-file-csv mr-1"></i> Cerrar con Bolt Fleet
+      </button>
       <% if (CON_EXCEL) { %>
       <a id="r-excel" href="<%= BASE %>/excel" download
          class="px-3 py-2 rounded-lg bg-telecab-card border border-telecab-border text-sm text-telecab-muted hover:text-telecab-text"
