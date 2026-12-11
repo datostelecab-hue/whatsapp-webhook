@@ -150,6 +150,8 @@ Ahora `engancharVacante` avisa a la incorporación con `incorporaciones.ponerVac
 
 `fichaPDF` comprueba antes de generar que estén **todos los datos que el papel imprime** y los documentos obligatorios; si falta algo, lo dice y no genera nada. Una ficha con huecos no sirve, y el hueco se descubriría en la gestoría.
 
+La **EMPRESA** de la ficha es **«TIBUS S.A»** desde el 11/12/2026 (Camilo: *«en la ficha del alta en EMPRESA tiene que salir "TIBUS S.A" en vez de "TIBUS LUXURY"»*). Es un fijo (`services/fichaAlta.js`, `FIJOS.empresa`), en las de Madrid y en las de Barcelona. Las fichas ya generadas no cambian: para que la lleve, hay que rehacerla.
+
 Las fechas salen de la base ya escritas en **dd/mm/aaaa** (`to_char`), que es como las quiere la gestoría. Antes se formateaban en JS con `String(v).slice(0,10)` y sobre un `Date` de node eso da `"Thu Jul 06 2000 …"`: la ficha se mandaba con «Thu Jul 06» en la fecha de nacimiento ([[Trampas conocidas]]).
 
 `modules/Seleccion/exigencia.repo.js` está fuera de los otros ficheros a propósito: lo necesitan **dos momentos que no se conocen entre sí** — Selección al pasar a RRHH, y los tres meses al convertir a alguien de ETT en plantilla propia (`services/repo/alta.convertirAPropia`). Si la lista viviera en uno de los dos, el otro tendría que copiarla, y en el sentido contrario habría un ciclo de dependencias.

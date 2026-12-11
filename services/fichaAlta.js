@@ -33,7 +33,10 @@ const FIJOS = {
   jornada: '40 HORAS',
   motivo: 'CONDUCTOR VTC',
   fin: 'INDEFINIDO',
-  empresa: 'TIBUS LUXURY',
+  // La EMPRESA de la ficha (11/12/2026, Camilo: «en la ficha del alta en
+  // EMPRESA tiene que salir "TIBUS S.A" en vez de "TIBUS LUXURY"»). Vale para
+  // las de Madrid y las de Barcelona (fijosDe no la cambia).
+  empresa: 'TIBUS S.A',
   centro: 'Avenida de Valdelaparra, 49, Alcobendas, España',
   salario: '1.442,14'
 };
