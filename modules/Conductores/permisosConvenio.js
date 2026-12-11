@@ -152,9 +152,50 @@ async function saldo(conductorId, { anio } = {}) {
   return { anio: y, tipos: filas.sort((a, b) => (b.permisos - a.permisos) || a.nombre.localeCompare(b.nombre)) };
 }
 
+// ── LA BAJA POR PATERNIDAD O MATERNIDAD (db/325, 11/12/2026) ────────────────
+// No es un permiso del convenio: es el permiso por nacimiento y cuidado del
+// menor del art. 48.4 del Estatuto. Desde el Real Decreto-ley 42/2026 (en vigor
+// el 26/11/2026) son 20 semanas por progenitor: 6 obligatorias e
+// ininterrumpidas tras el parto, 11 hasta que el niño cumple 12 meses y 3 hasta
+// los 8 años. Antes, 19 (Real Decreto-ley 9/2025). En familias monoparentales,
+// 34 (antes 32). El convenio VTC de Madrid no lo amplía.
+//
+// El ERP no sabe cuándo nació el niño, así que mira lo que lleva la persona en
+// los 12 meses que acaban con este tramo, y la ley de cuando empieza. Pasarse
+// no se bloquea, como con los permisos: se pide el motivo (una familia
+// monoparental, un parto múltiple, un prematuro…) y queda en el tramo.
+const NACIMIENTO = 'nacimiento';
+const SEMANAS_NACIMIENTO = desde => (desde >= '2026-11-26' ? 20 : 19);
+
+async function comprobarNacimiento(conductorId, { desde, hasta, excluirId = null } = {}) {
+  if (!esIso(desde)) return null;
+  const fin = esIso(hasta) && hasta >= desde ? hasta : desde;
+  const ini = masDia(fin, -364);
+  const otros = await repo.tramosEntre(Number(conductorId), NACIMIENTO, ini, fin, excluirId);
+  const recorte = (d, h) => diasEntre(d < ini ? ini : d, h > fin ? fin : h);
+  const lleva = otros.reduce((s, x) => s + Math.max(0, recorte(x.desde, x.hasta || x.desde)), 0) + diasEntre(desde, fin);
+  const semanas = SEMANAS_NACIMIENTO(desde);
+  if (lleva <= semanas * 7) return null;
+  return { semanas, permite: semanas * 7, lleva };
+}
+
+/** Como `revisar`, para la baja por paternidad o maternidad. → null | 'frase' */
+async function revisarNacimiento(conductorId, tramo, motivoExceso) {
+  const e = await comprobarNacimiento(conductorId, tramo);
+  if (!e) return null;
+  const m = String(motivoExceso || '').trim();
+  const ley = `la ley da ${e.semanas} semanas (${e.permite} días) por hijo y progenitor`;
+  if (m.length >= 3) return `Más de lo que da la ley (${ley}; lleva ${e.lleva} días en un año): ${m}`;
+  const texto = `Baja por paternidad o maternidad: ${ley}. Con esta, ${e.lleva} días en los últimos 12 meses.`;
+  throw Object.assign(new Error(`${texto} Para guardarla, di por qué (por ejemplo, una familia monoparental: ${e.semanas === 20 ? 34 : 32} semanas).`), {
+    status: 409,
+    pide: { tipo: 'exceso_nacimiento', campo: 'motivoExceso', titulo: 'Más de lo que da la ley', texto },
+  });
+}
+
 /** El catálogo con su frase, para las listas donde se elige el permiso. */
 async function reglas() {
   return new Map([...(await catalogo()).values()].map(t => [t.codigo, t.regla]));
 }
 
-module.exports = { comprobar, revisar, saldo, reglas, regla, cuenta, AP };
+module.exports = { comprobar, revisar, saldo, reglas, regla, cuenta, AP, NACIMIENTO, comprobarNacimiento, revisarNacimiento };

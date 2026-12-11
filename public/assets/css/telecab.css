@@ -458,6 +458,7 @@ main > * { animation: tc-fade-in .22s ease-out; }
   --tc-med: 245 158 11;
   --tc-permiso: 168 85 247;
   --tc-just: 29 78 216;
+  --tc-nac: 236 72 153;   /* la «N» de la Bitácora: baja por paternidad o maternidad (db/325) */
 }
 
 /* Colores semánticos del MAPA DE FLOTA. El azul de la espera y el amarillo del

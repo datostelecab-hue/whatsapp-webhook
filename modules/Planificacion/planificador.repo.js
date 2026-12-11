@@ -927,7 +927,8 @@ async function tablero({ dia } = {}) {
  * persona sale UNA vez con todas sus plazas (un correturnos entra en dos coches).
  */
 const DIAS_TRAS_LA_VUELTA = 7;
-const AUSENCIAS_DE_VUELTA = ['vacaciones', 'baja_medica'];
+// La baja por paternidad o maternidad (db/325) también: son semanas fuera.
+const AUSENCIAS_DE_VUELTA = ['vacaciones', 'baja_medica', 'nacimiento'];
 
 async function proximasIncorporaciones({ gente, cuadrantes, coches, desde = hoy() }) {
   const sinP = await pruebas.fuera('c');
@@ -2658,6 +2659,7 @@ const GRUPOS = [
   { codigo: 'baja_medica', etiqueta: 'Planificado pero de BAJA MÉDICA' },
   { codigo: 'permiso',     etiqueta: 'Planificado pero con PERMISO' },
   { codigo: 'vacaciones',  etiqueta: 'Planificado pero de VACACIONES' },
+  { codigo: 'nacimiento',  etiqueta: 'Planificado pero de PATERNIDAD o MATERNIDAD' },
   { codigo: 'ausente',     etiqueta: 'Planificado pero ausente (otros)' },
   { codigo: 'sin_nadie',   etiqueta: 'NO SALE · sin nadie planificado' },
 ];
@@ -2665,7 +2667,8 @@ const ORDEN_GRUPO = new Map(GRUPOS.map((g, i) => [g.codigo, i]));
 
 // De qué estado del catálogo sale cada grupo. Lo que no esté aquí y sea ausencia
 // cae en 'ausente', que es la red: un estado nuevo no se pierde, sale agrupado.
-const GRUPO_DE_ESTADO = { baja_medica: 'baja_medica', permiso: 'permiso', asuntos_propios: 'permiso', vacaciones: 'vacaciones' };
+const GRUPO_DE_ESTADO = { baja_medica: 'baja_medica', permiso: 'permiso', asuntos_propios: 'permiso', vacaciones: 'vacaciones',
+  nacimiento: 'nacimiento' };
 
 /**
  * Los coches del cuadrante un día, turno a turno, con quien sale o el motivo.

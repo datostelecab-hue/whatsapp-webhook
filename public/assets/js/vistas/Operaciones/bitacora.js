@@ -36,9 +36,10 @@
   const firma = m => (m && m.por ? ' por ' + esc(m.por) : '') + (m && m.el ? ' el ' + esc(m.el) : '');
 
   // Colores por marca, desde los tokens del tema.
-  const CH = { V: 'var(--tc-vac)', B: 'var(--tc-med)', P: 'var(--tc-permiso)', J: 'var(--tc-just)' };
+  // La «N» es la baja por paternidad o maternidad (db/325, 11/12/2026).
+  const CH = { V: 'var(--tc-vac)', B: 'var(--tc-med)', P: 'var(--tc-permiso)', N: 'var(--tc-nac)', J: 'var(--tc-just)' };
   const clr = t => `rgb(${CH[t]})`, tint = t => `rgb(${CH[t]} / .16)`;
-  const NOM = { V: 'Vacaciones', B: 'Baja médica', P: 'Permiso', J: 'Justificado', L: 'Libranza' };
+  const NOM = { V: 'Vacaciones', B: 'Baja médica', P: 'Permiso', N: 'Paternidad o maternidad', J: 'Justificado', L: 'Libranza' };
   const MESES_L = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const ABBR = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   const DOW = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
@@ -64,7 +65,7 @@
   const mesDeHoy = () => Math.max(0, MESES.findIndex(m => DATA.hoyIdx >= m.start && DATA.hoyIdx < m.start + m.len));
   const semDeHoy = () => Math.floor((DATA.hoyIdx + dowDe(0)) / 7);        // la semana (empieza en lunes) que contiene hoy
   const iniSemana = w => w * 7 - dowDe(0);                                // índice del lunes de la semana w
-  const esAus = v => v === 'V' || v === 'B' || v === 'P';
+  const esAus = v => v === 'V' || v === 'B' || v === 'P' || v === 'N';
   const val = (c, d) => (d >= 0 && d < c.dias.length ? c.dias[d] : null);
 
   // LAS HORAS DE UN DÍA SON LAS DE BOLT **MÁS** LAS JUSTIFICADAS. 2 h de taller
@@ -219,7 +220,7 @@
   // (la usa el Excel de Plantilla, con la media «contando la ausencia»). Si aquí
   // cambia qué es un día trabajado o una ausencia, allí también.
   function resumen(c, a, b) {
-    const r = { horas: 0, trabajados: 0, cortos: 0, nosalio: 0, L: 0, J: 0, V: 0, B: 0, P: 0,
+    const r = { horas: 0, trabajados: 0, cortos: 0, nosalio: 0, L: 0, J: 0, V: 0, B: 0, P: 0, N: 0,
                 dias: 0, horasJ: 0, ausFuturas: 0 };
     for (let d = a; d <= b; d++) {
       const k = soloClase(clase(c, d));
@@ -236,7 +237,7 @@
       // mañana. Así la media cuadra con el Excel de Plantilla
       // (bitacora.service.mediaDelMes), que ya cortaba en ayer.
       if (d >= DATA.hoyIdx) {
-        if (k === 'V' || k === 'B' || k === 'P') { r[k]++; if (d > DATA.hoyIdx) r.ausFuturas++; }
+        if (esAus(k)) { r[k]++; if (d > DATA.hoyIdx) r.ausFuturas++; }
         continue;
       }
       r.dias++;
@@ -254,7 +255,7 @@
     }
     return r;
   }
-  const badges = r => ['B', 'V', 'P', 'J'].filter(t => r[t]).map(t =>
+  const badges = r => ['B', 'V', 'P', 'N', 'J'].filter(t => r[t]).map(t =>
     `<span style="background:${tint(t)};color:${clr(t)}" class="text-[10px] px-1.5 py-0.5 rounded font-semibold" title="${NOM[t]}">${t}${r[t]}</span>`).join('');
 
   // ── KPIs de flota ─────────────────────────────────────────────────────────
@@ -343,7 +344,7 @@
     $('#b-detalle').classList.add('hidden'); $('#b-default').classList.remove('hidden');
     const hoy = DATA.hoyIdx, mes = MESES[mesDeHoy()];
     const aus = DATA.conductores.filter(c => c.vigente && esAus(val(c, hoy)));
-    const porTipo = { B: [], V: [], P: [] }; aus.forEach(c => porTipo[val(c, hoy)].push(c));
+    const porTipo = { B: [], V: [], P: [], N: [] }; aus.forEach(c => porTipo[val(c, hoy)].push(c));
     const hoyIso = isoDe(hoy);
     const diasEntre = (a, b) => Math.round((Date.UTC(+b.slice(0, 4), +b.slice(5, 7) - 1, +b.slice(8, 10)) -
       Date.UTC(+a.slice(0, 4), +a.slice(5, 7) - 1, +a.slice(8, 10))) / 86400000);
@@ -399,7 +400,7 @@
               title="El calendario de «Vacaciones por meses» en Excel: del mes pasado al último con vacaciones programadas, una hoja por mes"><i class="fa-solid fa-file-excel mr-1"></i>Excel</button>
          </div>
        <p class="text-xs text-telecab-muted mb-4">Quién falta hoy y por qué. Elige a alguien en la lista para ver su calendario completo, día a día.</p>
-       <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">${bloque('B', porTipo.B)}${bloque('V', porTipo.V)}${bloque('P', porTipo.P)}</div>
+       <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">${bloque('B', porTipo.B)}${bloque('V', porTipo.V)}${bloque('P', porTipo.P)}${bloque('N', porTipo.N)}</div>
        ${aus.length ? '' : '<p class="text-telecab-muted text-sm">Nadie ausente hoy.</p>'}
        <p class="text-xs text-telecab-muted mt-6">Este mes llevamos <b class="text-telecab-text">${jotasMes}</b> días justificados (J) en toda la plantilla.</p>`;
     $('#b-default').querySelectorAll('.b-open').forEach(b => b.addEventListener('click', () => abrir(Number(b.dataset.id))));
@@ -539,6 +540,7 @@
          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('B')}"></span>Baja médica</span>
          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('V')}"></span>Vacaciones</span>
          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('P')}"></span>Permiso</span>
+         <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('N')}"></span>Paternidad o maternidad</span>
        </div>
        <p class="text-xs text-telecab-muted mt-6 mb-2">Horas por ${level === 'año' ? 'mes' : 'día'} <span class="text-telecab-muted/60">· la línea es la jornada de ${OBJETIVO} h</span></p>
        <div id="b-hours" class="relative flex gap-1 items-end h-36"></div>
@@ -626,8 +628,8 @@
 
   function ausenciasKpi(s) {
     const tipos = [['V', 'Vacaciones', 'vacaciones'], ['B', 'Baja médica', 'bajas'],
-      ['P', 'Permiso', 'permisos']].filter(([k]) => s[k]);
-    const total = s.V + s.B + s.P;
+      ['P', 'Permiso', 'permisos'], ['N', 'Paternidad o maternidad', 'paternidad o maternidad']].filter(([k]) => s[k]);
+    const total = s.V + s.B + s.P + (s.N || 0);
     // "Ausencias" es ahora el dia que no salio, que es como lo llama el
     // calendario. Asi que este KPI se nombra por lo que de verdad trae:
     // "Vacaciones y bajas", "Bajas y permisos"... Con un solo tipo, su nombre.

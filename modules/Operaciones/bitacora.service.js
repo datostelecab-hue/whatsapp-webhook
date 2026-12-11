@@ -237,7 +237,7 @@ async function mediaDelMes({ hasta } = {}) {
  *
  * `c` es una persona de la rejilla (`datos().conductores`) e `i`, el índice del día.
  */
-const NO_CUENTA = new Set(['V', 'B', 'P', 'L']);
+const NO_CUENTA = new Set(['V', 'B', 'P', 'N', 'L']);   // N: paternidad o maternidad (db/325)
 const enTramo = (tramos, i) => (tramos || []).some(([a, b]) => i >= a && i <= b);
 function claseDelDia(c, i) {
   const v = c.dias[i];

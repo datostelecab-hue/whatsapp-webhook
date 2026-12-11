@@ -389,6 +389,9 @@ function notaBase(x, b) {
   }
   if (x.diasVacaciones) n.push(`${x.diasVacaciones} ${x.diasVacaciones === 1 ? 'día' : 'días'} de vacaciones`);
   if (x.diasPermiso) n.push(`${x.diasPermiso} ${x.diasPermiso === 1 ? 'día' : 'días'} de permiso`);
+  if (x.diasBajaMedica) n.push(`${x.diasBajaMedica} ${x.diasBajaMedica === 1 ? 'día' : 'días'} de baja médica`);
+  // Los paga la Seguridad Social: el tope ya va sin ellos (db/325).
+  if (x.diasNacimiento) n.push(`${x.diasNacimiento} ${x.diasNacimiento === 1 ? 'día' : 'días'} de paternidad o maternidad, fuera del tope (los paga la Seguridad Social)`);
   if (x.horasEsperaQuitadas > 0) n.push(`utilización ${h1(x.utilPct)} %: se le exige el ${pctTxt(b.config.utilExigida)}`);
   return n.join(' · ');
 }
@@ -518,10 +521,12 @@ const eur2 = x => {
 const h1 = x => (Number(x) || 0).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const umbralDe = (f, cfg) => (Number(f.jornada) === 32 ? cfg.umbralFAS32 : cfg.umbralFAS40);
 const horasQueCuentan = f => Math.round(((Number(f.horas) || 0) - (Number(f.horasEsperaQuitadas) || 0)
-  + (Number(f.horasJustificadas) || 0) + (Number(f.horasVacaciones) || 0) + (Number(f.horasPermiso) || 0)) * 100) / 100;
+  + (Number(f.horasJustificadas) || 0) + (Number(f.horasVacaciones) || 0) + (Number(f.horasPermiso) || 0)
+  + (Number(f.horasBaja) || 0)) * 100) / 100;
 const ganaDe = f => (f.mboHsExt > f.mboFAS ? 'Horas extra' : f.mboFAS > 0 ? 'FAS' : '');
 
-const ESTADO_TXT = { vacaciones: 'de vacaciones', permiso: 'de permiso', asuntos_propios: 'de asuntos propios', baja_medica: 'de baja' };
+const ESTADO_TXT = { vacaciones: 'de vacaciones', permiso: 'de permiso', asuntos_propios: 'de asuntos propios', baja_medica: 'de baja',
+  nacimiento: 'de paternidad o maternidad' };
 
 /** La cuenta de una persona, en palabras. */
 function comoSale(f, cfg) {
@@ -543,11 +548,16 @@ function comoSale(f, cfg) {
   }
   if (f.horasVacaciones > 0) horas += ` + ${h1(f.horasVacaciones)} de vacaciones (${f.diasVacaciones} ${f.diasVacaciones === 1 ? 'día' : 'días'})`;
   if (f.horasPermiso > 0) horas += ` + ${h1(f.horasPermiso)} de permiso (${f.diasPermiso} ${f.diasPermiso === 1 ? 'día' : 'días'})`;
-  if (f.horasEsperaQuitadas > 0 || f.horasJustificadas > 0 || f.horasVacaciones > 0 || f.horasPermiso > 0) {
+  // La baja médica de los días en que le tocaba trabajar (desde el 26/11/2026).
+  if (f.horasBaja > 0) horas += ` + ${h1(f.horasBaja)} de baja médica (${f.diasBaja} ${f.diasBaja === 1 ? 'día' : 'días'})`;
+  if (f.horasEsperaQuitadas > 0 || f.horasJustificadas > 0 || f.horasVacaciones > 0 || f.horasPermiso > 0 || f.horasBaja > 0) {
     horas += ` = ${h1(horasQueCuentan(f))} h`;
   }
   const dif = Number(f.deltaHoras) || 0;
-  p.push(`${horas} contra ${h1(f.horasObjetivo)} h de objetivo: ` +
+  // La paternidad o maternidad (db/325) no suma horas: esos días salen del objetivo.
+  const sinNac = f.diasNacimiento > 0
+    ? ` (sin ${f.diasNacimiento} ${f.diasNacimiento === 1 ? 'día' : 'días'} de paternidad o maternidad, que paga la Seguridad Social)` : '';
+  p.push(`${horas} contra ${h1(f.horasObjetivo)} h de objetivo${sinNac}: ` +
     (dif > 0 ? `+${h1(dif)} h.` : `le faltan ${h1(-dif)} h.`));
   // Los dos MBO
   p.push(f.mboHsExt > 0

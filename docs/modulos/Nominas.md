@@ -321,6 +321,19 @@ Camilo: «los días de baja médica cuentan como 8 horas». Desde el **26/11/202
 
 «Le tocaba trabajar» es la regla de `f_cobertura`: tiene una plaza ese día y su coche no descansa en su turno (o, de correturnos, ese día de la semana es suyo), con las libranzas excepcionales, pero **sin quitarlo por estar ausente**. Sin plaza en el cuadrante, la baja no suma. Ver `nominas.repo.ausenciasDelPeriodo` (`LE_TOCABA`).
 
+## La baja por paternidad o maternidad (11/12/2026, db/325)
+
+Camilo eligió **cero horas**: la paga la Seguridad Social, no la empresa. Los días de la situación `nacimiento` llegan aparte (`ausenciasDelPeriodo` → `nacimiento`) y:
+
+- **no suman horas** a la base ni a la diferencia;
+- **salen del objetivo** del mes: 172 h × (días de alta − días de paternidad) / días del mes. Sin esto saldrían como horas no justificadas;
+- **salen del tope** del salario (`filaBase`): es el de los demás días de contrato;
+- en el Excel, «Cómo sale su total» lo dice («sin N días de paternidad o maternidad, que paga la Seguridad Social»). En la base sale «N días de paternidad o maternidad, fuera del tope».
+
+En «Tu nómina hasta hoy» del portal no salen. Quien tiene alguno ve: «Tus días de baja por paternidad o maternidad no salen aquí: esos los paga la Seguridad Social». Ver [[Ausencias#La baja por paternidad o maternidad (11/12/2026, db/325)]].
+
+De paso, el Excel ya suma también las horas de **baja médica** en «Cómo sale su total». Antes las contaba en la cifra y no en la suma que enseñaba.
+
 ## El simulador del portal (11/12/2026)
 
 `nominas.simuladorDe(conductorId)`: la nómina real de una persona del 26 al 25, **hasta hoy**, en bruto. Es la base (`filaBase`, con el tope de su salario) más su fila de variables (`calcular`, la de `variablesDe`): nocturnidad, propinas, peajes y el MBO que gane (horas extra o FAS; el otro, a cero). Comparte con `nominaBase` la entrada de cada persona (`entradaDeBase`), así que la base sale igual al céntimo. Solo plantilla propia. La pinta «Tu mes» del portal (ver [[Portal de conductores#Tu nómina hasta hoy (11/12/2026)]]).

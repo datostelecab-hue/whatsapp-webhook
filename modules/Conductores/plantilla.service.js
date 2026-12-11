@@ -364,6 +364,7 @@ const cambiarSituacion = async (id, datos, quien) => {
       desde: datos.desde, hasta: datos.hastaPrevisto }, datos.motivoExceso);
     if (nota) datos = { ...datos, motivo: juntar(datos.motivo, nota) };
   }
+  datos = await revisarNacimiento(id, datos, datos && datos.hastaPrevisto);
   return { vigencia: await con.cambiarSituacion(Number(id), datos, quien) };
 };
 
@@ -382,8 +383,20 @@ const anadirAusencia = async (id, datos, quien) => {
       desde: datos.desde, hasta: datos.hasta }, datos.motivoExceso);
     if (nota) datos = { ...datos, motivo: juntar(datos.motivo, nota) };
   }
+  datos = await revisarNacimiento(id, datos, datos && datos.hasta);
   return con.anadirAusencia(Number(id), datos, quien);
 };
+
+/**
+ * LA BAJA POR PATERNIDAD O MATERNIDAD (db/325): si con este tramo pasa de las
+ * semanas que da la ley, se guarda solo con un motivo (permisosConvenio). Sin
+ * llave: la pone quien pone las bajas.
+ */
+async function revisarNacimiento(id, datos, hasta, excluirId = null) {
+  if (!datos || codigo(datos.estado) !== permisosConvenio.NACIMIENTO) return datos;
+  const nota = await permisosConvenio.revisarNacimiento(Number(id), { desde: datos.desde, hasta, excluirId }, datos.motivoExceso);
+  return nota ? { ...datos, motivo: juntar(datos.motivo, nota) } : datos;
+}
 
 /**
  * Un permiso ya puesto que se cambia: la llave si lo era o lo pasa a ser, y la
@@ -393,6 +406,14 @@ const revisarPermisoEditado = async (id, filaId, datos, quien) => {
   const t = await con.ausenciaDe(Number(id), Number(filaId));
   if (!t) return datos;
   const estado = datos.estado !== undefined ? codigo(datos.estado) : t.estado;
+  // Una paternidad o maternidad que se cambia: la cuenta de la ley, con cómo
+  // queda. Sigue después la de los permisos: dejar de ser un permiso pide la llave.
+  if (estado === permisosConvenio.NACIMIENTO) {
+    const base = datos.motivo !== undefined ? datos.motivo : t.motivo;
+    const r = await revisarNacimiento(id, { ...datos, estado, desde: datos.desde || t.desde, motivo: base },
+      datos.hasta !== undefined ? datos.hasta : t.hasta, Number(filaId));
+    if (r.motivo !== base) datos = { ...datos, motivo: r.motivo };
+  }
   if (!aprobarPer.esPermiso(t.estado) && !aprobarPer.esPermiso(estado)) return datos;
   await aprobarPer.exigir((quien || {}).usuarioId);
   if (!aprobarPer.esPermiso(estado)) return datos;

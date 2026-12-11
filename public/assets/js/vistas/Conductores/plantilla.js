@@ -231,6 +231,7 @@
   const tonoSituacion = c => ({
     activo: 'green', vacaciones: 'gold', baja_medica: 'warn',
     permiso: 'violet', asuntos_propios: 'azul', excedencia: 'muted', baja_empresa: 'red',
+    nacimiento: 'azul',
   }[c] || 'muted');
 
   // Lo que le falta a una ficha, en corto y con su aviso.

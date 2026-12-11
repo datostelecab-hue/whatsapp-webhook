@@ -48,6 +48,7 @@
     verde: tk('--tc-green'), rojo: tk('--tc-red'), azul: tk('--tc-azul'),
     vac: tk('--tc-vac') || '59 130 246', med: tk('--tc-med') || '245 158 11',
     permiso: tk('--tc-permiso') || '168 85 247', just: tk('--tc-just') || '29 78 216',
+    nac: tk('--tc-nac') || '236 72 153',
     texto: tk('--tc-text'), muted: tk('--tc-muted'), borde: tk('--tc-border'),
     card: tk('--tc-card2'), fondo: tk('--tc-dark'), oro: tk('--tc-gold'),
   };
@@ -59,6 +60,7 @@
     ['Vacaciones', rgb(C.vac, .6)],
     ['Baja médica', rgb(C.med, .6)],
     ['Permiso', rgb(C.permiso, .6)],
+    ['Paternidad o maternidad', rgb(C.nac, .6)],
     ['Libranza', rgb(C.muted, .32)],
     ['Fuera de plantilla', rgb(C.borde, .35)],
   ];
@@ -101,7 +103,7 @@
   const finde = i => dowDe(i) >= 5;
 
   // ── La celda: qué es y de qué color ───────────────────────────────────────
-  const esAus = v => v === 'V' || v === 'B' || v === 'P';
+  const esAus = v => v === 'V' || v === 'B' || v === 'P' || v === 'N';
   const val = (c, d) => (d >= 0 && d < c.dias.length ? c.dias[d] : null);
 
   /**
@@ -157,6 +159,7 @@
       if (v === 'V') return rgb(C.vac, .22);
       if (v === 'B') return rgb(C.med, .22);
       if (v === 'P') return rgb(C.permiso, .22);
+      if (v === 'N') return rgb(C.nac, .22);
       if (v === 'L') return rgb(C.muted, .14);
       return null;
     }
@@ -168,6 +171,7 @@
     if (v === 'V') return rgb(C.vac, .6);
     if (v === 'B') return rgb(C.med, .6);
     if (v === 'P') return rgb(C.permiso, .6);
+    if (v === 'N') return rgb(C.nac, .6);
     if (v === 'L') return rgb(C.muted, .32);
     if (v === 'J') {
       const g = desglose(c, d);
@@ -478,7 +482,7 @@
   }
 
   // ── El globo con el dato ──────────────────────────────────────────────────
-  const NOMBRE_MARCA = { V: 'Vacaciones', B: 'Baja médica', P: 'Permiso', L: 'Libranza' };
+  const NOMBRE_MARCA = { V: 'Vacaciones', B: 'Baja médica', P: 'Permiso', N: 'Paternidad o maternidad', L: 'Libranza' };
 
   function contarGlobo(c, d) {
     const v = val(c, d), iso = isoDe(d);

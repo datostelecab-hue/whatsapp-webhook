@@ -167,6 +167,7 @@
     nuevo:       { texto: 'Nuevo',                 cls: 'bg-telecab-green/15 text-telecab-green border-telecab-green/30' },
     vacaciones:  { texto: 'Vuelve de vacaciones',  cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30' },
     baja_medica: { texto: 'Vuelve de baja médica', cls: 'bg-telecab-violet/15 text-telecab-violet border-telecab-violet/30' },
+    nacimiento:  { texto: 'Vuelve de paternidad o maternidad', cls: 'bg-telecab-card2 text-telecab-text border-telecab-border' },
   };
   const diaYMes = iso => isoAes(iso).slice(0, 5);
 

@@ -52,6 +52,7 @@ const TONO = {
   baja_medica: { bg: 'FFFEF2F2', banda: 'FFFEE2E2', fg: 'FF991B1B' },
   permiso:     { bg: 'FFFFFBEB', banda: 'FFFEF3C7', fg: 'FF92400E' },
   vacaciones:  { bg: 'FFF0F7FF', banda: 'FFDBEAFE', fg: 'FF1E40AF' },
+  nacimiento:  { bg: 'FFFDF2F8', banda: 'FFFCE7F3', fg: 'FF9D174D' },
   ausente:     { bg: 'FFFFF7ED', banda: 'FFFFEDD5', fg: 'FF9A3412' },
   sin_nadie:   { bg: 'FFF6F4FF', banda: 'FFEDE9FE', fg: 'FF5B21B6' },
   no_operativo:{ bg: 'FFF7F8FA', banda: 'FFE5E7EB', fg: 'FF4B5563' },

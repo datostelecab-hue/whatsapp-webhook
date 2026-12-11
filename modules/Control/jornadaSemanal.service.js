@@ -35,7 +35,7 @@ const MS_DIA = 86400000;
 const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const DIAS_LARGOS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 // Lo que dice cada marca de ausencia de la rejilla, para la observación.
-const AUSENCIA = { B: 'baja médica', V: 'vacaciones', P: 'permiso' };
+const AUSENCIA = { B: 'baja médica', V: 'vacaciones', P: 'permiso', N: 'paternidad o maternidad' };
 
 const r1 = n => Math.round(n * 10) / 10;
 const aUtc = iso => { const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number); return Date.UTC(y, m - 1, d); };
@@ -96,7 +96,7 @@ function celda(c, i, iso, { hoy, alta, baja }) {
     const aprobada = j.estado === 'aprobada';
     return { tipo: 'J', horas: r1(bolt + (aprobada ? jh : 0)), bolt, j: { horas: jh, estado: j.estado || 'pendiente', obs: j.obs || '' } };
   }
-  if (v === 'B' || v === 'V' || v === 'P' || v === 'L') return { tipo: v, horas: 0, bolt: boltDe(), j: null };
+  if (v === 'B' || v === 'V' || v === 'P' || v === 'N' || v === 'L') return { tipo: v, horas: 0, bolt: boltDe(), j: null };
   // Hoy sin horas todavía no es una ausencia: la jornada no ha acabado.
   if (iso === hoy) return { tipo: 'futuro', horas: 0, bolt: 0, j: null };
   return { tipo: 'ausencia', horas: 0, bolt: 0, j: null };
@@ -114,7 +114,7 @@ function semanaDe(c, idx0, dias, { hoy, alta, baja, jornada, cerrada }) {
   const obs = [];
   if (alta && alta > dias[0] && alta <= dias[6]) obs.push(`Alta el ${DIAS_LARGOS[dias.indexOf(alta)]} ${ddmm(alta)}`);
   if (baja && baja >= dias[0] && baja < dias[6]) obs.push(`Baja de la empresa el ${DIAS_LARGOS[dias.indexOf(baja)]} ${ddmm(baja)}`);
-  for (const m of ['B', 'V', 'P']) {
+  for (const m of ['B', 'V', 'P', 'N']) {
     const n = celdas.filter(x => x.tipo === m).length;
     if (n) obs.push(`${n} ${n === 1 ? 'día' : 'días'} de ${AUSENCIA[m]}`);
   }

@@ -25,7 +25,7 @@ const HORAS_DIA = 8;
 /** Por debajo de esto, no hay carta (Camilo, 25/11/2026: «2 horas»). */
 const MINIMO = 2;
 const r1 = n => Math.round(n * 10) / 10;
-const NO_SE_PIDE = new Set(['V', 'B', 'P']);
+const NO_SE_PIDE = new Set(['V', 'B', 'P', 'N']);   // N: paternidad o maternidad (db/325)
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 /** 'AAAA-MM-DD' → «5 de noviembre de 2026». */
@@ -72,6 +72,7 @@ function queFue(d, { justificadas = new Set(), situaciones = [] } = {}) {
   if (d.marca === 'V') return 'Vacaciones';
   if (d.marca === 'B') return 'Baja médica';
   if (d.marca === 'P') return 'Permiso';
+  if (d.marca === 'N') return 'Baja por paternidad o maternidad';
   if (d.situacion) {
     const s = situaciones.find(x => x.desde <= d.dia && (!x.hasta || x.hasta >= d.dia));
     if (!s) return 'En una situación de su ficha (suspensión…)';

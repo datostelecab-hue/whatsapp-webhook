@@ -889,6 +889,22 @@ async function permisosEntre(id, codigo, desde, hasta, excluirId = null) {
 }
 
 /**
+ * Los tramos de una situación de una persona que tocan unas fechas (la baja por
+ * paternidad o maternidad, db/325). `excluirId`: el que se está cambiando.
+ * → [{ id, desde, hasta }] en 'AAAA-MM-DD'
+ */
+async function tramosEntre(id, estado, desde, hasta, excluirId = null) {
+  const r = await db.consulta(
+    `SELECT h.id::text AS id, to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta
+       FROM conductor_estado_hist h
+      WHERE h.conductor_id = $1 AND h.estado = $2
+        AND h.desde <= $4::date AND COALESCE(h.hasta, h.desde) >= $3::date
+        AND ($5::bigint IS NULL OR h.id <> $5::bigint)
+      ORDER BY h.desde`, [id, estado, desde, hasta, excluirId]);
+  return r.rows;
+}
+
+/**
  * El tipo de un permiso, comprobado contra el catálogo. Solo vale en un
  * permiso; vacío u 'OTRO' = ninguno de los del convenio (NULL). Los asuntos
  * propios (db/225) llevan el suyo sin preguntarlo: es lo que son.
@@ -976,7 +992,9 @@ async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipo
   }
   // Una baja encima de unas vacaciones (db/292): la baja manda, como al añadirla.
   // Antes, `reemplazar` las recortaba sin decir nada (y perdía lo de después).
-  const conSolapes = estado === 'baja_medica' && await haySolapes();
+  // La baja por paternidad o maternidad (db/325), igual: el art. 21 del convenio
+  // da derecho a coger después las vacaciones que coincidan con ella.
+  const conSolapes = (estado === 'baja_medica' || estado === 'nacimiento') && await haySolapes();
   return conLibraDias(() => db.transaccion(async cli => {
     const solapes = conSolapes
       ? await recortarVacaciones(cli, id, desde || new Date().toISOString().slice(0, 10), previsto) : [];
@@ -1108,7 +1126,7 @@ async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipo
   // vacaciones que pisa se recortan (o se parten) y los días quedan apuntados
   // para que RR. HH. decida si vuelven al saldo. Sin la migración, como antes:
   // el aviso de qué estorba.
-  const vacPisadas = estado === 'baja_medica' && await haySolapes()
+  const vacPisadas = (estado === 'baja_medica' || estado === 'nacimiento') && await haySolapes()
     ? pisa.filter(x => x.estado === 'vacaciones') : [];
   const estorban = pisa.filter(x => x.es_ausencia && !vacPisadas.includes(x));
   if (estorban.length) {
@@ -2524,7 +2542,7 @@ module.exports = {
   crearPersona,
   listar, ficha, resumen, catalogos, boltLibres, faltantesDe,
   CAMPOS, camposDe, GENERADAS,
-  crear, actualizar, cambiarSituacion, anadirAusencia, editarAusencia, borrarAusencia, situacionDe, ausenciaDe, tiposPermiso, catalogoPermisos, permisosEntre,
+  crear, actualizar, cambiarSituacion, anadirAusencia, editarAusencia, borrarAusencia, situacionDe, ausenciaDe, tiposPermiso, catalogoPermisos, permisosEntre, tramosEntre,
   cambiarTurno, guardarLibranza,
   enlazarBolt, soltarBolt, primerDiaDeCuenta, guardarTelefono,
   darDeAlta, darDeBaja, doblePlaza,

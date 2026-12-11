@@ -184,6 +184,37 @@ test/fie.test.js
   - 1 que empieza antes en el ERP (10/09, contra el 22/10 del FIE) y se corta;
   - 1 alta nueva.
 
+## La baja por paternidad o maternidad (11/12/2026, db/325)
+
+Camilo: «Hay que crear un nuevo estado llamado baja por paternidad o maternidad». Es la situación `nacimiento` («Baja por paternidad o maternidad»). Hasta ese día se apuntaba como «Permiso retribuido» o como «Baja médica», y no es ninguna de las dos: no es una IT ni un permiso del convenio, y la paga la Seguridad Social.
+
+**Lo que da la ley.** Es el permiso por nacimiento y cuidado del menor del **art. 48.4 del Estatuto de los Trabajadores**. Desde el **Real Decreto-ley 42/2026**, de 24 de noviembre (BOE del 25/11/2026, en vigor el 26/11/2026), son **20 semanas por progenitor**:
+
+| Tramo | Semanas | Cuándo |
+|---|---|---|
+| Obligatorias | 6 | ininterrumpidas, justo después del parto, a jornada completa |
+| Flexibles | 11 | hasta que el niño cumple 12 meses; la madre biológica puede adelantar hasta 4 antes del parto |
+| Cuidado del menor | 3 | hasta que el niño cumple 8 años |
+
+- En familias **monoparentales**, 34 semanas (6 + 22 + 6).
+- Para los nacidos **antes del 26/11/2026** eran 19 semanas (Real Decreto-ley 9/2025): 6 + 11 + 2. La semana nueva se puede pedir desde el 01/03/2027.
+- Es individual e intransferible, y la paga la Seguridad Social al 100 %.
+- El real decreto-ley tiene que convalidarlo el Congreso en 30 días. Si no lo convalidara, volverían a ser 19 semanas.
+- **El convenio VTC de Madrid** (BOCM 24/08/2024) **no lo amplía**: no da días propios por nacimiento. Solo dice que interrumpe el periodo de prueba (art. 10) y que las vacaciones que coincidan con él se cogen después, aunque haya acabado el año (art. 21). La lactancia sí es suya (art. 22.i y k): una hora al día hasta los 9 meses, o media hora menos de jornada, o 16 días laborables seguidos al acabar la baja.
+
+**Lo que eligió Camilo:**
+- **No suma horas** en la nómina ni en «Tu nómina hasta hoy» del portal: la paga la Seguridad Social. Esos días salen del objetivo del mes y del tope del salario, como los días sin contrato (ver [[Nominas#La baja por paternidad o maternidad (11/12/2026, db/325)]]).
+- **Sí genera vacaciones**: cada día, como uno trabajado, con el tope de 1,85 al mes ([[Vacaciones]]).
+- **Libera la plaza**, como las vacaciones: en el planificador su coche sale como hueco que cubrir, con su grupo «Planificado pero de PATERNIDAD o MATERNIDAD» y, al acabar, «Vuelve de paternidad o maternidad».
+- **Las seis que ya estaban apuntadas** con otra situación pasan a esta con la migración (fichas 23, 322, 99 y 317). Ver la cabecera de `db/325`.
+
+**Cómo se ve.**
+- En la Bitácora es una **«N»**, en rosa (`--tc-nac`). No es una falta, no baja la media y ese día no se piden horas debidas.
+- En el convenio (`/convenio`) resta de la jornada con su asiento `BIRTH_CHILDCARE`, que no lo paga la empresa ni es absentismo.
+- Unas vacaciones que pisa se recortan y quedan para que RR. HH. decida, igual que con una baja médica (db/292).
+
+**Se pone desde la Plantilla** («Cambiar situación» o «Añadir ausencia»), con su fecha de vuelta. No lleva llave propia. Si con ella la persona pasa de las semanas que da la ley en los 12 meses que acaban con este tramo, **pide un motivo**, como los permisos del convenio. El ERP no sabe cuándo nació el niño, así que cuenta 20 semanas si el tramo empieza desde el 26/11/2026 y 19 si empieza antes. El motivo queda en el tramo: una familia monoparental, un parto múltiple, un prematuro… (`permisosConvenio.revisarNacimiento`).
+
 ## Lo que falta (segunda parte del módulo 1)
 
 - Lo retroactivo **con la nómina ya cerrada**: un FIE que cambia una baja de un mes ya pagado no rehace esa nómina; habría que proponer la corrección en la siguiente (va con el módulo 4).

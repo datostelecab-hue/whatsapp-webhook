@@ -403,9 +403,9 @@ function calcularFila(c, diasDelMes, cfg, mesTrabajo, anoTrabajo, ventana = null
   const diasDesde = diasDelMes - primerDia + 1;                    // del arranque a fin de mes
 
   // El objetivo sale de SU jornada (40 h → 172, 32 h → 137,6) y se prorratea
-  // por la parte del mes que estuvo de alta.
+  // por la parte del mes que estuvo de alta, sin sus días de baja por paternidad
+  // o maternidad (abajo, `hsTgt`, con las ausencias).
   const jornada = jornadaDe(c.jornada);
-  const hsTgt = objetivoDe(jornada, cfg) * (diasDesde / diasDelMes);
 
   // ── Las J ────────────────────────────────────────────────────────────────
   // Solo las de su ventana: una J anterior a su alta no cubre un objetivo que
@@ -435,6 +435,12 @@ function calcularFila(c, diasDelMes, cfg, mesTrabajo, anoTrabajo, ventana = null
   // La baja médica de los días en que le tocaba trabajar (regla 7, desde el 26/11/2026).
   const diasBaja = (c.bajaDias || []).filter(enSuVentana).length;
   const horasBaja = diasBaja * (cfg.horasDiaBaja || 0);
+  // LA BAJA POR PATERNIDAD O MATERNIDAD (db/325, 11/12/2026, Camilo: «Cero
+  // horas»): la paga la Seguridad Social, no la empresa. No suma horas, y esos
+  // días tampoco se le exigen: salen del objetivo, como los días en que no
+  // estaba de alta. Sin esto saldrían como horas no justificadas.
+  const diasNacimiento = (c.nacDias || []).filter(enSuVentana).length;
+  const hsTgt = objetivoDe(jornada, cfg) * (Math.max(0, diasDesde - diasNacimiento) / diasDelMes);
 
   // LA DIFERENCIA SE MIDE CON LAS J, LAS VACACIONES, LOS PERMISOS Y LA BAJA
   // DENTRO. Un dia justificado o de vacaciones cuenta con las horas que se le
@@ -507,6 +513,8 @@ function calcularFila(c, diasDelMes, cfg, mesTrabajo, anoTrabajo, ventana = null
     horasPermiso: r2(horasPermiso),
     diasBaja,
     horasBaja: r2(horasBaja),
+    // Los de paternidad o maternidad: ni horas ni objetivo (db/325).
+    diasNacimiento,
     horasObjetivo: r2(hsTgt),
     deltaHoras: r2(delta),
     utilPct: c.utilPct != null ? r2(c.utilPct) : null,
@@ -616,7 +624,8 @@ const soloDias = {
   ausencias(a, dias, diaDe = iso => Number(String(iso).slice(8, 10))) {
     if (!dias) return a;
     const dentro = iso => dias.has(diaDe(String(iso)));
-    return { vacaciones: a.vacaciones.filter(dentro), permiso: a.permiso.filter(dentro), baja: (a.baja || []).filter(dentro) };
+    return { vacaciones: a.vacaciones.filter(dentro), permiso: a.permiso.filter(dentro), baja: (a.baja || []).filter(dentro),
+      nacimiento: (a.nacimiento || []).filter(dentro) };
   },
 };
 
@@ -724,6 +733,7 @@ async function calcular(mesNom, anoNom, opciones = {}) {
       vacDias: a.vacaciones,
       permDias: a.permiso,
       bajaDias: a.baja || [],
+      nacDias: a.nacimiento || [],
       nocturnasH: h ? h.nocSeg / 3600 : 0,
       nocEsperaH: h ? (h.nocEsperaSeg || 0) / 3600 : 0,
       utilPct: efectivos > 0 ? (h.viajeSeg / efectivos) * 100 : null,
@@ -881,7 +891,10 @@ function filaBase(p, cfg, v) {
   const jornada = jornadaDe(p.jornada);
   const ini = p.alta && p.alta > v.desde ? p.alta : v.desde;
   const finContrato = p.baja && p.baja < v.cierre ? p.baja : v.cierre;
-  const diasContrato = finContrato >= ini ? diasEntre(ini, finContrato) : 0;
+  // Los días de baja por paternidad o maternidad (db/325) no los paga la
+  // empresa: el tope del salario es el de los demás días de contrato.
+  const diasNacimiento = (p.nacimiento || []).filter(iso => iso >= ini && iso <= finContrato).length;
+  const diasContrato = finContrato >= ini ? Math.max(0, diasEntre(ini, finContrato) - diasNacimiento) : 0;
   const finAhora = p.baja && p.baja < v.hasta ? p.baja : v.hasta;
   const dentro = iso => iso >= ini && iso <= finAhora;
 
@@ -911,6 +924,7 @@ function filaBase(p, cfg, v) {
     diasVacaciones, horasVacaciones: r2(horasVacaciones),
     diasPermiso, horasPermiso: r2(horasPermiso),
     diasBajaMedica, horasBajaMedica: r2(horasBajaMedica),
+    diasNacimiento,
     horasBase: r2(horasBase),
     importe: r2(importe),
     tope: r2(tope),
@@ -929,13 +943,14 @@ function filaBase(p, cfg, v) {
  * de todos y el simulador del portal: así no pueden contar distinto.
  */
 function entradaDeBase(f = {}, h = null, j = null, a = null) {
-  const aus = a || { vacaciones: [], permiso: [], baja: [] };
+  const aus = a || { vacaciones: [], permiso: [], baja: [], nacimiento: [] };
   const efectivos = h ? h.viajeSeg + h.esperaSeg : 0;
   return {
     jornada: f.jornada, alta: f.alta || '', baja: f.baja || '',
     horas: h ? h.horasSeg / 3600 : 0, viajeH: h ? h.viajeSeg / 3600 : 0, esperaH: h ? h.esperaSeg / 3600 : 0,
     utilPct: efectivos > 0 ? (h.viajeSeg / efectivos) * 100 : null,
     jFechas: j ? j.fechas : new Map(), vacaciones: aus.vacaciones, permiso: aus.permiso, bajaMedica: aus.baja || [],
+    nacimiento: aus.nacimiento || [],
   };
 }
 
@@ -1208,7 +1223,7 @@ async function mesesDeTrabajo(cid, persona, tramos, cfg) {
  */
 const SUMABLES = ['horas', 'horasViaje', 'horasEspera', 'horasEsperaQuitadas', 'horasJustificadas',
   'diasJustificados', 'jSinHoras', 'diasVacaciones', 'horasVacaciones', 'diasPermiso',
-  'horasPermiso', 'diasBaja', 'horasBaja', 'nocturnasHoras', 'nocturnasHorasQuitadas', 'propinas', 'peajes', 'nocturnas', 'neto',
+  'horasPermiso', 'diasBaja', 'horasBaja', 'diasNacimiento', 'nocturnasHoras', 'nocturnasHorasQuitadas', 'propinas', 'peajes', 'nocturnas', 'neto',
   'mboFAS', 'mboHsExt', 'compensacion', 'diasExtra', 'total'];
 function unirFilas(filas) {
   if (!filas.length) return null;
@@ -1317,7 +1332,7 @@ async function diaADia(cid, desde, hasta, fila, persona, cfg) {
     repo.justificantesDelMes(desde, hasta, { conductorId: cid, enVentana: true }),
     repo.ausenciasDelPeriodo(desde, hasta, { conductorId: cid }),
   ]);
-  const a = aus.get(cid) || { vacaciones: [], permiso: [], baja: [] };
+  const a = aus.get(cid) || { vacaciones: [], permiso: [], baja: [], nacimiento: [] };
   const baja = a.baja || [];
   const h = horas.get(cid) || { dias: new Map() };
   const j = jus.get(cid) || { aprobados: [], horas: new Map(), pendientesDias: [] };
@@ -1347,6 +1362,8 @@ async function diaADia(cid, desde, hasta, fila, persona, cfg) {
       vacaciones: a.vacaciones.includes(fecha), permiso: a.permiso.includes(fecha),
       // La baja médica de un día en que le tocaba trabajar (8 h, desde el 26/11/2026).
       bajaMedica: baja.includes(fecha),
+      // La baja por paternidad o maternidad (db/325): ni horas ni objetivo.
+      nacimiento: (a.nacimiento || []).includes(fecha),
       horasVacPerm: d < primerDia || (persona.baja && fecha > persona.baja) ? 0
         : baja.includes(fecha) ? (cfg.horasDiaBaja || 0)
         : a.permiso.includes(fecha) ? cfg.horasMetaDia
@@ -1496,7 +1513,7 @@ async function simuladorDe(conductorId, { hoy = hoyMadrid() } = {}) {
   const sumaVariables = r2(variables.horasExtra + variables.fas + variables.nocturnidad + variables.propinas + variables.peajes);
   return {
     periodo: { desde: p.desde, hasta: p.hasta, hastaHoy: hasta, pago: p.pago },
-    base: { importe: b.importe, tope: b.tope, base: b.base, llegaAlTope: b.llegaAlTope },
+    base: { importe: b.importe, tope: b.tope, base: b.base, llegaAlTope: b.llegaAlTope, diasNacimiento: b.diasNacimiento },
     variables, sumaVariables,
     total: r2(b.base + sumaVariables),
   };

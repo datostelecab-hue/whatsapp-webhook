@@ -46,6 +46,12 @@ Camilo, con la paternidad de **HAMID OUAHHAJ** (ficha 23: dos permisos retribuid
 - En la ficha, el mes a mes tiene una columna **«Permiso»**, y el resumen de lo que genera dice cuántos días de permiso.
 - **Hamid**: 125 días de permiso cuentan (8 de enero también trabajó y cuentan una vez); de enero a abril llega al tope cada mes. Lo generado pasa de 10,00 a 17,90 y su saldo, de −3,00 a 4,90 (17/11/2026). Les sube también, un poco, a las otras 8 personas con permisos este año.
 
+## La baja por paternidad o maternidad genera (11/12/2026, db/325)
+
+Camilo: «Sí, generan». Cada día de la situación `nacimiento` genera como uno trabajado, con el tope del mes, igual que la baja médica y el permiso retribuido. Es también lo que dice la ley (art. 38.3 ET). No gasta vacaciones. En la ficha sale en «Asuntos propios, permisos, paternidad, libranzas y suspensiones» y, si la tiene, en su columna de la tabla mes a mes.
+
+Las paternidades que estaban como permiso o baja médica (fichas 23, 322, 99 y 317) dan el **mismo saldo** al pasarlas: ya generaban igual. Comprobado con la copia del 11/12: ficha 23, 18,66 generadas; ficha 99, 11,01. Ver [[Ausencias#La baja por paternidad o maternidad (11/12/2026, db/325)]].
+
 ## 0,084 por día con un tope de 1,85 al mes (12/11/2026)
 
 Camilo: *«0,084 Dias generan por dia laborable completado. Con un maximo de 1.85 dias al mes, el límite no tiene en cuenta los días festivos trabajados»*. Y lo que lo cierra (eligió él):

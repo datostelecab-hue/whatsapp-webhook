@@ -28,6 +28,7 @@ const TONO = {
   B: { bg: 'FFEDE9FE', fg: 'FF5B21B6' },
   V: { bg: 'FFCCFBF1', fg: 'FF115E59' },
   P: { bg: 'FFFEF3C7', fg: 'FF92400E' },
+  N: { bg: 'FFFCE7F3', fg: 'FF9D174D' },     // paternidad o maternidad (db/325)
   L: { bg: 'FFF3F4F6', fg: 'FF6B7280' },
   fuera: { bg: 'FFF9FAFB', fg: 'FFB0B5BD' },
   futuro: { bg: 'FFF9FAFB', fg: 'FFB0B5BD' },
@@ -35,7 +36,7 @@ const TONO = {
   no: { bg: 'FFFEE2E2', fg: 'FF991B1B' },
   curso: { bg: 'FFF3F4F6', fg: 'FF4B5563' },
 };
-const NOMBRE_MARCA = { B: 'Baja médica', V: 'Vacaciones', P: 'Permiso', L: 'Libranza' };
+const NOMBRE_MARCA = { B: 'Baja médica', V: 'Vacaciones', P: 'Permiso', N: 'Paternidad o maternidad', L: 'Libranza' };
 
 /** Lo que se escribe en la celda de un día, su color y su nota. */
 function pintarDia(x) {
@@ -49,7 +50,7 @@ function pintarDia(x) {
         : `J aprobada: ${h1(x.j.horas)} h${x.bolt ? ` + ${h1(x.bolt)} h en BOLT` : ''} = ${h1(x.horas)} h.`;
       return { valor: x.horas, num: true, tono: pend ? TONO.Jp : TONO.J, nota: nota + (x.j.obs ? `\n${x.j.obs}` : '') };
     }
-    case 'B': case 'V': case 'P': case 'L':
+    case 'B': case 'V': case 'P': case 'N': case 'L':
       return {
         valor: x.tipo, tono: TONO[x.tipo],
         nota: `${NOMBRE_MARCA[x.tipo]}: no suma horas.${x.bolt ? ` (En BOLT hizo ${h1(x.bolt)} h ese día.)` : ''}`,

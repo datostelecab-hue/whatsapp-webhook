@@ -13,7 +13,9 @@ const pruebas = require('../../services/repo/fichaDePruebas');
 // 'baja_medica' (06/11/2026): sus días generan vacaciones, como uno trabajado
 // (si no se sabe qué libraría, 5/7 de día: vacaciones.service BAJA_SIN_PLAZA).
 // 'libranza_excepcional' (db/279, 24/11/2026): se enseña en la ficha y no toca el saldo.
-const ESTADOS = ['vacaciones', 'permiso', 'asuntos_propios', 'suspendido', 'suspension_permiso', 'baja_medica', 'libranza_excepcional'];
+// 'nacimiento' (db/325, 11/12/2026): la baja por paternidad o maternidad; cada
+// día genera vacaciones, como la baja médica.
+const ESTADOS = ['vacaciones', 'permiso', 'asuntos_propios', 'suspendido', 'suspension_permiso', 'baja_medica', 'libranza_excepcional', 'nacimiento'];
 
 /**
  * Quien tiene el contrato abierto (o una persona, con `id`). Solo plantilla
@@ -346,7 +348,7 @@ async function fueraEntre(conductorId, desde, hasta) {
        JOIN conductor c ON c.id = h.conductor_id AND c.empleo_vigente AND NOT c.es_centinela
        LEFT JOIN cat_estado_conductor ce ON ce.codigo = h.estado
       WHERE h.conductor_id <> $1
-        AND h.estado IN ('vacaciones', 'baja_medica', 'permiso', 'asuntos_propios', 'libranza_excepcional')
+        AND h.estado IN ('vacaciones', 'baja_medica', 'permiso', 'asuntos_propios', 'libranza_excepcional', 'nacimiento')
         AND h.desde <= $3::date AND COALESCE(h.hasta, 'infinity'::date) >= $2::date
       ORDER BY de_los_suyos DESC, h.desde, nombre`, [conductorId, desde, hasta]);
   return r.rows;

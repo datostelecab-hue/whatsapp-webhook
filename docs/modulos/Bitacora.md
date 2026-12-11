@@ -49,7 +49,7 @@ Lo que cuenta es el **tiempo efectivo** del núcleo de [[Flota viva]]: los tramo
 | Marca | Origen |
 |---|---|
 | un número | horas efectivas de `fv_tramo`, recortadas por la jornada |
-| **V / B / P** | `conductor_estado_hist` + `cat_estado_conductor.marca_bitacora` |
+| **V / B / P / N** | `conductor_estado_hist` + `cat_estado_conductor.marca_bitacora`. La **N** es la baja por paternidad o maternidad (db/325, 11/12/2026): una ausencia que no baja la media, en rosa (`--tc-nac`) |
 | **J** | un justificante vivo (`anulado_at IS NULL`), con sus horas y su nota |
 | **L** | asignado a plaza pero sin cubrir ese día (`f_cobertura`), o puesto a mano |
 

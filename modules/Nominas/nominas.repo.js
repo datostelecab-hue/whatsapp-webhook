@@ -543,6 +543,9 @@ async function sinSellarEnBitacora(desdeIso, hastaIso, ids) {
  * entra: `suspendido` y `suspension_permiso` (no se pagan) ni la baja médica
  * (la paga la mutua). Los ASUNTOS PROPIOS (db/225, 29/10/2026) cuentan como un
  * día de permiso retribuido, que es lo que eran hasta tener su situación.
+ * La BAJA POR PATERNIDAD O MATERNIDAD (db/325, 11/12/2026) sale aparte, en
+ * `nacimiento`: no suma horas (la paga la Seguridad Social), pero esos días se
+ * quitan del objetivo del mes y del tope del salario (nominas.service).
  */
 // LA BAJA MÉDICA CUENTA DESDE ESTE DÍA (11/12/2026, Camilo: «los días de baja
 // médica cuentan como 8 horas»), el primero del periodo que cobra en la nómina de
@@ -592,7 +595,7 @@ async function ausenciasDelPeriodo(desdeIso, hastaIso, { conductorId = null } = 
          CROSS JOIN LATERAL generate_series(GREATEST(h.desde, $1::date),
                                             LEAST(COALESCE(h.hasta, $2::date), $2::date),
                                             interval '1 day') AS d (dia)
-        WHERE h.estado IN ('vacaciones', 'permiso', 'asuntos_propios', 'baja_medica')
+        WHERE h.estado IN ('vacaciones', 'permiso', 'asuntos_propios', 'baja_medica', 'nacimiento')
           AND (h.estado <> 'baja_medica' OR d.dia >= $4::date)
           AND h.desde <= $2::date AND (h.hasta IS NULL OR h.hasta >= $1::date)
           AND ($3::bigint IS NULL OR h.conductor_id = $3::bigint)
@@ -605,9 +608,10 @@ async function ausenciasDelPeriodo(desdeIso, hastaIso, { conductorId = null } = 
   const out = new Map();
   for (const x of r.rows) {
     const cid = Number(x.conductor_id);
-    if (!out.has(cid)) out.set(cid, { vacaciones: [], permiso: [], baja: [] });
+    if (!out.has(cid)) out.set(cid, { vacaciones: [], permiso: [], baja: [], nacimiento: [] });
     // Asuntos propios (db/225): un día de permiso retribuido, como cuando lo era.
-    out.get(cid)[x.estado === 'vacaciones' ? 'vacaciones' : x.estado === 'baja_medica' ? 'baja' : 'permiso'].push(x.dia);
+    out.get(cid)[x.estado === 'vacaciones' ? 'vacaciones' : x.estado === 'baja_medica' ? 'baja'
+      : x.estado === 'nacimiento' ? 'nacimiento' : 'permiso'].push(x.dia);
   }
   return out;
 }

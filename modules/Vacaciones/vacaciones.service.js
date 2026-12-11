@@ -29,8 +29,10 @@
 //               igual que la baja: un día de 8 h con el tope del mes (17/11/2026,
 //               Camilo, con la paternidad de HAMID OUAHHAJ: «esos días todos
 //               cuentan como 8 horas, con el límite de 1,85 días al mes»; y para
-//               todos los permisos, no solo los suyos). Cada día cuenta una vez.
-//               Las vacaciones no generan.
+//               todos los permisos, no solo los suyos). Y CADA DÍA DE BAJA POR
+//               PATERNIDAD O MATERNIDAD (db/325, 11/12/2026, Camilo: «Sí,
+//               generan»; es lo que dice la ley, art. 38.3 ET), igual. Cada día
+//               cuenta una vez. Las vacaciones no generan.
 //               Hasta entonces eran 0,0821 por DÍA NATURAL (con libranzas,
 //               bajas, vacaciones y permisos, y sin las suspensiones).
 //               Quien entró antes de 2026 empieza el 01/01/2026
@@ -173,13 +175,13 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   const mesDe = dia => {
     const m = dia.slice(0, 7);
     if (!porMes.has(m)) {
-      porMes.set(m, { mes: m, laborados: 0, justificados: 0, bajas: 0, bajasSupuestas: 0, permisos: 0, cortos: 0, segundos: 0,
+      porMes.set(m, { mes: m, laborados: 0, justificados: 0, bajas: 0, bajasSupuestas: 0, permisos: 0, nacimientos: 0, cortos: 0, segundos: 0,
         festivos: 0, disfrutadas: 0 });
     }
     return porMes.get(m);
   };
   for (let m = inicio.slice(0, 7); m <= hoy.slice(0, 7); m = mesSiguiente(m)) mesDe(m + '-01');
-  const vacaciones = [], permisos = [], suspensiones = [], asuntos = [], libranzasExc = [];
+  const vacaciones = [], permisos = [], suspensiones = [], asuntos = [], libranzasExc = [], nacimientos = [];
   let disfrutadas = 0, programadas = 0, diasSuspension = 0, apUsados = 0, apProgramados = 0;
   // Los días de vacaciones de a…b que cuentan: los que le tocaba trabajar. Si
   // las vacaciones llevan sus dos días de libranza puestos a mano (db/233),
@@ -247,6 +249,11 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
     } else if (t.estado === 'permiso') {
       if (!pasado && !futuro) continue;
       permisos.push({ ...linea, tipo: t.tipo_permiso || '', dentro: pasado, programados: futuro });
+    } else if (t.estado === 'nacimiento') {
+      // BAJA POR PATERNIDAD O MATERNIDAD (db/325, 11/12/2026): no gasta
+      // vacaciones y cada día suyo las genera (abajo). Se enseña con lo demás.
+      if (!pasado && !futuro) continue;
+      nacimientos.push({ ...linea, dentro: pasado, programados: futuro });
     } else if (t.estado === 'libranza_excepcional') {
       // LIBRANZA EXCEPCIONAL (db/279, 24/11/2026): días de descanso que compensan
       // libranzas trabajadas. Ni gastan vacaciones ni las generan: se enseñan.
@@ -274,7 +281,8 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   //     que caía en su libranza no sumaba, y sin plaza cada día valía 5/7;
   //   · si no, estaba de PERMISO RETRIBUIDO (o de asuntos propios): igual que
   //     la baja, cada día como uno de 8 h (17/11/2026, Camilo: «esos días todos
-  //     cuentan como 8 horas, con el límite de 1,85 días al mes»).
+  //     cuentan como 8 horas, con el límite de 1,85 días al mes»);
+  //   · si no, estaba de BAJA POR PATERNIDAD O MATERNIDAD (db/325): igual.
   // (El mes a mes, `porMes`, está arriba.)
   const genera = new Map();      // día → 'trabajo' | 'justificado' | 'baja' | 'baja-supuesta'
   (laborados || new Map()).forEach((seg, dia) => {
@@ -286,7 +294,8 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
     if (dia >= inicio && dia <= hoy && !genera.has(dia)) genera.set(dia, 'justificado');
   });
   // La baja primero y luego los permisos: un día con las dos cosas, como baja.
-  for (const [estados, por] of [[['baja_medica'], 'baja'], [['permiso', 'asuntos_propios'], 'permiso']]) {
+  // (La paternidad no se pisa con nada: la base no deja dos ausencias a la vez.)
+  for (const [estados, por] of [[['baja_medica'], 'baja'], [['permiso', 'asuntos_propios'], 'permiso'], [['nacimiento'], 'nacimiento']]) {
     for (const t of tramos || []) {
       if (!estados.includes(t.estado)) continue;
       const a = t.desde > inicio ? t.desde : inicio, b = (t.hasta || FIN) < hoy ? t.hasta : hoy;
@@ -298,7 +307,8 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   genera.forEach((por, dia) => {
     const x = mesDe(dia);
     if (por === 'trabajo') x.laborados++; else if (por === 'justificado') x.justificados++;
-    else if (por === 'baja') x.bajas++; else if (por === 'permiso') x.permisos++; else x.bajasSupuestas++;
+    else if (por === 'baja') x.bajas++; else if (por === 'permiso') x.permisos++;
+    else if (por === 'nacimiento') x.nacimientos++; else x.bajasSupuestas++;
   });
   (laborados || new Map()).forEach((seg, dia) => {
     if (dia >= inicio && dia <= hoy && seg > 0 && !genera.has(dia)) mesDe(dia).cortos++;
@@ -307,18 +317,19 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   const diasLaborados = cuantos('trabajo'), diasJustificados = cuantos('justificado'), diasBaja = cuantos('baja');
   const diasBajaSupuestos = cuantos('baja-supuesta');
   const diasPermiso = cuantos('permiso');
+  const diasNacimiento = cuantos('nacimiento');
   // Los de baja sin saber qué libraría valen 5/7: el total puede llevar
   // decimales. Lo generado sale de los días SIN redondear (redondearlos antes de
   // multiplicar movía 0,01 lo generado); solo se redondea lo que se enseña.
   const valen = (enteros, supuestos) => enteros + supuestos * BAJA_SIN_PLAZA;
-  const crudo = valen(diasLaborados + diasJustificados + diasBaja + diasPermiso, diasBajaSupuestos);
+  const crudo = valen(diasLaborados + diasJustificados + diasBaja + diasPermiso + diasNacimiento, diasBajaSupuestos);
   const diasQueGeneran = r2(crudo);
   // EL TOPE ES POR MES (12/11/2026): cada mes genera TASA por día, como mucho
   // TOPE_MES. Lo generado es la suma de los meses (sin redondear por el camino).
   // Los festivos van aparte y no entran en el tope.
   const conTope = c => Math.min(TOPE_MES, TASA * c);
   const mesesOrden = [...porMes.values()].sort((a, b) => a.mes.localeCompare(b.mes));
-  const generadas = r2(mesesOrden.reduce((t, x) => t + conTope(valen(x.laborados + x.justificados + x.bajas + x.permisos, x.bajasSupuestas)), 0));
+  const generadas = r2(mesesOrden.reduce((t, x) => t + conTope(valen(x.laborados + x.justificados + x.bajas + x.permisos + x.nacimientos, x.bajasSupuestas)), 0));
 
   // Los festivos de su periodo. El de hoy aún no ha terminado.
   const lista = (festivos || []).filter(f => f.fecha >= inicio && f.fecha <= hoy).map(f => {
@@ -337,7 +348,7 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   // saldo al acabarlo (lo de los meses anteriores incluido).
   let acumulado = 0;
   const meses = mesesOrden.map(x => {
-    const c = valen(x.laborados + x.justificados + x.bajas + x.permisos, x.bajasSupuestas);
+    const c = valen(x.laborados + x.justificados + x.bajas + x.permisos + x.nacimientos, x.bajasSupuestas);
     const gen = conTope(c);
     acumulado += gen + x.festivos - x.disfrutadas;
     return { ...x, disfrutadas: r2(x.disfrutadas), generan: r2(c), sinTope: r2(TASA * c), generadas: r2(gen), tope: TASA * c > TOPE_MES, saldoFin: r2(acumulado) };
@@ -352,7 +363,7 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
   const apSaldo = apGenerados - apUsados;
   return {
     inicio, desdeElAlta: inicio === p.alta,
-    diasNaturales, diasSuspension, diasQueGeneran, diasLaborados, diasJustificados, diasBaja, diasBajaSupuestos, diasPermiso, generadas,
+    diasNaturales, diasSuspension, diasQueGeneran, diasLaborados, diasJustificados, diasBaja, diasBajaSupuestos, diasPermiso, diasNacimiento, generadas,
     festivosSuman, festivosSinDatos: lista.filter(f => f.estado === 'sin-datos').length,
     festivosPendientes: lista.filter(f => f.estado === 'pendiente' || f.estado === 'hoy').length,
     disfrutadas, saldo,
@@ -364,7 +375,7 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
       generados: apGenerados, usados: apUsados, programados: apProgramados,
       saldo: apSaldo, saldoTras: apSaldo - apProgramados,
     },
-    detalle: { festivos: lista, vacaciones, permisos, suspensiones, asuntos, libranzasExc, meses },
+    detalle: { festivos: lista, vacaciones, permisos, suspensiones, asuntos, libranzasExc, nacimientos, meses },
   };
 }
 

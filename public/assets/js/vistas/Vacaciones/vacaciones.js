@@ -300,18 +300,21 @@
           },
         },
         {
-          titulo: 'Asuntos propios, permisos, libranzas y suspensiones', icono: 'fa-file-signature',
+          titulo: 'Asuntos propios, permisos, paternidad, libranzas y suspensiones', icono: 'fa-file-signature',
           visible: d => d.detalle.asuntos.length > 0 || d.detalle.permisos.length > 0 || d.detalle.suspensiones.length > 0
-            || (d.detalle.libranzasExc || []).length > 0,
+            || (d.detalle.libranzasExc || []).length > 0 || (d.detalle.nacimientos || []).length > 0,
           tabla: {
             datos: d => d.detalle.asuntos.map(x => ({ ...x, clase: 'asuntos' }))
               .concat(d.detalle.permisos.map(x => ({ ...x, clase: 'permiso' })))
               .concat((d.detalle.libranzasExc || []).map(x => ({ ...x, clase: 'libranza' })))
+              // La baja por paternidad o maternidad (db/325): no resta y genera.
+              .concat((d.detalle.nacimientos || []).map(x => ({ ...x, clase: 'nacimiento' })))
               .concat(d.detalle.suspensiones.map(x => ({ ...x, clase: 'suspension' })))
               .sort((a, b) => b.desde.localeCompare(a.desde)),
             columnas: [
               { titulo: 'Qué', campo: 'clase', pinta: (v, x) => (v === 'asuntos' ? 'Asuntos propios'
                   : v === 'libranza' ? 'Libranza excepcional'
+                  : v === 'nacimiento' ? 'Baja por paternidad o maternidad'
                   : v === 'permiso'
                   ? 'Permiso retribuido' + (x.tipo ? `<span class="block text-[11px] text-telecab-muted">${esc(x.tipo)}</span>` : '')
                   : (x.estado === 'suspension_permiso' ? 'Suspensión por retirada del permiso' : 'Suspensión')) },
@@ -323,6 +326,7 @@
                     (x.programados ? `${x.usados ? '<br>' : ''}<span class="text-telecab-muted">${x.programados} programado(s)</span>` : '')
                   : v === 'permiso' ? '<span class="text-telecab-muted" title="Los permisos retribuidos no tocan las vacaciones.">No resta</span>'
                   : v === 'libranza' ? '<span class="text-telecab-muted" title="Descanso que compensa libranzas trabajadas: no toca las vacaciones.">No resta</span>'
+                  : v === 'nacimiento' ? '<span class="text-telecab-muted" title="No gasta vacaciones, y cada día genera como uno trabajado (con el tope del mes).">No resta · genera</span>'
                   : `${x.sinGenerar} día(s) de vacaciones sin generar`) },
               { titulo: 'Motivo', campo: 'motivo', pinta: v => (v ? `<span class="text-sm text-telecab-muted">${esc(v)}</span>` : DASH) },
             ],
@@ -605,6 +609,7 @@
     if (d.diasJustificados) partes.push(`${d.diasJustificados} justificado(s)`);
     if (d.diasBaja) partes.push(`${d.diasBaja} de baja médica`);
     if (d.diasPermiso) partes.push(`${d.diasPermiso} de permiso retribuido`);
+    if (d.diasNacimiento) partes.push(`${d.diasNacimiento} de baja por paternidad o maternidad`);
     // Del 06/11 al 12/11/2026 la baja sin plaza valía 5/7; ya no (cada día cuenta).
     if (d.diasBajaSupuestos) partes.push(`${d.diasBajaSupuestos} de baja sin plaza, a 5 de cada 7 (${num(d.diasBajaSupuestos * 5 / 7, 2)})`);
     const enTope = (d.detalle && d.detalle.meses || []).filter(m => m.tope).length;
@@ -624,8 +629,10 @@
     const meses = (d.detalle.meses || []).slice().reverse();
     const nota = R.sinHistorico || (d.reglas && d.reglas.sinHistorico)
       ? `<p class="text-sm text-telecab-warn mt-3">Falta aplicar la migración db/231: los días de antes del ${f(R.nucleoDesde || '2026-07-01')} todavía no cuentan.</p>`
-      : `<p class="text-xs text-telecab-muted mt-3">Generan los días que trabajó más de ${umbralL} h (viaje + espera de BOLT, por el día de la bitácora; antes del 01/07/2026, del historial de estados de BOLT), los que tienen una J aprobada y cada día de baja médica o de permiso retribuido (también los que libraría), a ${tasa} cada uno y como mucho ${tope} al mes. Las libranzas, las vacaciones y las ausencias sin justificar no. Los festivos van aparte. Lo de hoy y ayer suma cuando la bitácora cierra la jornada.</p>`;
+      : `<p class="text-xs text-telecab-muted mt-3">Generan los días que trabajó más de ${umbralL} h (viaje + espera de BOLT, por el día de la bitácora; antes del 01/07/2026, del historial de estados de BOLT), los que tienen una J aprobada y cada día de baja médica, de permiso retribuido o de baja por paternidad o maternidad (también los que libraría), a ${tasa} cada uno y como mucho ${tope} al mes. Las libranzas, las vacaciones y las ausencias sin justificar no. Los festivos van aparte. Lo de hoy y ayer suma cuando la bitácora cierra la jornada.</p>`;
     if (!meses.length) return `<div class="px-5 py-4"><p class="text-sm text-telecab-muted">Ningún día trabajado desde el ${f(d.inicio)}.</p>${nota}</div>`;
+    // La columna de la paternidad o maternidad (db/325), solo a quien la tiene.
+    const conNac = meses.some(m => m.nacimientos > 0);
     const fila = m => `
       <tr class="border-t border-telecab-border/60">
         <td class="py-2 pr-3 whitespace-nowrap">${MESES[Number(m.mes.slice(5)) - 1]} ${m.mes.slice(0, 4)}</td>
@@ -633,6 +640,7 @@
         <td class="py-2 px-3 text-right tabular-nums">${m.justificados || '—'}</td>
         <td class="py-2 px-3 text-right tabular-nums">${bajasMes(m)}</td>
         <td class="py-2 px-3 text-right tabular-nums">${m.permisos || '—'}</td>
+        ${conNac ? `<td class="py-2 px-3 text-right tabular-nums">${m.nacimientos || '—'}</td>` : ''}
         <td class="py-2 px-3 text-right tabular-nums text-telecab-muted">${m.cortos || '—'}</td>
         <td class="py-2 px-3 text-right tabular-nums whitespace-nowrap">${horasTxt(m.segundos)}</td>
         <td class="py-2 pl-3 text-right tabular-nums whitespace-nowrap"${m.tope ? ` title="Daría ${num(m.sinTope, 2)}: se queda en el tope de ${tope} al mes"` : ''}>+ ${num(m.generadas, 2)}${m.tope ? '<span class="block text-[11px] text-telecab-muted">en el tope</span>' : ''}</td>
@@ -647,6 +655,7 @@
               <th class="text-right font-medium pb-1 px-3" title="Días con una J aprobada (y sin llegar a ${umbralL} h).">Justificados</th>
               <th class="text-right font-medium pb-1 px-3" title="Días de baja médica: cuentan todos, también los que habría librado (cada B vale un día de 8 h).">Baja médica</th>
               <th class="text-right font-medium pb-1 px-3" title="Días de permiso retribuido (también los de asuntos propios): cuentan todos, como un día de 8 h.">Permiso</th>
+              ${conNac ? '<th class="text-right font-medium pb-1 px-3" title="Días de baja por paternidad o maternidad: cuentan todos, como un día de 8 h.">Paternidad / maternidad</th>' : ''}
               <th class="text-right font-medium pb-1 px-3" title="Días que trabajó, pero no más de ${umbralL} h, y sin J: no suman.">${umbralL} h o menos</th>
               <th class="text-right font-medium pb-1 px-3">Horas del mes</th>
               <th class="text-right font-medium pb-1 pl-3">Generadas</th>
