@@ -34,7 +34,7 @@
       <div class="nomina-total"><dt>Total</dt><dd><%= f.euros(nm.total) %></dd></div>
     </dl>
     <p class="suave peq">Lo que llevas generado del <%= f.corta(nm.periodo.desde) %> a hoy, antes de impuestos y Seguridad Social. Se cobra en la nómina de <%= p.cobro %>; la definitiva la hace la gestoría.</p>
-    <p class="suave peq">«Por tus horas» cuenta tus horas en BOLT (con la espera ajustada al <%= n.exigida %> %), las justificadas aprobadas, las vacaciones, los permisos y los días de baja médica en que te tocaba trabajar<%= nm.base.llegaAlTope ? '. Ya has llegado a tu salario base: lo que hagas de más se paga como horas extra cuando pases del objetivo del mes.' : ', hasta tu salario base.' %></p>
+    <p class="suave peq">«Por tus horas» cuenta tus horas en BOLT, las justificadas aprobadas, las vacaciones, los permisos y los días de baja médica en que te tocaba trabajar<%= nm.base.llegaAlTope ? '. Ya has llegado a tu salario base: lo que hagas de más se paga como horas extra cuando pases del objetivo del mes.' : ', hasta tu salario base.' %></p>
     <p class="suave peq">Las horas extra llegan al pasar del objetivo de horas del mes, y la participación en la facturación al pasar tu objetivo de facturación (abajo). Se cobra la mayor de las dos; la otra queda a cero.</p>
   </div>
 </section>
