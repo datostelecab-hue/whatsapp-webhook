@@ -99,9 +99,9 @@ async function ponerAlDia(sede, flota, pedidos) {
   if (!filas.length) return salida;
   const col = k => filas.map(x => x[k]);
   const desde = Math.min(...col('creado')), hasta = Math.max(...col('creado'));
-  // EFECTIVO de una fila: (precio − descuento + reserva) si es en efectivo y terminado.
-  const EF = a => `CASE WHEN ${a}.metodo_pago = 'cash' AND ${a}.estado = 'finished'
-                        THEN COALESCE(${a}.precio, 0) - COALESCE(${a}.dto_efectivo, 0) + COALESCE(${a}.tarifa_reserva, 0) ELSE 0 END`;
+  // EFECTIVO de una fila: la fórmula de Recaudación (services/repo/efectivoBolt.js),
+  // también lo que resta un pedido que canceló el pasajero.
+  const EF = a => require('./efectivoBolt').efectivoDe(a);
   const r = await db.consulta(
     `WITH x AS (
        SELECT * FROM unnest($1::text[], $2::bigint[], $3::text[], $4::bigint[], $5::numeric[], $6::numeric[], $7::numeric[],

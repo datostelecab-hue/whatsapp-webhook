@@ -182,3 +182,28 @@ test('Madrid: dos cuentas de la misma persona se suman en su ficha; una sin enla
   // Barcelona no ve nada de esto: cada sede, sus informes.
   assert.equal((await barcelona.quincenasParaInforme()).find(q => q.mes === 11 && q.quincena === 2).informe, null);
 }));
+
+// ── La fórmula, la de Bolt Fleet (11/12/2026, services/repo/efectivoBolt.js) ──
+
+test('la fórmula: por la hora de FIN, y el descuento de lo que canceló el pasajero resta', () => conBase(async ({ consulta }) => {
+  await cuenta(consulta, U(1), { nombre: 'Ana Prueba', empresa: 329430 });
+  const pedido = (estado, creado, fin, precio, dto) => consulta(
+    `INSERT INTO sede_bolt_order (sede, company_id, order_ref, driver_uuid, estado, creado_ts, finalizado_ts, metodo_pago, precio, dto_efectivo)
+     VALUES ('barcelona', 329430, $1, $2, $3, $4::timestamptz, $5::timestamptz, 'cash', $6, $7)`,
+    ['p' + (++idPedido), U(1), estado, creado, fin, precio, dto]);
+  // Pedido el 15/11 a las 23:50, terminado el 16 a las 00:20: es de la SEGUNDA quincena.
+  await pedido('finished', '2026-11-15 23:50+01', '2026-11-16 00:20+01', 30, 0);
+  // Uno normal de la segunda quincena.
+  await pedido('finished', '2026-11-20 10:00+01', '2026-11-20 10:30+01', 20, 2);
+  // El pasajero canceló y se le cobró la tasa por la app: le resta 8,59 € al conductor.
+  await pedido('client_cancelled', '2026-11-21 09:00+01', null, 0, 8.59);
+  // Un pedido que no aceptó el conductor, con un descuento colgado: no cuenta.
+  await pedido('driver_did_not_respond', '2026-11-22 09:00+01', null, 25, 1.7);
+  const q1 = await barcelona.efectivoBolt({ anio: 2026, mes: 11, quincena: 1 });
+  const q2 = await barcelona.efectivoBolt({ anio: 2026, mes: 11, quincena: 2 });
+  assert.equal((q1.find(x => x.boltUuid === U(1)) || { importe: 0 }).importe, 0, 'el de las 23:50 del 15 no es de la primera');
+  const ana = q2.find(x => x.boltUuid === U(1));
+  assert.equal(ana.importe, 39.41, '30 + (20 − 2) − 8,59');
+  assert.equal(ana.viajes, 2, 'solo cuentan como viajes los terminados');
+}));
+

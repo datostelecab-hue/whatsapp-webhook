@@ -69,7 +69,10 @@ Cada pedido trae su método de pago y su precio desglosado, así que el efectivo
 
 ```
 Σ (ride_price − cash_discount + booking_fee)   de los pedidos 'cash' 'finished'
+− Σ cash_discount                              de los pedidos 'cash' que canceló el pasajero
 ```
+
+Los terminados cuentan **por el día de su hora de fin** y los cancelados por el del pedido. Es la fórmula del informe de Bolt Fleet desde el 11/12/2026; antes eran solo los terminados y por la hora del pedido. Ver la sección «La fórmula, la de Bolt Fleet» más abajo y `services/repo/efectivoBolt.js`, que también usa la relectura.
 
 Comprobado contra el Excel que llevaban a mano en la quincena 1–15 de agosto: los 8 conductores mirados, **al céntimo**.
 
@@ -108,6 +111,21 @@ Las reglas:
 - `recaudacion_informe` guarda cada subida: sede, quincena, fichero, quién y cuándo, el total y el que había, y en `detalle` por cuenta el bruto en efectivo, el descuento y el efectivo recaudado. **Sin correos ni teléfonos**: del CSV solo se leen esas columnas.
 - **«¿Cuadra?»** compara una quincena cerrada con su informe, no con la fórmula. La ficha marca esas quincenas con la etiqueta «Bolt Fleet».
 - «Por fechas» (Barcelona) sigue siendo la fórmula: es una consulta sobre los viajes, no sobre los cierres.
+
+### La fórmula, la de Bolt Fleet (11/12/2026)
+
+Antes de preguntar a BOLT, se hizo una comprobación exhaustiva: Barcelona del 1/11 al 10/12 y Madrid del 1/10 al 10/12. Se cruzaron el informe, el historial de viajes de la plataforma y la API, persona a persona y quincena a quincena (Scripts de análisis/recaudacion-bolt-fleet).
+
+- **La base del ERP = la API = la plataforma**, viaje a viaje: 4.786 de 4.794 y 11.006 de 11.007.
+- **El descuento del informe** incluye el `cash_discount` de los pedidos que **canceló el pasajero** (o en los que no se presentó). Es la tasa que se le cobra por la app: 8,59 € en Barcelona y 5 € en Madrid. Cuadra 66 de 66 y 124 de 124.
+- **El informe cuenta cada viaje cuando su tarifa queda final.** La hora de fin del ERP cae el mismo día en 6.680 de 6.685 viajes terminados.
+
+Con eso la fórmula del ERP cuadra al céntimo en 39 de 66 filas en Barcelona (antes 35) y en 95 de 124 en Madrid (antes 94). La desviación total baja de 160,55 € a 54,33 € y de 138,08 € a 66,78 €.
+
+**Lo que queda no es del ERP.** En algunas personas, BOLT cuenta como efectivo algo menos que la suma de los precios, y lo mismo de más en «pagos en la app». Ningún campo de la API dice por qué: ni `in_app_discount`, ni `price_review_reason`, ni `commission`. Está preguntado a BOLT. Por eso la quincena terminada se cierra con el informe.
+
+> [!warning] «Recalcular desde BOLT» rehace TODAS las quincenas desde el corte con la fórmula nueva
+> Las que no estén cerradas con el informe pueden moverse unos euros (la pantalla enseña qué cambió). El cron solo toca las dos últimas.
 
 `GET /recaudacion/api/cierre/bolt` enseña lo que dice BOLT **ahora mismo sin congelar nada**: es la vista previa de lo que haría "calcular", para mirar antes de tocar. Y hay además cierre manual conductor a conductor, ajuste con motivo, e importación del cierre pegando el Excel entero.
 

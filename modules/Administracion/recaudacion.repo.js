@@ -17,6 +17,11 @@
 // precio desglosado, así que el efectivo de una quincena es:
 //
 //     Σ (ride_price − cash_discount + booking_fee)  de los pedidos 'cash' 'finished'
+//     − Σ cash_discount                            de los 'cash' que canceló el pasajero
+//
+// los terminados por el día de su hora de FIN (desde el 11/12/2026: es como cuenta
+// el informe de Bolt Fleet; ver services/repo/efectivoBolt.js). Y al terminar la
+// quincena, la deuda es la del propio informe (db/324, importarInforme).
 //
 // Comprobado contra el Excel que llevaban a mano en la quincena 1–15 de agosto:
 // los 8 conductores mirados, al céntimo. Aun así la cifra se CONGELA en
@@ -26,6 +31,8 @@
 
 const dbModulo = require('../../services/db');
 const sedeFicha = require('../../services/repo/sedeFicha');
+// La fórmula del efectivo, la misma que la relectura de pedidos (11/12/2026).
+const EF = require('../../services/repo/efectivoBolt');
 
 // Los billetes y monedas del recibo, de mayor a menor. En CÉNTIMOS: con euros
 // en coma flotante, 0.1 + 0.2 no da 0.3 y el recibo no cuadraría con su total.
@@ -1050,19 +1057,24 @@ function crear(cfg) {
     // cobraron en efectivo sin estar enlazadas con nadie de la plantilla, y esas
     // eran justo las que se perdían en silencio. Cada una trae su conductor si lo
     // tiene, y si no, su nombre de BOLT.
+    // LA FÓRMULA, LA DE BOLT FLEET (11/12/2026, services/repo/efectivoBolt.js):
+    // los terminados en efectivo por el día de su hora de FIN (el informe cuenta
+    // por la tarifa final) y, restando, el descuento de los pedidos que canceló el
+    // pasajero. La ventana por `creado_ts` (dos días antes) es solo para que la
+    // consulta use el índice: un viaje acaba como mucho horas después de pedirse.
     const r = await db.consulta(
       `SELECT o.driver_uuid::text AS uuid, e.conductor_id, e.externo_nombre,
-              count(*)::int AS viajes,
-              sum(COALESCE(o.precio, 0) - COALESCE(o.dto_efectivo, 0)
-                  + COALESCE(o.tarifa_reserva, 0))::numeric(12,2) AS efectivo
+              count(*) FILTER (WHERE o.estado = 'finished')::int AS viajes,
+              sum(${EF.efectivoDe('o')})::numeric(12,2) AS efectivo
          FROM ${ORDENES.tabla} o
          LEFT JOIN conductor_externo e ON e.sistema = 'bolt' AND e.externo_id = o.driver_uuid::text
-        WHERE o.metodo_pago = 'cash'
-          AND o.estado = 'finished'
-          AND (o.creado_ts AT TIME ZONE 'Europe/Madrid')::date BETWEEN $1::date AND $2::date
+        WHERE ${EF.cuentaDe('o')}
+          AND o.creado_ts >= ($1::date - 2)::timestamp AT TIME ZONE 'Europe/Madrid'
+          AND o.creado_ts <  ($2::date + 1)::timestamp AT TIME ZONE 'Europe/Madrid'
+          AND ${EF.diaDe('o')} BETWEEN $1::date AND $2::date
           ${ORDENES.filtro}
         GROUP BY 1, 2, 3
-        HAVING sum(COALESCE(o.precio, 0) - COALESCE(o.dto_efectivo, 0) + COALESCE(o.tarifa_reserva, 0)) > 0`,
+        HAVING sum(${EF.efectivoDe('o')}) > 0`,
       [desde, hasta]);
 
     // Varias cuentas del mismo conductor se suman en una sola línea suya.

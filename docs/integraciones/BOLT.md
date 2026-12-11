@@ -72,7 +72,8 @@ El dinero de una orden viene en `order_price`, y se aterriza en `bolt_order` (`s
 
 - `net_earnings` → **neto**. Es lo que se reparte por conductor, por día y por turno en el BI.
 - `tip` → propina, `toll_fee` → peaje. Van aparte: no son facturación.
-- `ride_price`, `cash_discount`, `booking_fee` → el desglose. Con ellos se calcula la **recaudación en efectivo**, que es la deuda del conductor con la empresa: Σ (`ride_price` − `cash_discount` + `booking_fee`) de los pedidos con `payment_method` en efectivo y estado `finished`.
+- `ride_price`, `cash_discount`, `booking_fee` → el desglose. Con ellos se calcula la **recaudación en efectivo**, que es la deuda del conductor con la empresa: Σ (`ride_price` − `cash_discount` + `booking_fee`) de los pedidos con `payment_method` en efectivo y estado `finished`, **menos el `cash_discount` de los que canceló el pasajero** (`client_cancelled`, `client_did_not_show`), los terminados por su hora de fin (11/12/2026, `services/repo/efectivoBolt.js`).
+- `order_price` trae además `commission`, `cancellation_fee` e `in_app_discount`, y el pedido trae `price_review_reason` (p. ej. `long_active_order`, `driver_set_client_underpaid`, `driver_set_client_did_not_pay`). El ERP no los guarda. Comprobado el 11/12/2026: ninguno explica la parte del bruto en efectivo que Bolt Fleet cuenta como pagada en la app (ver [[Administracion#La fórmula, la de Bolt Fleet (11/12/2026)]]).
 
 > [!warning] Cancelado no es cero
 > En los pedidos cancelados BOLT manda **todo el precio a NULL**. Se guarda NULL y no cero, porque "no cobró" y "cobró cero" no son lo mismo y confundirlos falsea cualquier media.
