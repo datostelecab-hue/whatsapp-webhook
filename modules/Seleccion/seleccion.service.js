@@ -226,7 +226,8 @@ async function fichaPDFDeConductor(conductorId, opciones, quien) {
  * localidad «MADRID», 1.442,14 €). La de Barcelona, lo que eligió Camilo: como
  * sus fichas en Word nuevas, SIN centro de trabajo, la localidad y la provincia
  * de la persona, y 1.500 € brutos al mes con 40 h (la parte proporcional con
- * menos horas: 1.200 € con 32).
+ * menos horas: 1.200 € con 32). Y la EMPRESA, «TIBUS S.A» (11/12/2026, Camilo:
+ * «solo Barcelona, en Madrid es Luxury»).
  */
 const SALARIO_40_BARCELONA = 1500;
 function fijosDe(datos) {
@@ -234,6 +235,7 @@ function fijosDe(datos) {
   const horas = Number(String(datos.jornada || '40').replace(/\D/g, '')) || 40;
   const euros = (SALARIO_40_BARCELONA * Math.min(horas, 40)) / 40;
   return {
+    empresa: 'TIBUS S.A',
     centro: '',
     localidad: datos.persona_localidad || '',
     provincia: datos.persona_provincia || '',
