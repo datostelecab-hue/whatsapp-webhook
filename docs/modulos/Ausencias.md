@@ -143,7 +143,9 @@ test/fie.test.js
 ```
 
 - **Cómo llega**: la gestoría se lo manda a Diana cada día y ella lo **reenvía a datos@telecab.es**, el buzón de los repostajes.
-  - **Cada hora** (`rrhh.fie`) se leen ahí, en solo lectura, los correos «FICHERO FIE …» con su Excel, de INBOX y Spam: desde el 27/09 la primera vez, y luego desde diez días antes del último fichero.
+  - **Cada hora** (`rrhh.fie`) se leen ahí, en solo lectura, los correos con **«FIE» como palabra en el asunto** y su Excel, de INBOX y Spam: desde el 27/09 la primera vez, y luego desde diez días antes del último fichero.
+  - **11/12/2026:** el FIE del 09/12 llegó directo de la gestoría con el asunto «FIE» a secas, y el filtro de entonces (solo «FICHERO FIE») lo dejó pasar: hubo que subirlo a mano. Desde ahora vale cualquier asunto con FIE como palabra (`esCorreoFie`). El nombre del Excel también cambió: «FICHERO+FIE+1 - 2026-12-09T101337.212.xlsx». Su fecha ya se lee de las dos formas (antes salía la del último registro, el 08/12).
+  - La tarea deja apuntado en `tarea_programada_vez.resultado` cuántos correos y ficheros leyó, cuántos eran nuevos y qué aplicó. Antes salía «_sin_guardar» y no se veía si leía algo.
   - El lector del buzón (`correo.leerCorreos`) ya baja también los adjuntos (`adjuntos`).
   - Cada fichero entra una vez, por su huella (`fichero_importado` tipo 'fie', con el original). Uno vacío es un día sin novedades.
   - También se puede subir a mano («Subir un FIE»).

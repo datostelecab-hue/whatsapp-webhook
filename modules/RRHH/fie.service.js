@@ -344,12 +344,27 @@ async function automatico() {
 }
 
 // ── LEER EL FICHERO ─────────────────────────────────────────────────────────
-/** La fecha del fichero: la de su nombre («… 27-11-2026.xlsx») o, si no, la última de sus registros. */
+/**
+ * La fecha del fichero: la de su nombre o, si no, la última de sus registros. El
+ * nombre la trae de dos formas: «FICHERO FIE TIBUS LUXURY 27-11-2026.xlsx» o, desde
+ * el 09/12/2026, «FICHERO+FIE+1 - 2026-12-09T101337.212.xlsx».
+ */
 function fechaDelFichero(nombre, procesos) {
-  const m = /(\d{2})-(\d{2})-(\d{4})/.exec(String(nombre || ''));
+  const s = String(nombre || '');
+  const m = /(\d{2})-(\d{2})-(\d{4})/.exec(s);
   if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  const iso = /(20\d{2})-(\d{2})-(\d{2})/.exec(s);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
   return procesos.map(p => p.registro).filter(Boolean).sort().pop() || calendario.hoy();
 }
+
+/**
+ * ¿Es un correo del FIE? Por el asunto, con «FIE» como palabra. Hasta el 04/12/2026
+ * llegaba como «FICHERO FIE 04-12-2026» (o reenviado, «Fwd: FICHERO FIE …»); el
+ * 09/12 la gestoría lo mandó directamente con el asunto «FIE» a secas, y el filtro
+ * de antes (/FICHERO\s+FIE/) lo dejó pasar: hubo que subirlo a mano.
+ */
+const esCorreoFie = asunto => /(^|[^A-Za-zÁÉÍÓÚáéíóúÑñ])F\.?\s?I\.?\s?E\.?([^A-Za-zÁÉÍÓÚáéíóúÑñ]|$)/i.test(String(asunto || ''));
 
 /**
  * IMPORTAR UN FIE: si ya entró, nada. → { ya } | { ficheroId, procesos, nuevos, cambian }
@@ -390,8 +405,9 @@ async function subir({ base64, nombre } = {}, quien = {}) {
 }
 
 /**
- * EL BUZÓN: los correos «FICHERO FIE …» de datos@telecab.es con su Excel, desde
- * diez días antes del último leído (o desde el 27/09 la primera vez). Solo lectura.
+ * EL BUZÓN: los correos del FIE (con «FIE» en el asunto, ver esCorreoFie) de
+ * datos@telecab.es con su Excel, desde diez días antes del último leído (o desde
+ * el 27/09 la primera vez). Solo lectura.
  */
 async function leerBuzon() {
   if (!await repo.hayTabla()) return { sinTabla: true };
@@ -401,7 +417,7 @@ async function leerBuzon() {
   const desde = ultimo && ultimo > DESDE ? calendario.sumarDias(ultimo, -10) : DESDE;
   const leido = await require('../../services/correo').leerCorreos({
     user: cred.user, pass: cred.pass, host: cred.host, carpetas: ['INBOX', 'Spam'], desde: new Date(`${desde}T00:00:00Z`),
-    elegir: s => /FICHERO\s+FIE/i.test(s.asunto || ''),
+    elegir: s => esCorreoFie(s.asunto),
     adjuntos: a => /\.xlsx?$/i.test(a.nombre || ''),
   });
   const r = { correos: leido.correos.length, nuevos: 0, repetidos: 0, errores: [] };
@@ -442,8 +458,15 @@ tareasProgramadas.registrar({
     if (require('../../services/modoPruebas').ACTIVO) return { saltado: 'modo pruebas' };
     const leido = await leerBuzon().catch(e => ({ error: e.message }));
     const aplicado = await aplicar().catch(e => ({ error: e.message }));
-    return { leido, aplicado };
+    // PLANO, para que quede guardado (el resultado de una tarea solo guarda números,
+    // sí/no y textos cortos: anidado salía «_sin_guardar» y no se veía si leía algo).
+    return {
+      correos: leido.correos || 0, nuevos: leido.nuevos || 0, repetidos: leido.repetidos || 0,
+      erroresLectura: (leido.errores || []).length, errorBuzon: leido.error ? String(leido.error).slice(0, 120) : null,
+      aplicados: aplicado.aplicados || 0, alDia: aplicado.alDia || 0, sinFicha: aplicado.sinFicha || 0, erroresAplicar: aplicado.errores || 0,
+      saltado: aplicado.saltado || (aplicado.error ? String(aplicado.error).slice(0, 120) : null),
+    };
   },
 });
 
-module.exports = { vista, paraBajas, aplicar, importar, subir, leerBuzon, leerAhora, planear, texto, fechaDelFichero, DESDE };
+module.exports = { vista, paraBajas, aplicar, importar, subir, leerBuzon, leerAhora, planear, texto, fechaDelFichero, esCorreoFie, DESDE };

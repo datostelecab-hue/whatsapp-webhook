@@ -48,6 +48,18 @@ test('el FIE leído: el documento sin su primer dígito, las fechas y lo anulado
   assert.equal(fie.fecha('20261125'), '2026-11-25');
   assert.equal(fie.fecha(''), null);
   assert.equal(srv.fechaDelFichero('FICHERO FIE TIBUS LUXURY 27-11-2026.xlsx', []), '2026-11-27');
+  // Como llegó el 09/12/2026, directo de la gestoría.
+  assert.equal(srv.fechaDelFichero('FICHERO+FIE+1 - 2026-12-09T101337.212.xlsx', []), '2026-12-09');
+  assert.equal(srv.fechaDelFichero('Copia de FICHERO+FIE+1 - 2026-12-09T101337.212.xlsx', []), '2026-12-09');
+});
+
+test('qué correos son del FIE: «FIE» como palabra en el asunto', () => {
+  for (const s of ['FIE', 'FICHERO FIE 04-12-2026', 'Fwd: FICHERO FIE 27-11-2026', 'RV: FIE', 'Fichero F.I.E.', 'fie 10/12']) {
+    assert.equal(srv.esCorreoFie(s), true, s);
+  }
+  for (const s of ['', 'Adjuntamos los datos del repostaje realizado el día 11/12', 'Nóminas noviembre', 'FIESTA de Navidad', 'Certificado FIEL']) {
+    assert.equal(srv.esCorreoFie(s), false, s);
+  }
 });
 
 /** Un FIE de mentira con la forma del de verdad (dos filas de cabecera). */
