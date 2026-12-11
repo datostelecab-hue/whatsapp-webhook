@@ -14,8 +14,15 @@
 'use strict';
 
 const db = require('../../services/db');
+const { opcionalesDe } = require('../Seleccion/exigencia.repo');
 
 const SEDE = 'barcelona';
+// Lo que la sede no exige (en Barcelona, el certificado de delitos sexuales,
+// 11/12/2026) no le falta a quien tiene la ficha en ella: la misma regla que
+// la ficha de alta y el paso a propia (Seleccion/exigencia.repo). $1 es la
+// sede y $2 su lista de tipos que no exige.
+const NO_EXIGIDOS = `NOT (f.tipo = ANY($2::text[])
+      AND EXISTS (SELECT 1 FROM conductor cs WHERE cs.id = f.conductor_id AND cs.sede = $1))`;
 const HOY = `(now() AT TIME ZONE 'Europe/Madrid')::date`;
 // El nombre que se ve: el de BOLT si lo hay (como en Madrid: «el nombre no
 // identifica»), y si no, «Apellidos, Nombre».
@@ -91,10 +98,12 @@ async function lista(sede = SEDE) {
              WHERE p.desde <= ${HOY} AND (p.hasta IS NULL OR p.hasta >= ${HOY})
              GROUP BY 1),
           -- Los papeles obligatorios que le faltan: la definición de siempre
-          -- (v_documento_falta_persona), que vale para cualquier persona.
+          -- (v_documento_falta_persona), que vale para cualquier persona,
+          -- menos los que la sede de su ficha no exige (NO_EXIGIDOS).
           docs AS (
             SELECT f.conductor_id, array_agg(f.etiqueta ORDER BY f.etiqueta) AS faltan
               FROM v_documento_falta_persona f WHERE f.conductor_id IN (SELECT id FROM gente)
+               AND ${NO_EXIGIDOS}
              GROUP BY 1)
      SELECT c.id, ${NOMBRE} AS nombre, ${NOMBRE_LEGAL} AS nombre_legal, c.sede AS sede_ficha, c.dni_nie,
             t.e164 AS telefono,
@@ -126,7 +135,7 @@ async function lista(sede = SEDE) {
        LEFT JOIN nplazas np ON np.conductor_id = c.id
        LEFT JOIN docs d ON d.conductor_id = c.id
        LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
-      ORDER BY (k.id IS NOT NULL AND (k.baja IS NULL OR k.baja >= ${HOY})) DESC, ${NOMBRE}`, [sede]);
+      ORDER BY (k.id IS NOT NULL AND (k.baja IS NULL OR k.baja >= ${HOY})) DESC, ${NOMBRE}`, [sede, opcionalesDe(sede)]);
   return r.rows;
 }
 
@@ -338,10 +347,11 @@ async function fichasPorDni(dni, sede = SEDE) {
   return r.rows;
 }
 
-/** Los papeles obligatorios que le faltan a una persona (la misma vista que la lista). */
-async function docsQueFaltan(id) {
+/** Los papeles obligatorios que le faltan a una persona (la misma vista y la misma regla que la lista). */
+async function docsQueFaltan(id, sede = SEDE) {
   const r = await db.consulta(
-    `SELECT f.etiqueta FROM v_documento_falta_persona f WHERE f.conductor_id = $1 ORDER BY f.etiqueta`, [Number(id)]);
+    `SELECT f.etiqueta FROM v_documento_falta_persona f
+      WHERE f.conductor_id = $3 AND ${NO_EXIGIDOS} ORDER BY f.etiqueta`, [sede, opcionalesDe(sede), Number(id)]);
   return r.rows.map(x => x.etiqueta);
 }
 

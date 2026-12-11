@@ -508,7 +508,9 @@ Camilo: *«prosigamos con todas las fichas, ¿ya están hechas para recibir dato
   - dos plazas a la vez;
   - DNI;
   - a la plantilla propia, el nombre de la Seguridad Social y el correo;
-  - los papeles obligatorios (`v_documento_falta_persona`).
+  - los papeles obligatorios (`v_documento_falta_persona`), menos el **certificado de delitos sexuales**, que en Barcelona es opcional (11/12/2026).
+
+  **El certificado de delitos sexuales es opcional en Barcelona** (Camilo, 11/12/2026: *«Lo de delitos sexuales en Barcelona es opcional. No lo ponga obligatorio»*). Se sigue pidiendo y subiendo, pero a quien tiene la ficha en Barcelona no le falta en ningún sitio: ni en la lista, ni en su ficha, ni en la ficha de alta, ni al pasar a RRHH desde Selección, ni al pasar a propia. Si lo tiene, va adjunto a la ficha de alta. En Madrid sigue siendo obligatorio. La regla vive en un solo sitio, `Seleccion/exigencia.repo` (`OPCIONALES_DE_SEDE`), y es de la sede de la FICHA (`conductor.sede`).
 
   El legajo no se pide, porque la gestoría de Barcelona aún no está en el ERP. A quien ya no está no se le exige nada. Se ve en tres sitios:
   - en la lista: la columna «Ficha», la tarjeta «fichas con huecos» y el filtro «Ficha»;

@@ -25,6 +25,7 @@ const cand = require('./candidaturas.service');
 // Por la PUERTA del módulo de Documentos, nunca por su repositorio.
 const docs = require('../Documentos/documentos.service');
 const { generarFichaPDF } = require('../../services/fichaAlta');
+const { opcionalEn } = require('./exigencia.repo');
 const { geocodificar, geocodificarEstructurado } = require('../../services/geocoding');
 
 /**
@@ -77,7 +78,10 @@ function faltaParaLaFicha(datos, ficha) {
   const vacio = v => !String(v == null ? '' : v).trim();
   const faltan = CAMPOS_FICHA.filter(([k]) => vacio(datos[k])).map(([, etq]) => etq);
   const puestos = new Set((ficha.documentos || []).filter(x => x.vigente).map(x => x.tipo));
-  DOCUMENTOS.filter(d => !d.opcional && !puestos.has(d.tipo))
+  // Lo que la sede de la persona no exige tampoco falta aquí: en Barcelona, el
+  // de delitos sexuales (exigencia.repo, 11/12/2026). Si lo tiene, va adjunto.
+  const sede = datos.sede || 'madrid';
+  DOCUMENTOS.filter(d => !d.opcional && !opcionalEn(sede, d.tipo) && !puestos.has(d.tipo))
     .forEach(d => faltan.push('Documento: ' + d.label));
   return faltan;
 }

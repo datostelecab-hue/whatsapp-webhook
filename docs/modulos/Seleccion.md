@@ -98,6 +98,8 @@ Se suben de tres maneras, y las tres acaban en el mismo sitio: desde el explorad
 
 **No se piden fechas al subir.** Eran dos fechas tecleadas por papel con la imagen delante, y por eso salían mal: en un alta real el carné decía 12/12/2024 donde el papel ponía 12/02/2024. Quien quiera el aviso de caducidad puede ponerla después desde la ficha.
 
+En **Barcelona**, el **certificado de delitos sexuales** se pide pero no es obligatorio (11/12/2026): ni para la ficha de alta ni para pasar a RRHH o a propia. Lo decide la sede de la ficha, con `exigencia.repo.OPCIONALES_DE_SEDE`; en Madrid sigue siendo obligatorio.
+
 El **reverso** del DNI y del carné se piden pero no son obligatorios (`db/139`): el frente lleva lo que la gestoría necesita, y la cara de atrás a veces no se consigue. La **Tarjeta VTC** dejó de ser obligatoria (`db/138`) por un motivo más tonto: el sistema bloqueaba el alta por un papel que él mismo no ofrecía subir en ninguna pantalla.
 
 Los documentos van colgados del `conductor_id`, no de la candidatura: quien se cae del proceso y vuelve seis meses después **no tiene que traer otra vez el DNI**. Los bytes van a Drive por la puerta de [[Documentos]]; lo que queda en la base es el índice con su tipo y su caducidad.

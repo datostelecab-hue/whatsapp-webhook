@@ -21,6 +21,20 @@
 
 const db = require('../../services/db');
 
+// LO QUE UNA SEDE NO EXIGE (11/12/2026). Camilo: «Lo de delitos sexuales en
+// Barcelona es opcional. No lo ponga obligatorio». Se sigue pidiendo, con su
+// línea y su hueco para subirlo; lo que cambia es que en Barcelona no falta.
+// Vale para TODO lo que mira papeles allí: la ficha de alta, lo que le falta a
+// cada ficha de la Plantilla, el paso a RRHH en Selección y el paso a propia.
+// Madrid sigue exigiéndolo (cat_tipo_documento.obligatorio).
+const OPCIONALES_DE_SEDE = { barcelona: ['penales'] };
+
+/** Los tipos de documento que esta sede no exige (lista vacía si los exige todos). */
+const opcionalesDe = sede => OPCIONALES_DE_SEDE[sede] || [];
+
+/** Si este tipo de documento es opcional en esta sede. */
+const opcionalEn = (sede, tipo) => opcionalesDe(sede).includes(tipo);
+
 const CAMPOS = {
   propia: [
     ['nombre', 'Nombre'], ['apellidos', 'Apellidos'], ['dni_nie', 'DNI/NIE'],
@@ -56,16 +70,18 @@ async function faltaPara(conductorId, via = 'propia') {
   // hay cuenta de BOLT que abrir, que es para lo que se crea la ficha.
   if (!c.telefonos) faltan.push('Teléfono');
 
-  // Los documentos previos al alta que exija esta vía.
+  // Los documentos previos al alta que exija esta vía, menos los que su sede no
+  // exige. Sin la columna sede (antes de db/319) todos son de Madrid.
   const columna = via === 'ett' ? 'td.obligatorio_ett' : 'td.obligatorio';
   const docs = await db.consulta(
     `SELECT d.etiqueta
        FROM v_documento_falta_persona d
        JOIN cat_tipo_documento td ON td.codigo = d.tipo
       WHERE d.conductor_id = $1 AND td.previo_alta AND ${columna}
-      ORDER BY td.orden`, [c.id]);
+        AND NOT (d.tipo = ANY($2::text[]))
+      ORDER BY td.orden`, [c.id, opcionalesDe(c.sede || 'madrid')]);
 
   return [...faltan, ...docs.rows.map(d => 'Documento: ' + d.etiqueta)];
 }
 
-module.exports = { CAMPOS, faltaPara };
+module.exports = { CAMPOS, faltaPara, opcionalesDe, opcionalEn };

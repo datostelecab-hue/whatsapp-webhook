@@ -119,7 +119,7 @@ distintos:
 |---|---|---|---|
 | `dni` / `dni_reverso` | DNI o NIE, anverso / reverso | sí / no | sí / no |
 | `permiso` / `permiso_reverso` | permiso de conducir, anverso / reverso | sí / no | sí / no |
-| `penales` | certificado de delitos sexuales | sí | sí |
+| `penales` | certificado de delitos sexuales | sí (en Barcelona, no: `Seleccion/exigencia.repo`) | sí |
 | `cuenta` | certificado de cuenta | sí | no |
 | `vida_laboral` | vida laboral o certificado de la SS | sí | no |
 | `contrato` | contrato firmado | sí | no |

@@ -17,6 +17,7 @@ const assert = require('node:assert/strict');
 const svc = require('../modules/Barcelona/plantilla.service');
 const con = require('../modules/Conductores/conductores.repo');
 const drive = require('../services/drive');
+const seleccion = require('../modules/Seleccion/seleccion.service');
 
 // Una imagen de verdad (1×1 PNG): la ficha de alta mete los papeles en el PDF.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -49,7 +50,7 @@ async function deBarcelona(consulta, { nombre = 'Ana Bcn', dni = 'X1234567L', ti
 }
 
 /** Todo lo que piden la ficha de alta y el paso a propia: datos, teléfono, IBAN y papeles. */
-async function completar(consulta, id, q) {
+async function completar(consulta, id, q, { sinPenales = false } = {}) {
   await consulta(
     `UPDATE conductor SET apellidos = 'Pruebas Bcn', estado_civil = 'Soltera', fecha_nacimiento = '1990-05-04', sexo = 'Mujer',
             email = 'ana@ejemplo.test', nombre_ss = 'ANA PRUEBAS BCN', via_tipo = 'C', via_nombre = 'Inventada', via_numero = '1',
@@ -58,7 +59,7 @@ async function completar(consulta, id, q) {
       WHERE id = $1`, [id]);
   await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal, vigente_desde) VALUES ($1, '+34600000001', 'manual', true, CURRENT_DATE)`, [id]);
   await con.guardarIban(id, 'ES9121000418450200051332', q);
-  for (const tipo of ['dni', 'permiso', 'cuenta', 'vida_laboral', 'penales']) {
+  for (const tipo of ['dni', 'permiso', 'cuenta', 'vida_laboral', ...(sinPenales ? [] : ['penales'])]) {
     await svc.subirDocumento({ conductorId: id, tipo, nombre: `${tipo}.png`, mime: 'image/png', base64: PNG,
       ...(tipo === 'permiso' ? { fechaEmision: '2019-10-07', fechaCaduca: '2029-10-07' } : {}) }, q);
   }
@@ -190,6 +191,30 @@ test('pasar a propia: la ETT acaba la víspera, con el expediente entero, y no a
   assert.ok(Number(r.contratoId) !== contratoId);
   await assert.rejects(svc.aPropia(id, { desde: '2026-11-05' }, q), /ya es de plantilla propia/);
   assert.equal((await svc.ficha(id, q)).ficha.puede.aPropia, false);
+}));
+
+test('el certificado de delitos sexuales es opcional en Barcelona, y en Madrid se sigue exigiendo', t => conBase(async ({ consulta, fabrica }) => {
+  // Camilo, 11/12/2026: «Lo de delitos sexuales en Barcelona es opcional. No lo ponga obligatorio».
+  driveDeMentira(t);
+  const q = await rrhh(fabrica);
+  const DELITOS = 'Certificado de delitos sexuales';
+  const { id } = await deBarcelona(consulta, { tipo: 'ett', alta: '2026-09-01' });
+  await completar(consulta, id, q, { sinPenales: true });
+
+  const { filas } = await svc.lista(q);
+  assert.ok(!filas.find(f => Number(f.id) === id).faltan.some(x => x.includes(DELITOS)), 'la lista no lo da por que falta');
+  const { ficha } = await svc.ficha(id, q);
+  assert.ok(!ficha.faltan.some(x => x.includes(DELITOS)), 'su ficha tampoco');
+  assert.deepEqual(ficha.para_ficha_alta, [], 'la ficha de alta sale sin él');
+  assert.deepEqual(await seleccion.faltaPara(id, 'propia'), [], 'ni lo pide el paso a propia');
+  await svc.aPropia(id, { desde: '2026-11-01' }, q);
+  assert.ok((await svc.fichaDeAlta(id, {}, q)).docId);
+
+  // Madrid, igual que siempre.
+  const mad = Number((await consulta(`INSERT INTO conductor (nombre, sede) VALUES ('Mia Mad', 'madrid') RETURNING id`)).rows[0].id);
+  assert.ok((await seleccion.faltaPara(mad, 'propia')).includes('Documento: ' + DELITOS));
+  assert.ok(seleccion.faltaParaLaFicha({ sede: 'madrid' }, { documentos: [] }).includes('Documento: ' + DELITOS));
+  assert.ok(!seleccion.faltaParaLaFicha({ sede: 'barcelona' }, { documentos: [] }).includes('Documento: ' + DELITOS));
 }));
 
 test('el historial cuenta lo que se le ha cambiado: datos, contrato y papeles', t => conBase(async ({ consulta, fabrica }) => {
