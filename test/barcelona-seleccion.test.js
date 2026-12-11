@@ -218,9 +218,11 @@ test('la ETT de Barcelona: su tanda, su zona, su Excel; Madrid no la ve ni la ma
 
 // ── La ficha de alta ───────────────────────────────────────────────────────
 
-test('la ficha de alta de Barcelona: sin centro, la localidad de la persona y 1.500 € (proporcional con menos horas)', () => conBase(async ({ consulta, fabrica }) => {
+test('la ficha de alta de Barcelona: TIBUS S.A, sin centro, la localidad de la persona y 1.500 € (proporcional con menos horas)', () => conBase(async ({ consulta, fabrica }) => {
+  // La empresa, «TIBUS S.A» solo en Barcelona (11/12/2026): la de Madrid sigue siendo «TIBUS LUXURY».
   assert.deepEqual(seleccion._fijosDe({ sede: 'barcelona', persona_localidad: 'Badalona', persona_provincia: 'Barcelona' }),
-    { centro: '', localidad: 'Badalona', provincia: 'Barcelona', salario: '1.500,00' });
+    { empresa: 'TIBUS S.A', centro: '', localidad: 'Badalona', provincia: 'Barcelona', salario: '1.500,00' });
+  assert.equal(require('../services/fichaAlta').FIJOS.empresa, 'TIBUS LUXURY');
   assert.equal(seleccion._fijosDe({ sede: 'barcelona', jornada: '32 HORAS' }).salario, '1.200,00');
   assert.equal(seleccion._fijosDe({ sede: 'madrid' }), null, 'la de Madrid, la de siempre');
 
