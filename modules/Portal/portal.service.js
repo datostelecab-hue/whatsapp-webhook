@@ -263,6 +263,10 @@ async function semanas(persona) {
 //     de plantilla propia) y la nocturnidad la ve en horas: su plus se lo paga
 //     la agencia, con su tarifa.
 //   · SUS J, día a día, con su revisión (portal.repo.justificantesDe).
+//   · SU NÓMINA HASTA HOY (11/12/2026, Camilo: «un simulador de nómina (…) que
+//     ellos vean cuánto han generado hasta el momento (…) sin mostrar horas, solo
+//     euros»): nominas.simuladorDe, la nómina real de esa persona hasta hoy, en
+//     bruto. Solo plantilla propia.
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
   'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -280,11 +284,14 @@ async function mes(persona, hoy = hoyMadrid()) {
     repo.justificantesDe(persona.id, periodo.desde, hasta),
   ]);
   const ett = !c || c.tipo === 'ett';
+  // SU NÓMINA HASTA HOY (11/12/2026): la de la nómina real, en euros y sin horas.
+  // Solo plantilla propia: a la ETT la paga la agencia.
+  const nomina = ett ? null : await nominas.simuladorDe(persona.id, { hoy });
   const f = v.fila || {};
   const n = k => Number(f[k]) || 0;
   const jus = js.map(j => ({ ...j, area: AREA_J[j.tipo] || '' })).reverse();   // lo más nuevo arriba
   return {
-    ett, hoy,
+    ett, hoy, nomina,
     periodo: { desde: periodo.desde, hasta: periodo.hasta, hastaHoy: hasta, cobro: MESES[periodo.pago.mes - 1] },
     objetivo: ett ? null : await nominas.umbralFASDe(c.jornada),
     neto: n('neto'), propinas: n('propinas'), peajes: n('peajes'),

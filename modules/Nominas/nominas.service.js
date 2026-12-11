@@ -136,8 +136,12 @@
 //    las horas para alcanzar el target». Cada día de vacaciones suma
 //    8 × 0,73 = 5,84 h, y cada día de PERMISO RETRIBUIDO 8 h enteras. Entran en
 //    la diferencia igual que las J. Salen de los tramos de estado del conductor
-//    (los de Vacaciones); la suspensión, el permiso sin sueldo y la baja médica
-//    no suman.
+//    (los de Vacaciones); la suspensión y el permiso sin sueldo no suman.
+//
+//    LA BAJA MÉDICA SÍ, DESDE EL 26/11/2026 (11/12/2026, Camilo: «los días de
+//    baja médica cuentan como 8 horas»): 8 h (`horasDiaBaja`) por cada día de
+//    baja en que LE TOCABA TRABAJAR según el cuadrante; los de libranza, no.
+//    Antes del 26/11 (lo ya pagado) no suma. Ver nominas.repo.ausenciasDelPeriodo.
 //
 // 8. LA NÓMINA BASE (16/10/2026). La nómina de un mes = SALARIO BASE BRUTO +
 //    las variables de este fichero. La base va A MES CORRIENTE y con CORTE EL 26:
@@ -179,6 +183,7 @@ const DEFAULTS = {
                         // también lo que valía una J; ya no: cada J vale sus horas (regla 3).
   pctDiaVacaciones: 0.73,  // un día de vacaciones vale este tanto de un día (8 × 0,73 = 5,84 h):
                            // cuentan por día NATURAL, libranzas incluidas (regla 7)
+  horasDiaBaja: 8,      // lo que vale un día de BAJA MÉDICA en que le tocaba trabajar (regla 7, 11/12/2026)
   horasMetaMes40: 172,  // EL OBJETIVO DEL MES para una jornada de 40 h. El de
                         // cualquier otra jornada sale de aquí por regla de tres
                         // (32 h → 172 × 32/40 = 137,6), y se prorratea por los
@@ -218,6 +223,7 @@ const CONFIG_CAMPOS = [
   { key: 'sueldoBase32', label: 'Tope del salario base, 32 h (€)', usado: true },
   { key: 'horasMetaDia', label: 'Horas de un día de permiso retribuido', usado: true },
   { key: 'pctDiaVacaciones', label: 'Día de vacaciones: lo que vale de un día (0.73 = 73 %)', usado: true },
+  { key: 'horasDiaBaja', label: 'Horas de un día de baja médica en que le tocaba trabajar', usado: true },
   { key: 'horasMetaMes40', label: 'Objetivo del mes con jornada de 40 h', usado: true },
   { key: 'eurHoraExtra', label: '€ por hora extra', usado: true },
   { key: 'utilUmbral', label: 'Utilización con la que no se quitan horas (0.75 = 75 %)', usado: true },
@@ -426,11 +432,14 @@ function calcularFila(c, diasDelMes, cfg, mesTrabajo, anoTrabajo, ventana = null
   const diasPermiso = (c.permDias || []).filter(enSuVentana).length;
   const horasVacaciones = diasVacaciones * horasDiaVacaciones(cfg);
   const horasPermiso = diasPermiso * cfg.horasMetaDia;
+  // La baja médica de los días en que le tocaba trabajar (regla 7, desde el 26/11/2026).
+  const diasBaja = (c.bajaDias || []).filter(enSuVentana).length;
+  const horasBaja = diasBaja * (cfg.horasDiaBaja || 0);
 
-  // LA DIFERENCIA SE MIDE CON LAS J, LAS VACACIONES Y LOS PERMISOS DENTRO. Un
-  // dia justificado o de vacaciones cuenta con las horas que se le reconocen,
-  // asi que no le resta a nadie sus horas extra.
-  const horasComputadas = c.horas - horasEsperaQuitadas + horasJustificadas + horasVacaciones + horasPermiso;
+  // LA DIFERENCIA SE MIDE CON LAS J, LAS VACACIONES, LOS PERMISOS Y LA BAJA
+  // DENTRO. Un dia justificado o de vacaciones cuenta con las horas que se le
+  // reconocen, asi que no le resta a nadie sus horas extra.
+  const horasComputadas = c.horas - horasEsperaQuitadas + horasJustificadas + horasVacaciones + horasPermiso + horasBaja;
   const delta = horasComputadas - hsTgt;
 
   // Las dos caras de la misma cifra: lo que sobra es `delta`, y lo que falta es
@@ -496,6 +505,8 @@ function calcularFila(c, diasDelMes, cfg, mesTrabajo, anoTrabajo, ventana = null
     horasVacaciones: r2(horasVacaciones),
     diasPermiso,
     horasPermiso: r2(horasPermiso),
+    diasBaja,
+    horasBaja: r2(horasBaja),
     horasObjetivo: r2(hsTgt),
     deltaHoras: r2(delta),
     utilPct: c.utilPct != null ? r2(c.utilPct) : null,
@@ -605,7 +616,7 @@ const soloDias = {
   ausencias(a, dias, diaDe = iso => Number(String(iso).slice(8, 10))) {
     if (!dias) return a;
     const dentro = iso => dias.has(diaDe(String(iso)));
-    return { vacaciones: a.vacaciones.filter(dentro), permiso: a.permiso.filter(dentro) };
+    return { vacaciones: a.vacaciones.filter(dentro), permiso: a.permiso.filter(dentro), baja: (a.baja || []).filter(dentro) };
   },
 };
 
@@ -686,10 +697,10 @@ async function calcular(mesNom, anoNom, opciones = {}) {
     const d = dias ? soloDias.dinero(dineroDiario.get(cid), dias)
       : dinero.get(cid) || { neto: 0, propinas: 0, peajes: 0 };
     const j = soloDias.justificantes(justificantes.get(cid) || { aprobados: [], horas: new Map(), pendientes: 0 }, dias);
-    const a = soloDias.ausencias(ausencias.get(cid) || { vacaciones: [], permiso: [] }, dias, diaDe);
+    const a = soloDias.ausencias(ausencias.get(cid) || { vacaciones: [], permiso: [], baja: [] }, dias, diaDe);
     const efectivos = h ? h.viajeSeg + h.esperaSeg : 0;
     // Solo se usa sin fecha de alta (el criterio viejo): el primer día con algo.
-    const primerConAlgo = h ? h.primerDia : Math.min(...j.aprobados, ...a.vacaciones.map(diaDe), ...a.permiso.map(diaDe));
+    const primerConAlgo = h ? h.primerDia : Math.min(...j.aprobados, ...a.vacaciones.map(diaDe), ...a.permiso.map(diaDe), ...(a.baja || []).map(diaDe));
     return {
       conductorId: cid,
       nombre: f.nombre || `#${cid}`,
@@ -712,6 +723,7 @@ async function calcular(mesNom, anoNom, opciones = {}) {
       jTapadas: j.tapadas || [],
       vacDias: a.vacaciones,
       permDias: a.permiso,
+      bajaDias: a.baja || [],
       nocturnasH: h ? h.nocSeg / 3600 : 0,
       nocEsperaH: h ? (h.nocEsperaSeg || 0) / 3600 : 0,
       utilPct: efectivos > 0 ? (h.viajeSeg / efectivos) * 100 : null,
@@ -880,7 +892,10 @@ function filaBase(p, cfg, v) {
   const diasPermiso = (p.permiso || []).filter(dentro).length;
   const horasVacaciones = diasVacaciones * horasDiaVacaciones(cfg);
   const horasPermiso = diasPermiso * cfg.horasMetaDia;
-  const horasBase = Math.max(0, (p.horas || 0) - horasEsperaQuitadas + horasJustificadas + horasVacaciones + horasPermiso);
+  // La baja médica de los días en que le tocaba trabajar (regla 7, desde el 26/11/2026).
+  const diasBajaMedica = (p.bajaMedica || []).filter(dentro).length;
+  const horasBajaMedica = diasBajaMedica * (cfg.horasDiaBaja || 0);
+  const horasBase = Math.max(0, (p.horas || 0) - horasEsperaQuitadas + horasJustificadas + horasVacaciones + horasPermiso + horasBajaMedica);
 
   // Con las horas tal como se enseñan (a dos decimales): quien las multiplique
   // por 8,16 en el Excel tiene que sacar el mismo importe, no uno que difiera
@@ -895,6 +910,7 @@ function filaBase(p, cfg, v) {
     horasJustificadas: r2(horasJustificadas),
     diasVacaciones, horasVacaciones: r2(horasVacaciones),
     diasPermiso, horasPermiso: r2(horasPermiso),
+    diasBajaMedica, horasBajaMedica: r2(horasBajaMedica),
     horasBase: r2(horasBase),
     importe: r2(importe),
     tope: r2(tope),
@@ -904,6 +920,22 @@ function filaBase(p, cfg, v) {
     // Lo que le falta para el tope: se le descuenta, sin más.
     faltaParaElTope: r2(Math.max(0, tope - importe)),
     base: r2(base),
+  };
+}
+
+/**
+ * Lo que necesita `filaBase` de una persona, de lo que dan las consultas del
+ * periodo (su ficha, sus horas, sus J y sus ausencias). Lo comparten la nómina
+ * de todos y el simulador del portal: así no pueden contar distinto.
+ */
+function entradaDeBase(f = {}, h = null, j = null, a = null) {
+  const aus = a || { vacaciones: [], permiso: [], baja: [] };
+  const efectivos = h ? h.viajeSeg + h.esperaSeg : 0;
+  return {
+    jornada: f.jornada, alta: f.alta || '', baja: f.baja || '',
+    horas: h ? h.horasSeg / 3600 : 0, viajeH: h ? h.viajeSeg / 3600 : 0, esperaH: h ? h.esperaSeg / 3600 : 0,
+    utilPct: efectivos > 0 ? (h.viajeSeg / efectivos) * 100 : null,
+    jFechas: j ? j.fechas : new Map(), vacaciones: aus.vacaciones, permiso: aus.permiso, bajaMedica: aus.baja || [],
   };
 }
 
@@ -939,17 +971,8 @@ async function nominaBase(mes, ano, opciones = {}) {
 
   const filas = [...ids].map(cid => {
     const f = fichas.get(cid) || {};
-    const h = horas.get(cid);
-    const j = jus.get(cid);
-    const a = aus.get(cid) || { vacaciones: [], permiso: [] };
-    const efectivos = h ? h.viajeSeg + h.esperaSeg : 0;
     const fv = porVar.get(cid);
-    const b = filaBase({
-      jornada: f.jornada, alta: f.alta || '', baja: f.baja || '',
-      horas: h ? h.horasSeg / 3600 : 0, viajeH: h ? h.viajeSeg / 3600 : 0, esperaH: h ? h.esperaSeg / 3600 : 0,
-      utilPct: efectivos > 0 ? (h.viajeSeg / efectivos) * 100 : null,
-      jFechas: j ? j.fechas : new Map(), vacaciones: a.vacaciones, permiso: a.permiso,
-    }, cfg, v);
+    const b = filaBase(entradaDeBase(f, horas.get(cid), jus.get(cid), aus.get(cid)), cfg, v);
     const variables = fv ? Number(fv.total) || 0 : 0;
     return {
       conductorId: cid,
@@ -967,7 +990,7 @@ async function nominaBase(mes, ano, opciones = {}) {
 
   const suma = k => r2(filas.reduce((t, x) => t + (Number(x[k]) || 0), 0));
   const totales = {};
-  ['horas', 'horasEsperaQuitadas', 'horasJustificadas', 'horasVacaciones', 'horasPermiso', 'horasBase',
+  ['horas', 'horasEsperaQuitadas', 'horasJustificadas', 'horasVacaciones', 'horasPermiso', 'horasBajaMedica', 'horasBase',
     'importe', 'tope', 'base', 'sobreElTope', 'faltaParaElTope', 'variables', 'total'].forEach(k => { totales[k] = suma(k); });
 
   return {
@@ -1185,7 +1208,7 @@ async function mesesDeTrabajo(cid, persona, tramos, cfg) {
  */
 const SUMABLES = ['horas', 'horasViaje', 'horasEspera', 'horasEsperaQuitadas', 'horasJustificadas',
   'diasJustificados', 'jSinHoras', 'diasVacaciones', 'horasVacaciones', 'diasPermiso',
-  'horasPermiso', 'nocturnasHoras', 'nocturnasHorasQuitadas', 'propinas', 'peajes', 'nocturnas', 'neto',
+  'horasPermiso', 'diasBaja', 'horasBaja', 'nocturnasHoras', 'nocturnasHorasQuitadas', 'propinas', 'peajes', 'nocturnas', 'neto',
   'mboFAS', 'mboHsExt', 'compensacion', 'diasExtra', 'total'];
 function unirFilas(filas) {
   if (!filas.length) return null;
@@ -1294,7 +1317,8 @@ async function diaADia(cid, desde, hasta, fila, persona, cfg) {
     repo.justificantesDelMes(desde, hasta, { conductorId: cid, enVentana: true }),
     repo.ausenciasDelPeriodo(desde, hasta, { conductorId: cid }),
   ]);
-  const a = aus.get(cid) || { vacaciones: [], permiso: [] };
+  const a = aus.get(cid) || { vacaciones: [], permiso: [], baja: [] };
+  const baja = a.baja || [];
   const h = horas.get(cid) || { dias: new Map() };
   const j = jus.get(cid) || { aprobados: [], horas: new Map(), pendientesDias: [] };
   const primerDia = fila ? fila.primerDia : 1;
@@ -1321,7 +1345,10 @@ async function diaADia(cid, desde, hasta, fila, persona, cfg) {
       // Las vacaciones (5,84 h) y los permisos (8 h), igual que en la fila del
       // mes: desde el arranque y hasta la baja (regla 7).
       vacaciones: a.vacaciones.includes(fecha), permiso: a.permiso.includes(fecha),
+      // La baja médica de un día en que le tocaba trabajar (8 h, desde el 26/11/2026).
+      bajaMedica: baja.includes(fecha),
       horasVacPerm: d < primerDia || (persona.baja && fecha > persona.baja) ? 0
+        : baja.includes(fecha) ? (cfg.horasDiaBaja || 0)
         : a.permiso.includes(fecha) ? cfg.horasMetaDia
         : a.vacaciones.includes(fecha) ? horasDiaVacaciones(cfg) : 0,
       jSinHoras: cuentaJ && !((j.horas && j.horas.get(d)) > 0),
@@ -1422,6 +1449,60 @@ async function variablesDe(conductorId, { hoy = hoyMadrid() } = {}) {
 }
 
 /**
+ * EL SIMULADOR DE NÓMINA DEL PORTAL (11/12/2026). Camilo: «que ellos vean cuánto
+ * han generado hasta el momento (…) sin mostrar horas, solo euros»; y eligió que
+ * dijera lo mismo que la nómina real. Así que es la nómina de esa persona, del 26
+ * al 25, hasta hoy:
+ *
+ *   BASE       (horas de BOLT con el recorte del 75 % + J + vacaciones + permisos
+ *              + baja médica de los días que le tocaba trabajar) × 8,16, con el
+ *              tope de su salario base (filaBase, la de la nómina base)
+ *   VARIABLES  su fila de `calcular` (la de variablesDe): nocturnidad, propinas,
+ *              peajes y el MBO que gane, el de horas extra o el FAS. El de horas
+ *              extra solo llega al pasar del objetivo de horas del MES ENTERO, y
+ *              el FAS al pasar el umbral de facturación: es lo generado hasta hoy.
+ *
+ * Solo plantilla propia (a la ETT la paga la agencia): para la ETT, null. En
+ * bruto: el ERP no sabe el IRPF ni la Seguridad Social de cada uno.
+ * → null | { periodo, base: {…}, variables: {…}, total }
+ */
+async function simuladorDe(conductorId, { hoy = hoyMadrid() } = {}) {
+  const cid = Number(conductorId);
+  const cfg = await leerConfig();
+  const p = periodoDeVariables(hoy);
+  const hasta = hoy < p.hasta ? hoy : p.hasta;
+  const [vars, horas, fichas, jus, aus] = await Promise.all([
+    calcular(p.pago.mes, p.pago.ano, { ventana: { desde: p.desde, hasta }, conductorId: cid, config: cfg }),
+    repo.horasDelMes(p.desde, hasta, { conductorId: cid }),
+    repo.fichasDelMes(hasta, { conductorId: cid }),
+    repo.justificantesDelMes(p.desde, hasta, { conductorId: cid }),
+    repo.ausenciasDelPeriodo(p.desde, hasta, { conductorId: cid }),
+  ]);
+  const f = fichas.get(cid) || {};
+  if (!f.alta || f.ett) return null;
+  // El periodo de la base: el del 26 al 25, con su tope del periodo ENTERO
+  // (prorrateado por los días de contrato), y las horas hasta hoy.
+  const v = { desde: p.desde, cierre: p.hasta, hasta, diasPeriodo: diasEntre(p.desde, p.hasta) };
+  const b = filaBase(entradaDeBase(f, horas.get(cid), jus.get(cid), aus.get(cid)), cfg, v);
+  const fila = unirFilas([...(vars.filas || []), ...(vars.filasETT || [])].filter(x => Number(x.conductorId) === cid && !x.ett));
+  const n = k => (fila ? Number(fila[k]) || 0 : 0);
+  // Gana el mayor de los dos MBO, como en la nómina: el otro, a cero.
+  const ganaFAS = n('mboFAS') > n('mboHsExt');
+  const variables = {
+    horasExtra: ganaFAS ? 0 : r2(n('mboHsExt')),
+    fas: ganaFAS ? r2(n('mboFAS')) : 0,
+    nocturnidad: r2(n('nocturnas')), propinas: r2(n('propinas')), peajes: r2(n('peajes')),
+  };
+  const sumaVariables = r2(variables.horasExtra + variables.fas + variables.nocturnidad + variables.propinas + variables.peajes);
+  return {
+    periodo: { desde: p.desde, hasta: p.hasta, hastaHoy: hasta, pago: p.pago },
+    base: { importe: b.importe, tope: b.tope, base: b.base, llegaAlTope: b.llegaAlTope },
+    variables, sumaVariables,
+    total: r2(b.base + sumaVariables),
+  };
+}
+
+/**
  * PARA EL PORTAL DE CONDUCTORES (19/10/2026): el dinero de UNA persona en un
  * tramo de días naturales —facturación neta, propinas y peajes—, de la misma
  * vista y con la misma ventana que la nómina. Devuelve { neto, propinas, peajes }.
@@ -1442,6 +1523,7 @@ module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
   periodoDeVariables, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
+  simuladorDe,   // el portal: su nómina hasta hoy, en euros (11/12/2026)
   ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de noviembre de 2026
   leerConfig, guardarConfig,
   esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)

@@ -179,6 +179,15 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .extras dt { font-size: .8125rem; color: rgb(var(--suave)); }
 .extras dd { margin: 0; font-weight: 600; font-size: 1.0625rem; }
 .dinero-anterior { border-top: 1px solid rgb(var(--linea)); padding-top: .6rem; }
+/* Tu nómina hasta hoy (11/12/2026): un recibo, concepto a la izquierda e importe a la derecha. */
+.nomina-lista { margin: 0; display: flex; flex-direction: column; }
+.nomina-lista div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;
+  padding: .5rem 0; border-bottom: 1px solid rgb(var(--linea)); }
+.nomina-lista dt { color: rgb(var(--suave)); }
+.nomina-lista dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nomina-lista .nomina-total { border-bottom: 0; padding-top: .65rem; }
+.nomina-lista .nomina-total dt { color: rgb(var(--texto)); font-weight: 600; }
+.nomina-lista .nomina-total dd { font-size: 1.125rem; }
 
 /* ── El efectivo ─────────────────────────────────────────────────────────── */
 .chip { display: inline-block; font-size: .75rem; font-weight: 600; padding: .05rem .45rem; border-radius: 999px;

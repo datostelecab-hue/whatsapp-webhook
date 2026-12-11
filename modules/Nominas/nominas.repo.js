@@ -544,24 +544,70 @@ async function sinSellarEnBitacora(desdeIso, hastaIso, ids) {
  * (la paga la mutua). Los ASUNTOS PROPIOS (db/225, 29/10/2026) cuentan como un
  * día de permiso retribuido, que es lo que eran hasta tener su situación.
  */
+// LA BAJA MÉDICA CUENTA DESDE ESTE DÍA (11/12/2026, Camilo: «los días de baja
+// médica cuentan como 8 horas»), el primero del periodo que cobra en la nómina de
+// diciembre de 2026. Lo de antes ya se pagó sin ella y no se mueve.
+const BAJA_MEDICA_DESDE = '2026-11-26';
+
+// ¿LE TOCABA TRABAJAR ESE DÍA? (alias `x` con conductor_id y dia). La regla del
+// cuadrante, la de f_cobertura (db/203): tiene una plaza ese día y su coche no
+// descansa en su turno (o, de correturnos, ese día de la semana es suyo), con las
+// libranzas excepcionales. SIN quitarlo por estar ausente: es justo lo que se
+// pregunta de quien está de baja. Tampoco cuenta el relevo planificado.
+const LE_TOCABA = `EXISTS (
+    SELECT 1 FROM asignacion a
+      JOIN plaza p ON p.id = a.plaza_id AND p.baja_at IS NULL
+      JOIN cat_slot s ON s.slot = p.slot
+     WHERE a.conductor_id = x.conductor_id
+       AND a.desde <= x.dia AND (a.hasta IS NULL OR a.hasta >= x.dia)
+       AND (CASE WHEN s.rol = 'CT'
+             THEN EXISTS (SELECT 1 FROM asignacion_dia ad
+                           WHERE ad.asignacion_id = a.id AND ad.dia_semana = EXTRACT(ISODOW FROM x.dia)::smallint)
+             ELSE ( ( NOT EXISTS (SELECT 1 FROM vehiculo_descanso vd
+                                    JOIN vehiculo_descanso_dia vdd ON vdd.descanso_id = vd.id
+                                   WHERE vd.vehiculo_id = p.vehiculo_id
+                                     AND (vd.turno_id IS NULL OR vd.turno_id = s.turno_id)
+                                     AND vd.desde <= x.dia AND (vd.hasta IS NULL OR vd.hasta >= x.dia)
+                                     AND vdd.dia_semana = EXTRACT(ISODOW FROM x.dia)::smallint)
+                      OR EXISTS (SELECT 1 FROM libranza_excepcional le
+                                  WHERE le.conductor_id = a.conductor_id AND le.dia_trabaja = x.dia) )
+                    AND NOT EXISTS (SELECT 1 FROM libranza_excepcional le
+                                     WHERE le.conductor_id = a.conductor_id AND le.dia_libra = x.dia) )
+           END))`;
+
+/**
+ * Las vacaciones, los permisos y la BAJA MÉDICA de un periodo, día a día.
+ * → Map(conductor_id → { vacaciones: [iso], permiso: [iso], baja: [iso] })
+ *
+ * `baja` (11/12/2026): los días de baja médica en que LE TOCABA TRABAJAR según el
+ * cuadrante (LE_TOCABA), desde BAJA_MEDICA_DESDE. Los de libranza no: cuentan
+ * como si hubiera trabajado, y en una libranza no se trabaja. Un día que es baja
+ * y vacaciones a la vez es de baja (la baja recorta las vacaciones).
+ */
 async function ausenciasDelPeriodo(desdeIso, hastaIso, { conductorId = null } = {}) {
   const r = await db.consulta(
-    `SELECT DISTINCT ON (h.conductor_id, d.dia) h.conductor_id, h.estado, to_char(d.dia, 'YYYY-MM-DD') AS dia
-       FROM conductor_estado_hist h
-       CROSS JOIN LATERAL generate_series(GREATEST(h.desde, $1::date),
-                                          LEAST(COALESCE(h.hasta, $2::date), $2::date),
-                                          interval '1 day') AS d (dia)
-      WHERE h.estado IN ('vacaciones', 'permiso', 'asuntos_propios')
-        AND h.desde <= $2::date AND (h.hasta IS NULL OR h.hasta >= $1::date)
-        AND ($3::bigint IS NULL OR h.conductor_id = $3::bigint)
-      ORDER BY h.conductor_id, d.dia, (h.estado <> 'vacaciones') DESC`,
-    [desdeIso, hastaIso, conductorId == null ? null : Number(conductorId)]);
+    `WITH dias AS (
+       SELECT DISTINCT ON (h.conductor_id, d.dia) h.conductor_id, h.estado, d.dia::date AS dia
+         FROM conductor_estado_hist h
+         CROSS JOIN LATERAL generate_series(GREATEST(h.desde, $1::date),
+                                            LEAST(COALESCE(h.hasta, $2::date), $2::date),
+                                            interval '1 day') AS d (dia)
+        WHERE h.estado IN ('vacaciones', 'permiso', 'asuntos_propios', 'baja_medica')
+          AND (h.estado <> 'baja_medica' OR d.dia >= $4::date)
+          AND h.desde <= $2::date AND (h.hasta IS NULL OR h.hasta >= $1::date)
+          AND ($3::bigint IS NULL OR h.conductor_id = $3::bigint)
+        ORDER BY h.conductor_id, d.dia, (h.estado = 'baja_medica') DESC, (h.estado <> 'vacaciones') DESC
+     )
+     SELECT x.conductor_id, x.estado, to_char(x.dia, 'YYYY-MM-DD') AS dia
+       FROM dias x
+      WHERE x.estado <> 'baja_medica' OR ${LE_TOCABA}`,
+    [desdeIso, hastaIso, conductorId == null ? null : Number(conductorId), BAJA_MEDICA_DESDE]);
   const out = new Map();
   for (const x of r.rows) {
     const cid = Number(x.conductor_id);
-    if (!out.has(cid)) out.set(cid, { vacaciones: [], permiso: [] });
+    if (!out.has(cid)) out.set(cid, { vacaciones: [], permiso: [], baja: [] });
     // Asuntos propios (db/225): un día de permiso retribuido, como cuando lo era.
-    out.get(cid)[x.estado === 'vacaciones' ? 'vacaciones' : 'permiso'].push(x.dia);
+    out.get(cid)[x.estado === 'vacaciones' ? 'vacaciones' : x.estado === 'baja_medica' ? 'baja' : 'permiso'].push(x.dia);
   }
   return out;
 }
@@ -740,7 +786,7 @@ module.exports = {
   personaConBaja,
   leerConfig, guardarConfig,
   horasDelMes, dineroDelMes, dineroPorDia, fichasDelMes, periodosDelMes, justificantesDelMes, sinSellarEnBitacora,
-  ausenciasDelPeriodo,
+  ausenciasDelPeriodo, BAJA_MEDICA_DESDE,
   congelar, leerCongelada, mesesCongelados, descongelar,
   // Expuestos para poder probarlos sin base de datos.
   _fundir: fundir, _segundosNocturnos: segundosNocturnos,

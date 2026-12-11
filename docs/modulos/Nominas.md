@@ -315,6 +315,19 @@ El 16/10/2026, con lo trabajado hasta el 15/10: 176 personas (26 solo con variab
 
 **Lo congelado**: la fila guarda también los días y las horas de vacaciones y permisos desde `db/207` (y la facturación neta desde `db/206`, ya aplicada). Sin aplicar, se congela y se lee como antes (el repositorio mira qué columnas existen). Ensayado en copias temporales: sin la 207 y con ella, 146 filas iguales al céntimo.
 
+## La baja médica cuenta (11/12/2026)
+
+Camilo: «los días de baja médica cuentan como 8 horas». Desde el **26/11/2026** (el periodo que cobra en la nómina de diciembre; lo ya pagado no se mueve), cada día de baja médica en que **le tocaba trabajar según el cuadrante** suma **8 h** (`horasDiaBaja`, en el panel) a la base y a la diferencia contra el objetivo, como las vacaciones y los permisos. Los días de libranza no suman.
+
+«Le tocaba trabajar» es la regla de `f_cobertura`: tiene una plaza ese día y su coche no descansa en su turno (o, de correturnos, ese día de la semana es suyo), con las libranzas excepcionales, pero **sin quitarlo por estar ausente**. Sin plaza en el cuadrante, la baja no suma. Ver `nominas.repo.ausenciasDelPeriodo` (`LE_TOCABA`).
+
+## El simulador del portal (11/12/2026)
+
+`nominas.simuladorDe(conductorId)`: la nómina real de una persona del 26 al 25, **hasta hoy**, en bruto. Es la base (`filaBase`, con el tope de su salario) más su fila de variables (`calcular`, la de `variablesDe`): nocturnidad, propinas, peajes y el MBO que gane (horas extra o FAS; el otro, a cero). Comparte con `nominaBase` la entrada de cada persona (`entradaDeBase`), así que la base sale igual al céntimo. Solo plantilla propia. La pinta «Tu mes» del portal (ver [[Portal de conductores#Tu nómina hasta hoy (11/12/2026)]]).
+
+> [!note] A mitad de periodo, /nominas y el simulador pueden diferir en el MBO
+> `/nominas` calcula el periodo entero del 26 al 25 y ya cuenta las **vacaciones planificadas que aún no han llegado**. El simulador va hasta hoy. Ejemplo en la copia del 11/12: Akieme tenía 3 días de vacaciones planificados entre el 12 y el 25/12 (17,52 h); con ellos pasaba del objetivo y /nominas le daba 79,27 € de horas extra que el simulador todavía no enseña.
+
 ## Los de ETT van en su parte, no en la nómina
 
 A quien viene por agencia lo contrata ella y es ella quien le paga: no le debemos horas extra ni participación en la facturación, así que a esas filas se les pone a **cero** todo el MBO —el de horas y el FAS— y con él los días extra. Nocturnidad, propinas y peajes sí son suyas, se las pague quien se las pague.

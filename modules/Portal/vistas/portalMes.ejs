@@ -15,6 +15,31 @@
   <p class="suave" style="margin-top:.25rem">Del <%= f.corta(p.desde) %> al <%= f.corta(p.hasta) %>, lo que llevas hasta hoy. Va a mes en curso: se cobra en la nómina de <%= p.cobro %>.</p>
 </div>
 
+<% if (!m.ett && m.nomina) {
+     /* TU NÓMINA HASTA HOY (11/12/2026). Camilo: «un simulador de nómina (…) que ellos vean cuánto han
+        generado hasta el momento (…) sin mostrar horas, solo euros». Es su nómina real del 26 al 25, hasta
+        hoy (nominas.simuladorDe): la base con el tope de su salario y las variables, en bruto. */
+     const nm = m.nomina, vr = nm.variables; %>
+<section class="caja" aria-labelledby="t-nomina">
+  <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-nomina">Tu nómina hasta hoy</h2></div>
+  <div class="caja-in dinero">
+    <p class="dinero-cifra"><b><%= f.euros(nm.total) %></b> <span class="suave">en bruto</span></p>
+    <dl class="nomina-lista">
+      <div><dt>Por tus horas</dt><dd><%= f.euros(nm.base.base) %></dd></div>
+      <div><dt>Horas extra</dt><dd><%= f.euros(vr.horasExtra) %></dd></div>
+      <div><dt>Participación en la facturación</dt><dd><%= f.euros(vr.fas) %></dd></div>
+      <div><dt>Nocturnidad</dt><dd><%= f.euros(vr.nocturnidad) %></dd></div>
+      <div><dt>Propinas</dt><dd><%= f.euros(vr.propinas) %></dd></div>
+      <div><dt>Peajes</dt><dd><%= f.euros(vr.peajes) %></dd></div>
+      <div class="nomina-total"><dt>Total</dt><dd><%= f.euros(nm.total) %></dd></div>
+    </dl>
+    <p class="suave peq">Lo que llevas generado del <%= f.corta(nm.periodo.desde) %> a hoy, antes de impuestos y Seguridad Social. Se cobra en la nómina de <%= p.cobro %>; la definitiva la hace la gestoría.</p>
+    <p class="suave peq">«Por tus horas» cuenta tus horas en BOLT (con la espera ajustada al <%= n.exigida %> %), las justificadas aprobadas, las vacaciones, los permisos y los días de baja médica en que te tocaba trabajar<%= nm.base.llegaAlTope ? '. Ya has llegado a tu salario base: lo que hagas de más se paga como horas extra cuando pases del objetivo del mes.' : ', hasta tu salario base.' %></p>
+    <p class="suave peq">Las horas extra llegan al pasar del objetivo de horas del mes, y la participación en la facturación al pasar tu objetivo de facturación (abajo). Se cobra la mayor de las dos; la otra queda a cero.</p>
+  </div>
+</section>
+<% } %>
+
 <% if (!m.ett && m.objetivo) { %>
 <section class="caja" aria-labelledby="t-fact">
   <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-fact">Tu facturación</h2></div>

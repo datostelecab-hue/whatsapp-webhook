@@ -209,6 +209,21 @@ Debajo de «Horas trabajando en tu turno», una tarjeta por estado que se despli
   - qué pasa si no se pueden leer las horas;
   - el 75 % (02/12/2026): 2 h de viaje y 4 de espera → 2 h 40 min; quien pasa del 75 % o se queda justo en él, como en BOLT; solo espera → 0; el parámetro del panel manda; sin la config, el 75 % por defecto; viaje, espera, utilización y tarjetas sin tocar.
 
+## Tu nómina hasta hoy (11/12/2026)
+
+Camilo: «un simulador de nómina (…) que ellos vean cuánto han generado hasta el momento (…) sin mostrar horas, solo euros». Arriba de «Tu mes», **solo para la plantilla propia** (a la ETT la paga la agencia). Es un recibo:
+- Por tus horas.
+- Horas extra.
+- Participación en la facturación.
+- Nocturnidad, propinas y peajes.
+- El total, **en bruto**.
+
+**Ninguna cifra en horas.** Lo eligió Camilo el 11/12:
+- dice lo mismo que la nómina real (`nominas.simuladorDe`): las horas a 8,16 € hasta el salario base, y lo de más como MBO de horas extra o FAS, el mayor de los dos;
+- la baja médica, 8 h por día en que le tocaba trabajar;
+- las vacaciones y los permisos, como en la nómina;
+- en bruto, porque el ERP no sabe el IRPF ni la Seguridad Social de cada uno.
+
 ## El conductor de pruebas (24/11/2026, db/280)
 
 Camilo: *«Crea un usuario de prueba que se pueda abrir siempre en producción simulando ser un conductor, que tenga datos sacados de un conductor al azar para que sea más realista, pero que sí pueda asignarse a un coche, abrir puertas, cerrar, desbloquear el vehículo, etc, esa la usaré yo para pruebas, hasta para las fotos»*.
