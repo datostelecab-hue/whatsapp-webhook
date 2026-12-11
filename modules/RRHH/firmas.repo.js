@@ -7,6 +7,25 @@ const db = require('../../services/db');
 
 const q = (cli, sql, p) => (cli ? cli.query(sql, p) : db.consulta(sql, p));
 
+// EL MÓVIL, EN FORMATO INTERNACIONAL (11/12/2026). Camilo, con /firmas#181:
+// «Cuando Diana le da en "Aprobar" se queda cargando el ERP y no pasa nada».
+// YouTrust necesita el móvil con su prefijo (+34…) para el código por SMS, y la
+// Plantilla guarda casi todos con 9 cifras (623 de 711 vigentes en producción
+// ese día), así que la aprobación decía «Falta su móvil» a quien sí lo tenía.
+// Como hace Mensatek (services/mensatek.js, movilDe): un móvil español de 9
+// cifras (6… o 7…) lleva el +34 delante; con «0034» o «34» delante, el «+».
+// Lo demás se queda como está, y la comprobación lo dirá.
+function movilInternacional(v) {
+  const s = String(v == null ? '' : v).replace(/[^\d+]/g, '');
+  if (!s) return null;
+  const d = s.replace(/\D/g, '');
+  if (s.startsWith('+')) return '+' + d;
+  if (s.startsWith('00')) return '+' + d.slice(2);
+  if (d.length === 9 && /^[67]/.test(d)) return '+34' + d;
+  if (d.length === 11 && /^34[67]/.test(d)) return '+' + d;
+  return s;
+}
+
 async function hayTabla() {
   const r = await db.consulta(`SELECT to_regclass('public.firma_envio') IS NOT NULL AS hay`);
   return r.rows[0].hay;
@@ -35,7 +54,8 @@ async function firmanteDe(conductorId, cli = null) {
             (SELECT e164 FROM conductor_telefono t WHERE t.conductor_id = c.id AND t.vigente_hasta IS NULL
               ORDER BY t.principal DESC, t.id LIMIT 1) AS movil
        FROM conductor c WHERE c.id = $1`, [conductorId]);
-  return r.rows[0] || null;
+  const p = r.rows[0] || null;
+  return p ? { ...p, movil: movilInternacional(p.movil) } : null;
 }
 
 /** Para elegir a quién se le manda uno a mano: quien está de alta y quien se fue en 120 días. */
@@ -155,4 +175,4 @@ async function variasPorId(cli, ids) {
   return (await q(cli, `${SELECT} WHERE f.id = ANY($1::bigint[]) ORDER BY f.id`, [ids])).rows;
 }
 
-module.exports = { variasPorId, hayTabla, hayCanal, bot, firmanteDe, personas, insertar, deOrigen, cambiar, cambiarDetalle, porSms, smsDe, lista, porId, porEstado, cuantos };
+module.exports = { movilInternacional, variasPorId, hayTabla, hayCanal, bot, firmanteDe, personas, insertar, deOrigen, cambiar, cambiarDetalle, porSms, smsDe, lista, porId, porEstado, cuantos };

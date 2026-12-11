@@ -35,17 +35,21 @@
   // guardaba como «excel.json» y nadie veía qué había pasado. Ahora un error se
   // dice con el aviso de la casa y solo se guarda lo que de verdad es el fichero,
   // con el nombre que da el servidor.
-  const baja = async url => {
+  // `antesDelAviso`: quien tapó la pantalla con la carga la quita ahí. Si no, el
+  // aviso sale DEBAJO de la carga y se queda cargando (como en Api.pedir, 11/12/2026).
+  const baja = async (url, { antesDelAviso = () => {} } = {}) => {
     let r;
     try {
       r = await fetch(url);
     } catch (e) {
+      antesDelAviso();
       await Dialogo.aviso({ titulo: 'No se ha descargado', texto: 'No hay conexión con el servidor. Vuelve a intentarlo.', tono: 'error' });
       return false;
     }
     if (!r.ok) {
       let msg = `El servidor contestó con un error (${r.status}).`;
       try { const j = await r.json(); if (j && j.msg) msg = j.msg; } catch (e) { /* no era JSON: se queda el genérico */ }
+      antesDelAviso();
       await Dialogo.aviso({ titulo: 'No se ha descargado', texto: msg, tono: 'error', ancho: 'max-w-xl' });
       return false;
     }
@@ -64,12 +68,14 @@
   $('#r-horas').addEventListener('click', async () => {
     const key = $('#r-horas-dia').value;
     const carga = window.telecabCarga || { abrir() {}, cerrar() {} };
+    let puesta = true;
+    const soltar = () => { if (puesta) { puesta = false; carga.cerrar(); } };
     carga.abrir();
     try {
-      if (await baja('/control/reporte/excel?dia=' + encodeURIComponent(key))) {
-        await baja('/control/cascada/pdf?dia=' + encodeURIComponent(key));
+      if (await baja('/control/reporte/excel?dia=' + encodeURIComponent(key), { antesDelAviso: soltar })) {
+        await baja('/control/cascada/pdf?dia=' + encodeURIComponent(key), { antesDelAviso: soltar });
       }
-    } finally { carga.cerrar(); }
+    } finally { soltar(); }
   });
   // El Sankey sigue estando, aparte: a quien ya sabe leerlo le dice más que la
   // cascada, porque enseña los dos turnos a la vez y por dónde se va cada km.

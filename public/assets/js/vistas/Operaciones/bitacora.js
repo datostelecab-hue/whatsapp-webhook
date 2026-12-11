@@ -415,12 +415,17 @@
   // guardarse como «.json» (lo que pasó con el reporte de Control).
   async function bajarVacacionesExcel() {
     const carga = window.telecabCarga || { abrir() {}, cerrar() {} };
+    // La carga se quita ANTES de un aviso: si no, el aviso sale debajo y la
+    // pantalla se queda cargando (como en Api.pedir, 11/12/2026). Una sola vez.
+    let puesta = true;
+    const soltar = () => { if (puesta) { puesta = false; carga.cerrar(); } };
     carga.abrir();
     try {
       const r = await fetch('/bitacora/vacaciones/excel');
       if (!r.ok) {
         let msg = `El servidor contestó con un error (${r.status}).`;
         try { const j = await r.json(); if (j && j.msg) msg = j.msg; } catch (e) { /* no era JSON */ }
+        soltar();
         await Dialogo.aviso({ titulo: 'No se ha descargado', texto: msg, tono: 'error' });
         return;
       }
@@ -431,8 +436,9 @@
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
     } catch (e) {
+      soltar();
       await Dialogo.aviso({ titulo: 'No se ha descargado', texto: 'No hay conexión con el servidor. Vuelve a intentarlo.', tono: 'error' });
-    } finally { carga.cerrar(); }
+    } finally { soltar(); }
   }
 
   // ── Vacaciones por meses: disfrutadas + PROGRAMADAS, para asignar sin pisarse ──

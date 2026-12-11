@@ -68,7 +68,10 @@
     const estabaApagado = boton ? boton.disabled : false;
     if (boton) boton.disabled = true;
     const carga = bloquea ? global.telecabCarga : null;
-    if (carga) carga.abrir();
+    // Se suelta UNA vez: antes del aviso de error o, si no lo hay, al acabar.
+    let tapada = false;
+    const destapar = () => { if (tapada) { tapada = false; carga.cerrar(); } };
+    if (carga) { carga.abrir(); tapada = true; }
     try {
       let r;
       try { r = await global.fetch(url, opciones); }
@@ -94,13 +97,21 @@
       return j;
     } catch (e) {
       if (!aviso) throw e;
+      // LA PANTALLA DE CARGA SE QUITA ANTES DEL AVISO (11/12/2026). Camilo, con
+      // /firmas#181: «Cuando Diana le da en "Aprobar" se queda cargando el ERP y
+      // no pasa nada». El servidor contestaba al momento con el error (le faltaba
+      // el móvil en la ficha), pero el aviso se abría DEBAJO de la pantalla de
+      // carga (z-[200] contra z-[120]) y esta solo se quitaba en el `finally`,
+      // al cerrar un aviso que nadie veía. Pasaba en todo botón con `bloquea` y
+      // `aviso` que recibiera un error.
+      destapar();
       if (e.estado !== 401 && global.Dialogo) {
         await global.Dialogo.aviso({ titulo: aviso, texto: e.message, tono: 'error' });
       }
       return null;
     } finally {
       if (boton) boton.disabled = estabaApagado;
-      if (carga) carga.cerrar();
+      destapar();
     }
   }
 

@@ -28,6 +28,7 @@ Por SMS certificado (db/317) el camino es otro: `borrador` → `enviado` (sale a
    - **Solo, al aprobarse un [[Finiquitos|finiquito]]**: a falta de subir el finiquito **de la gestoría**, que es el documento con los importes que se firma. El resumen del ERP no lo es.
    - Le nace a Diana una **tarjeta** (función «firmas_aprobar», su puesto).
 2. **Diana sube el PDF y lo aprueba.** Hacen falta el PDF, el **email** (YouTrust manda la invitación por correo) y el **móvil** (el código por SMS) de la ficha de la persona; se toman de la ficha en ese momento. Si falta algo, no deja y dice qué falta. Queda **en nombre de Diana**. También puede **descartarlo** con motivo.
+   - **El móvil sale con su prefijo** (11/12/2026, `firmas.repo.movilInternacional`): la Plantilla guarda casi todos con 9 cifras (623 de 711 vigentes ese día) y YouTrust lo quiere con el +34. Un móvil español de 9 cifras (6… o 7…) lleva el +34; con «0034» o «34» delante, el «+». Hasta ese día la aprobación decía «Falta su móvil» a quien sí lo tenía (la carta de baja voluntaria /firmas#181), y el error no se veía: ver [[Trampas conocidas#Un aviso debajo de la pantalla de carga]].
 3. **Claude lo manda**, cuando una persona se lo pide. Ver abajo.
 4. **Firmado.** Diana sube el PDF firmado (descargado de YouTrust) en «Firmado» y lo marca, o lo apunta el bot con el enlace del sobre. **Si era un finiquito, el finiquito queda firmado.** Si no lo firma o caduca, se marca así.
 

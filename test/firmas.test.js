@@ -71,3 +71,27 @@ test('la cola: Diana aprueba, el bot lo manda en su nombre, firmado; y el finiqu
   await firmas.cerrar(r.id, { estado: 'firmado' }, D);
   assert.equal((await consulta(`SELECT estado FROM finiquito WHERE id = $1`, [fq.id])).rows[0].estado, 'firmado');
 }));
+
+test('el móvil de 9 cifras de la ficha vale: sale con su +34 (11/12/2026, /firmas#181)', () => conBase(async ({ consulta, fabrica }) => {
+  // Camilo: «Cuando Diana le da en "Aprobar" se queda cargando el ERP y no pasa
+  // nada». La Plantilla guarda casi todos los móviles con 9 cifras, y la
+  // aprobación decía «Falta su móvil» a quien sí lo tenía.
+  const repo = require('../modules/RRHH/firmas.repo');
+  assert.equal(repo.movilInternacional('611 22 33 44'), '+34611223344');
+  assert.equal(repo.movilInternacional('0034611223344'), '+34611223344');
+  assert.equal(repo.movilInternacional('34711223344'), '+34711223344');
+  assert.equal(repo.movilInternacional('+447700900123'), '+447700900123', 'uno de fuera se queda');
+  assert.equal(repo.movilInternacional('912345678'), '912345678', 'un fijo no se toca: no recibe el código');
+
+  const diana = await fabrica.usuario({ rol: 'oficina', nombre: 'Diana' });
+  await consulta(`INSERT INTO usuario_permiso (usuario_id, clave) VALUES ($1, '/firmas'), ($1, '/firmas/aprobar')`, [diana.id]);
+  const D = { usuarioId: diana.id, rol: 'oficina' };
+  const c = await fabrica.conductor({ nombre: 'NUEVECIFRAS' });
+  await consulta(`UPDATE conductor SET email = 'nueve@ejemplo.test', dni_nie = '12345678Z' WHERE id = $1`, [c.id]);
+  await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal) VALUES ($1, '611223344', 'manual', TRUE)`, [c.id]);
+  // La carta de baja voluntaria: una plantilla de YouTrust, sin PDF que subir.
+  const { id } = await firmas.crear({ conductorId: c.id, tipo: 'baja_voluntaria' }, D);
+  await firmas.aprobar(id, {}, D);
+  const f = await firmas.ficha(id, D);
+  assert.deepEqual([f.estado, f.firmante_movil], ['aprobado', '+34611223344']);
+}));

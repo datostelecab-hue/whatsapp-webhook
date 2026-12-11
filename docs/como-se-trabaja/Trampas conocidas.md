@@ -1236,6 +1236,23 @@ bien: **lee su cabecera antes de tocar el código**.
 
 ## Lo que compila, arranca y no lanza
 
+### Un aviso debajo de la pantalla de carga
+
+`public/assets/js/api.js` · 11/12/2026
+
+Camilo, con /firmas#181: *«Cuando Diana le da en "Aprobar" se queda cargando el ERP y
+no pasa nada»*. El servidor contestaba **al momento** con un error, pero `Api.pedir`
+enseñaba el aviso con la **pantalla de carga** todavía puesta. La carga está por encima
+(`#cargando-overlay`, `z-[200]`; los diálogos, `z-[120]`), y solo se quitaba en el
+`finally`, después de cerrar un aviso que nadie veía. Pasaba en **todo** botón con
+`bloquea` y `aviso` que recibiera un error, y en dos descargas que abrían la carga a mano
+(«Vacaciones por meses» de la Bitácora y el reporte de Control).
+
+**La regla:** quien abre `telecabCarga` la quita **antes** de enseñar un `Dialogo`, una
+sola vez (`destapar` en `api.js`, `soltar` en las descargas). Subir los diálogos por
+encima de la carga no vale: el calendario de los formularios (`z-[120]`) se quedaría
+debajo de ellos. Lo prueba `test/api-carga.test.js`, que carga `api.js` tal cual.
+
 ### Un posicional donde la función desestructura
 
 `modules/Planificacion/LEEME.md`
