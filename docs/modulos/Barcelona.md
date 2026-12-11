@@ -23,6 +23,7 @@ El login tiene un selector **Madrid / Barcelona** (se recuerda el último en ese
 - **Madrid** es el ERP de siempre.
 - **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**.
 - En las dos, arriba del menú, **«Ir a Madrid» / «Ir a Barcelona»** cambia de sede sin volver a entrar (`POST /sede`).
+- **El menú lateral es el de la PÁGINA, no el de la sesión** (11/12/2026). Lo que cuelga de `/barcelona` lleva el de Barcelona y lo demás (Inicio, Chat, Tablero y todo Madrid) el de Madrid: `sesion.sedeDeLaPagina`, en `res.locals.sedeMenu`. Antes salía de la sesión, que es una para todas las pestañas: con una pestaña en cada sede, o abriendo un enlace de la otra sede, se veía el menú equivocado. Selección y ETT ya pintaban el de su página, y por eso pasaba «a veces». La sede de la sesión solo decide adónde se cae al entrar.
 - **Cualquier usuario** puede elegir Barcelona (Camilo). Por eso `/barcelona` no tiene clave en el catálogo de permisos: lo que no está en el catálogo es libre para quien está dentro.
 
 ## El planificador (`/barcelona`)

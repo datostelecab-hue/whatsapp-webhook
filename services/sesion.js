@@ -101,6 +101,19 @@ const esApi = req => req.path.includes('/api/') || req.xhr
 const SEDES = ['madrid', 'barcelona'];
 const sedeValida = s => (SEDES.includes(s) ? s : 'madrid');
 
+// EL MENÚ ES EL DE LA PÁGINA, NO EL DE LA SESIÓN (11/12/2026). Camilo: «a veces
+// si estoy en Barcelona, me sigue mostrando el menú de Madrid, y en Madrid a
+// veces cuando le doy en volver a Madrid, sigue apareciendo el menú lateral de
+// Barcelona». La sede de la sesión es UNA para todas las pestañas: con una
+// pestaña en cada sede, cambiar en una cambiaba el menú de la otra; y abrir una
+// página de Barcelona desde un enlace, el historial o el autocompletado, con la
+// sesión en Madrid, la pintaba con el menú de Madrid (y al revés). Además
+// Selección y ETT ya pintaban el de su página y el resto el de la sesión: por
+// eso pasaba «a veces». Ahora todas: lo que cuelga de /barcelona lleva el menú
+// de Barcelona, y lo demás (Inicio, Chat, Tablero… y todo Madrid) el de Madrid,
+// que es donde están. La sesión sigue decidiendo adónde se cae al entrar.
+const sedeDeLaPagina = ruta => (/^\/barcelona(\/|$)/.test(String(ruta || '')) ? 'barcelona' : 'madrid');
+
 /**
  * Emite la cookie de sesión para un usuario.
  *
@@ -228,6 +241,7 @@ async function sesionVigente(req) {
 // ── Middlewares ─────────────────────────────────────────────────────────────
 // Decodifica la cookie (si hay) y la deja en req.usuario / res.locals. Nunca corta.
 async function cargarSesion(req, res, next) {
+  res.locals.sedeMenu = sedeDeLaPagina(req.path); // el menú lateral: el de la página (ver sedeDeLaPagina)
   const u = verificar(leerCookie(req, COOKIE));
   // A las LARGAS se les comprueba el corte del servidor: bloquear a alguien, o
   // cambiarle la contraseña, tiene que echarle aunque su firma siga siendo
@@ -455,7 +469,7 @@ module.exports = {
   // Firmar un dato con caducidad (`exp`), con el mismo secreto que las sesiones:
   // el enlace de recuperar el acceso (26/11/2026).
   firmarDato: firmar, verificarDato: verificar,
-  COOKIE, SEDES, sedeValida,
+  COOKIE, SEDES, sedeValida, sedeDeLaPagina,
   ponerSesion, renovarSesion, cerrarSesion, DURACION_LARGA_MS, DURACION_MS,
   dispositivoDe, olvidarSesion, sesionVigente,
   cargarSesion, protegido, forzarCambio, controlAcceso, cargarPermisos,

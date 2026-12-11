@@ -133,9 +133,13 @@
     <div id="menu-panel"
          class="h-full w-full flex flex-col bg-telecab-card/80 backdrop-blur-xl border-r border-telecab-border">
 
-    <%# LA SEDE de la sesión (el selector del login, 07/10/2026). Barcelona tiene
-        su propio menú: planificador, reporte de horas y Visibilidad. %>
-    <% const sedeSesion = (typeof sede !== 'undefined' && sede) ? sede : 'madrid';
+    <%# LA SEDE DE LA PÁGINA (11/12/2026), no la de la sesión: lo que cuelga de
+        /barcelona lleva el menú de Barcelona y lo demás el de Madrid
+        (sesion.sedeDeLaPagina). Con la de la sesión, una pestaña en cada sede o un
+        enlace a la otra sede pintaban el menú equivocado. Barcelona tiene su
+        propio menú: planificador, reporte de horas, Visibilidad, Plantilla… %>
+    <% const sedeSesion = (typeof sedeMenu !== 'undefined' && sedeMenu) ? sedeMenu
+         : ((typeof sede !== 'undefined' && sede) ? sede : 'madrid');
        // Fuera de los dos menús: el pie también la usa.
        const seccionActiva = typeof seccion !== 'undefined' ? seccion : ''; %>
 
