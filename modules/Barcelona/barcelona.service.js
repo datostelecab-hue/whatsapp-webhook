@@ -289,6 +289,78 @@ async function tablero({ fecha } = {}) {
   return armarTablero({ dia, conductores, coches, plan, est, promedioDe: await promedios() });
 }
 
+// ── PARA LOS ASISTENTES DE IA (14/12/2026): leer, nada más ──────────────────
+
+/**
+ * EL CUADRANTE DE UN DÍA, SIN EL PROMEDIO: el mismo tablero (la misma forma y
+ * las mismas reglas, armarTablero) pero sin pedir el promedio de horas, que es
+ * lo más caro de pintarlo (lee los apuntes de BOLT del mes) y no es cuadrante,
+ * es rendimiento. `promedio` sale null. Lleva además `fichaDe`: de qué ficha es
+ * cada cuenta (db/319), para poder preguntar después por esa persona.
+ * Si falta una migración, { faltaMigracion } como tablero().
+ */
+async function cuadranteDelDia({ fecha } = {}) {
+  const dia = esFecha(fecha) ? fecha : hoyMadrid();
+  let conductores, coches, plan, est, fichas;
+  try {
+    [conductores, coches, plan, est, fichas] = await Promise.all([
+      repo.conductores(SEDE), repo.coches(SEDE), repo.planEntre(SEDE, dia, dia), repo.estructura(SEDE),
+      repo.fichasDeCuentas(SEDE),
+    ]);
+  } catch (e) {
+    return { faltaMigracion: await migracionQueFalta(e), fecha: dia, hoy: hoyMadrid() };
+  }
+  const t = armarTablero({ dia, conductores, coches, plan, est, promedioDe: () => null });
+  return { ...t, fichaDe: Object.fromEntries(fichas) };
+}
+
+/**
+ * LOS TURNOS DE UNA FICHA ENTRE DOS FECHAS, día a día, con las reglas de
+ * barcelona.plan (planDelDia: los fijos que no libran y lo que coge cada
+ * casilla de CT). La ficha llega a sus cuentas de BOLT por sede_conductor_bolt
+ * (db/319); una ficha puede tener más de una. Aquí no hay ausencias (las
+ * personas eran cuentas de BOLT hasta db/319, Barcelona.md), así que cada día
+ * es 'trabaja', 'libra' (tiene plaza o casilla ese día y no le toca) o
+ * 'sin_plaza'.
+ *
+ * Las fechas, 'AAAA-MM-DD' en orden, las comprueba quien llama (y el tope).
+ * null si la ficha no tiene ninguna cuenta de Barcelona.
+ * → { cuentas, dias: [{ fecha, estado, turnos: [{ turno, matricula, plaza, cuadrante, zona }] }] }
+ *   o { faltaMigracion }.
+ */
+async function turnosDe({ conductorId, desde, hasta } = {}) {
+  // La red, por si alguien llama sin comprobar: un rango al revés o de años
+  // sería un bucle de días que nadie ha pedido.
+  if (!esFecha(desde) || !esFecha(hasta) || hasta < desde || hasta > sumar(desde, 366)) {
+    throw new Error(`turnosDe: fechas AAAA-MM-DD, en orden y como mucho un año (llegó ${desde} – ${hasta})`);
+  }
+  const uuids = new Set(await repo.cuentasDeFicha(SEDE, conductorId));
+  if (!uuids.size) return null;
+  let plan, est;
+  try {
+    [plan, est] = await Promise.all([planParaHoras(desde, hasta), repo.estructura(SEDE)]);
+  } catch (e) {
+    return { faltaMigracion: await migracionQueFalta(e) };
+  }
+  const reglas = P.crear(plan);
+  const cuadrante = new Map(est.cuadrantes.map(q => [String(q.id), q]));
+  const zona = new Map(est.zonas.map(z => [String(z.id), z.nombre]));
+  const dias = [];
+  for (let d = desde; d <= hasta; d = sumar(d, 1)) {
+    const turnos = reglas.planDelDia(d).filter(a => uuids.has(a.uuid)).map(a => {
+      const q = cuadrante.get(String(reglas.cuadranteDe(a.matricula, d)));
+      return {
+        turno: a.turno, matricula: a.matricula, plaza: a.rol === 'ct' ? 'CT' : 'Fijo',
+        cuadrante: q ? Number(q.numero) : null, zona: q && q.zonaId ? (zona.get(String(q.zonaId)) || null) : null,
+      };
+    }).sort((a, b) => TURNOS.indexOf(a.turno) - TURNOS.indexOf(b.turno) || a.matricula.localeCompare(b.matricula));
+    const tienePlaza = reglas.vigentesEn(d).some(a => uuids.has(a.uuid))
+      || reglas.casillasVigentes(d).some(c => c.uuid && uuids.has(c.uuid));
+    dias.push({ fecha: d, estado: turnos.length ? 'trabaja' : (tienePlaza ? 'libra' : 'sin_plaza'), turnos });
+  }
+  return { cuentas: uuids.size, dias };
+}
+
 /** El tablero, con los datos ya leídos. */
 function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
   const reglas = P.crear(plan);
@@ -1102,4 +1174,6 @@ module.exports = {
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, borrarCuadrante, cocheEnCuadrante,
   agregarCasilla, personaCasilla, quitarCasilla, planificadorExcel,
   hoyMadrid, ratos, planParaHoras, cochesPlanificados, reporte, reporteExcel, cocheActivo, reporteSemanal, reporteSemanalExcel,
+  // Para los asistentes de IA (modules/IA/herramientas/turnos.js): solo leen.
+  cuadranteDelDia, turnosDe,
 };

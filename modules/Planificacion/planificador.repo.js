@@ -2896,6 +2896,99 @@ async function salidasPorCoche(dia) {
   };
 }
 
+// ── LOS TURNOS DE UNA PERSONA (14/12/2026, asistentes de IA) ─────────────────
+// «¿Qué días trabaja X esta semana?», «¿con qué coche sale el sábado?». El
+// tablero contesta eso, pero para TODA la flota y una semana entera: unas 20
+// consultas y f_cobertura de siete días (coste ~24.700 en el EXPLAIN de la
+// copia). Aquí es UNA persona y hasta un mes, y f_cobertura se pide con
+// `WHERE conductor_id`: es LANGUAGE sql STABLE, PostgreSQL la despliega dentro
+// de la consulta y el filtro baja hasta idx_asig_cond (EXPLAIN ANALYZE en la
+// copia local, 14/12/2026: coste ~3.300 y 10 ms para 31 días de una persona).
+//
+// SIN COPIAR LA REGLA. Para decir «estaba planificado, pero de vacaciones»
+// haría falta el plan sin descontar ausencias, y eso sería otra copia de la
+// regla de f_cobertura (ya hay una en salidasPorCoche). No hace falta: lo único
+// que f_cobertura le quita a una persona que tiene plaza es su ausencia
+// (conductor_estado_hist) o un relevo (plan_relevo), y las dos se leen tal cual.
+// Lo que queda —tiene plaza ese día y no sale en f_cobertura— es que libra.
+//
+// Aquí solo se lee, en crudo; qué es cada día lo decide tablero.service.turnosDe.
+// Sin `motivo` de la ausencia ni del relevo: son texto libre y pueden llevar
+// salud. La situación (la etiqueta del catálogo) es la que pinta el planificador.
+
+/**
+ * Lo que hace falta para contar los turnos de una persona entre dos fechas
+ * ('AAAA-MM-DD', las dos incluidas). null si no hay ficha con ese id.
+ *
+ * @returns {Promise<null|{ persona: { id, nombre, sede, es_prueba, es_centinela },
+ *   cobertura: [{ dia, turno, rol, orden_ct, matricula, zona, cuadrante_id }],
+ *   plazas: [{ desde, hasta }], ausencias: [{ estado, etiqueta, desde, hasta }],
+ *   relevos: [{ dia, turno, matricula, entra }] }>}
+ */
+async function turnosDe({ conductorId, desde, hasta }) {
+  const id = Number(conductorId);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const p = await db.consulta(
+    `SELECT c.id, c.sede, c.es_centinela, ${await pruebas.columna('c')},
+            -- BOLT PRIMERO (regla de la casa), como salidasHoy.
+            COALESCE(NULLIF(btrim(ext.externo_nombre), ''),
+                     NULLIF(COALESCE(NULLIF(btrim(c.nombre_bolt), ''), btrim(c.nombre || ' ' || COALESCE(c.apellidos, ''))), ''),
+                     '#' || c.id::text) AS nombre
+       FROM conductor c
+       LEFT JOIN LATERAL (
+         SELECT externo_nombre FROM conductor_externo
+          WHERE conductor_id = c.id AND sistema = 'bolt' AND visto_hasta IS NULL
+          ORDER BY (estado_externo = 'active') DESC, visto_at DESC NULLS LAST LIMIT 1) ext ON TRUE
+      WHERE c.id = $1`, [id]);
+  if (!p.rows.length) return null;
+
+  const [cobertura, plazas, ausencias, relevos] = await Promise.all([
+    // Quién cubre de verdad, con el interruptor operativo (TRUE), como el
+    // tablero: dentro de un evento la ausencia no quita a nadie (db/104).
+    db.consulta(
+      `SELECT to_char(f.dia, 'YYYY-MM-DD') AS dia, t.codigo AS turno, f.rol, f.orden_ct,
+              v.matricula, COALESCE(bz.nombre, cbz.nombre) AS zona, cu.id::text AS cuadrante_id
+         FROM f_cobertura($2::date, $3::date, TRUE) f
+         JOIN turno t    ON t.id = f.turno_id
+         JOIN vehiculo v ON v.id = f.vehiculo_id
+         LEFT JOIN base_zona bz  ON bz.id = v.base_zona_id
+         LEFT JOIN cuadrante cu  ON cu.id = v.cuadrante_id AND cu.baja_at IS NULL
+         LEFT JOIN base_zona cbz ON cbz.id = cu.base_zona_id
+        WHERE f.conductor_id = $1
+        ORDER BY f.dia, t.id, v.matricula`, [id, desde, hasta]),
+    // Sus plazas en esas fechas: con una ese día y sin salir en f_cobertura, libra.
+    // Sin mirar retirada_at, como f_cobertura (db/154).
+    db.consulta(
+      `SELECT to_char(a.desde, 'YYYY-MM-DD') AS desde, to_char(a.hasta, 'YYYY-MM-DD') AS hasta
+         FROM asignacion a
+         JOIN plaza p ON p.id = a.plaza_id AND p.baja_at IS NULL
+        WHERE a.conductor_id = $1 AND a.desde <= $3::date AND (a.hasta IS NULL OR a.hasta >= $2::date)`, [id, desde, hasta]),
+    db.consulta(
+      `SELECT h.estado, ce.etiqueta,
+              to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta
+         FROM conductor_estado_hist h
+         JOIN cat_estado_conductor ce ON ce.codigo = h.estado
+        WHERE h.conductor_id = $1 AND ce.es_ausencia
+          AND h.desde <= $3::date AND (h.hasta IS NULL OR h.hasta >= $2::date)
+        ORDER BY h.desde, h.id`, [id, desde, hasta]),
+    db.consulta(
+      `SELECT to_char(pr.dia, 'YYYY-MM-DD') AS dia, t.codigo AS turno, v.matricula,
+              COALESCE(NULLIF(btrim(ce.nombre_bolt), ''), btrim(ce.nombre || ' ' || COALESCE(ce.apellidos, ''))) AS entra
+         FROM plan_relevo pr
+         JOIN turno t      ON t.id = pr.turno_id
+         JOIN vehiculo v   ON v.id = pr.vehiculo_id
+         JOIN conductor ce ON ce.id = pr.conductor_entra
+        WHERE pr.conductor_sale = $1 AND pr.anulado_at IS NULL
+          AND pr.dia BETWEEN $2::date AND $3::date
+        ORDER BY pr.dia, t.id`, [id, desde, hasta]),
+  ]);
+  const x = p.rows[0];
+  return {
+    persona: { id: Number(x.id), nombre: x.nombre, sede: x.sede || 'madrid', es_prueba: !!x.es_prueba, es_centinela: !!x.es_centinela },
+    cobertura: cobertura.rows, plazas: plazas.rows, ausencias: ausencias.rows, relevos: relevos.rows,
+  };
+}
+
 async function contactos() {
   const r = await db.consulta(
     `SELECT c.id,
@@ -3131,7 +3224,7 @@ module.exports = {
   quitarCorreturnos, volverConCorreturnos,
   comprobarPlan, quitarRelevo, relevosEntre, MOTIVOS_RELEVO, liberarPlaza, reponer,
   crearLibranzaExcepcional, borrarLibranzaExcepcional,
-  listarCuadrantes, salidasHoy, salidasPorCoche, GRUPOS_SALIDA: GRUPOS,
+  listarCuadrantes, salidasHoy, salidasPorCoche, GRUPOS_SALIDA: GRUPOS, turnosDe,
   contactos, crearCuadrante, anadirBloque, borrarCuadrante, meterCoche, asignarCTcuadrante,
   lunesDe, semanaDesde, fechaDe, parsearDias, vispera, DIAS, LETRAS,
 };

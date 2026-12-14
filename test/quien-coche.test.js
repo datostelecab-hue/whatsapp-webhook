@@ -313,3 +313,29 @@ test('un día que no existe no se consulta, y el PDF translitera los nombres que
   assert.equal(L('Šimić'), 'Šimic');
   assert.equal(L('A\u0081B'), 'A B');
 });
+
+// ── Sin Mapon en el momento, para la IA del ERP (14/12/2026) ───────────────
+
+test('con enVivo en false no se le pregunta a Mapon, aunque haya clave, y la pantalla sigue preguntando', t => conBase(async ({ consulta, fabrica }) => {
+  await escenario(consulta, fabrica);
+  const orig = { configurado: mapon.configurado, recorridoUnidad: mapon.recorridoUnidad, posicionEn: mapon.posicionEn };
+  t.after(() => Object.assign(mapon, orig));
+  const pedido = [];
+  mapon.configurado = () => true;
+  mapon.recorridoUnidad = async unidad => { pedido.push(['recorrido', unidad]); return []; };
+  mapon.posicionEn = async unidad => { pedido.push(['posicion', unidad]); return { t: Date.now(), lat: 40.41, lng: -3.70 }; };
+
+  const r = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, {}, { enVivo: false });
+  assert.deepEqual(pedido, [], 'ni el recorrido ni la posición');
+  const m = r.secciones.find(s => s.id === 'mapon');
+  assert.equal(m.mapa, null);
+  assert.ok(m.notas.some(n => /Sin preguntar a Mapon en el momento/.test(n)));
+  assert.ok(!m.notas.some(n => /sin clave|Posición del GPS/.test(n)));
+  assert.ok(m.filas.some(f => /12 km/.test(f.que)), 'lo guardado sale igual');
+  assert.equal(r.propuesta.dudosa, false, 'la propuesta no depende de Mapon');
+
+  // Sin la opción, como siempre: se pregunta.
+  const p = await svc.consultar({ matricula: '9001QCX', fecha: DIA, hora: '10:00' }, {});
+  assert.deepEqual(pedido.map(x => x[0]).sort(), ['posicion', 'recorrido']);
+  assert.deepEqual(p.secciones.find(s => s.id === 'mapon').mapa, { lat: 40.41, lng: -3.70 });
+}));

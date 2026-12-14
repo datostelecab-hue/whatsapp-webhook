@@ -1,0 +1,22 @@
+<%#
+  POR QUÉ NO SE PUEDE CONECTAR UN ASISTENTE (layout-auth, sin JavaScript).
+  Sale cuando el ERP NO debe devolver a la persona al programa: un programa que
+  no está en la lista, una dirección de vuelta que no es la suya, una pantalla
+  caducada o tocada, o un usuario sin la llave. Dice qué ha pasado y qué hacer.
+%>
+<div class="form-acceso">
+  <p class="flex items-center gap-2 mb-2 text-xs font-semibold uppercase tracking-wider text-telecab-gold">
+    <i class="fa-solid fa-plug" aria-hidden="true"></i>Conectar un asistente de IA
+  </p>
+  <h1><%= titulo %></h1>
+
+  <div role="alert" class="aviso error">
+    <i class="fa-solid fa-circle-exclamation mt-0.5" aria-hidden="true"></i><span><%= mensaje %></span>
+  </div>
+
+  <% if (typeof consejo !== 'undefined' && consejo) { %>
+    <p class="bajada"><%= consejo %></p>
+  <% } %>
+
+  <a href="/inicio" class="enlace"><i class="fa-solid fa-arrow-left mr-1.5" aria-hidden="true"></i>Ir al ERP</a>
+</div>

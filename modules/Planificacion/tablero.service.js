@@ -38,7 +38,7 @@ const inc = require('../Seleccion/incorporaciones.service');   // la puerta de S
 // Por la PUERTA de los otros módulos, no por su repositorio.
 const veh = require('../Vehiculos/vehiculos.service');
 const conductores = require('../Conductores/plantilla.service');
-const { DIAS_CORTOS, LETRAS_DIA } = require('../../services/nucleo');
+const { DIAS_CORTOS, DIAS_LARGOS, LETRAS_DIA } = require('../../services/nucleo');
 
 // ── La pantalla ────────────────────────────────────────────────────────────
 
@@ -384,6 +384,92 @@ const GRUPOS_SALIDA = plan.GRUPOS_SALIDA;
 /** Las salidas de los próximos días, coche a coche. Para el Excel de turnos. */
 const salidasPorCoche = (...a) => plan.salidasPorCoche(...a);
 
+/**
+ * Los eventos (modo eventos) que tocan unas fechas, con la condición de
+ * f_cobertura: esos días las ausencias no quitan a nadie. [{ nombre, desde, hasta }]
+ */
+const eventosEntre = (desde, hasta) => eventos.queTocan(desde, hasta);
+
+// ── Los turnos de UNA persona (14/12/2026, asistentes de IA) ────────────────
+// Lo que pregunta la oficina («¿qué días trabaja X?») sin pedir el tablero de
+// toda la flota. Las lecturas, en planificador.repo.turnosDe (el porqué de que
+// no copie la regla de f_cobertura está allí).
+
+/** El día siguiente de un 'AAAA-MM-DD', por el calendario (sin husos: Trampas conocidas). */
+function diaSiguiente(iso) {
+  const [a, m, d] = iso.split('-').map(Number);
+  const t = new Date(Date.UTC(a, m - 1, d + 1));
+  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
+}
+/** 1 = lunes … 7 = domingo, sin la zona horaria del servidor. */
+const isodow = iso => {
+  const [a, m, d] = iso.split('-').map(Number);
+  return ((new Date(Date.UTC(a, m - 1, d)).getUTCDay() + 6) % 7) + 1;
+};
+/** ¿Vale ese día? desde ≤ día ≤ hasta (sin hasta, para siempre). */
+const vigenteEl = (x, dia) => x.desde <= dia && (!x.hasta || x.hasta >= dia);
+
+/**
+ * LOS TURNOS DE UNA PERSONA ENTRE DOS FECHAS, día a día. El estado de cada día,
+ * en este orden:
+ *   'trabaja'    sale en f_cobertura: turno, coche, plaza, cuadrante y zona
+ *   'relevado'   le tocaba y un relevo le aparta ese día (plan_relevo)
+ *   'ausente'    tiene una ausencia: la situación del planificador (Vacaciones…)
+ *   'libra'      tiene plaza ese día, pero no le toca
+ *   'sin_plaza'  ninguna plaza ese día
+ * Va primero «trabaja» porque dentro de un evento la ausencia no quita a nadie
+ * (db/104): ese día sale trabajando, con su ausencia al lado, como en el tablero.
+ *
+ * Las fechas, 'AAAA-MM-DD' que existan y en orden, las comprueba quien llama (y
+ * el tope de días, que es suyo). null si no hay ficha con ese id, si es la
+ * ficha de pruebas (db/281) o el centinela «(sin mapear)»: no son gente del
+ * cuadrante.
+ */
+async function turnosDe({ conductorId, desde, hasta } = {}) {
+  // La red, por si alguien llama sin comprobar: un rango al revés o de años
+  // sería un bucle de días que nadie ha pedido.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(hasta || '') || hasta < desde
+      || Date.parse(hasta) - Date.parse(desde) > 366 * 86400000) {
+    throw new Error(`turnosDe: fechas AAAA-MM-DD, en orden y como mucho un año (llegó ${desde} – ${hasta})`);
+  }
+  const [r, vivos, evs] = await Promise.all([
+    plan.turnosDe({ conductorId, desde, hasta }), plan.listarCuadrantes(), eventos.queTocan(desde, hasta),
+  ]);
+  if (!r || r.persona.es_prueba || r.persona.es_centinela) return null;
+  // El número VIVO del cuadrante (se renumera 1..N), el que dice la gente.
+  const numeroDe = new Map(vivos.map(c => [String(c.id), c.numero]));
+  const dias = [];
+  for (let d = desde; d <= hasta; d = diaSiguiente(d)) {
+    const turnos = r.cobertura.filter(x => x.dia === d).map(x => ({
+      turno: x.turno,
+      matricula: x.matricula,
+      plaza: x.rol === 'CT' ? `CT${x.orden_ct || ''}` : 'Fijo',
+      cuadrante: x.cuadrante_id ? (numeroDe.get(String(x.cuadrante_id)) || null) : null,
+      zona: x.zona || null,
+    }));
+    const relevos = r.relevos.filter(x => x.dia === d)
+      .map(x => ({ turno: x.turno, matricula: x.matricula, entra: x.entra || null }));
+    // Si se pisan dos, la que empezó la última (como quienCoche.repo.cuadrante).
+    const ausencia = r.ausencias.filter(x => vigenteEl(x, d)).pop() || null;
+    const estado = turnos.length ? 'trabaja'
+      : relevos.length ? 'relevado'
+        : ausencia ? 'ausente'
+          : r.plazas.some(x => vigenteEl(x, d)) ? 'libra' : 'sin_plaza';
+    // TodoTurno de verdad: el día y la noche DEL MISMO COCHE (como salidasPorCoche).
+    const deDia = new Set(turnos.filter(t => t.turno === 'dia').map(t => t.matricula));
+    const ev = evs.find(e => vigenteEl(e, d));
+    dias.push({
+      fecha: d, diaSemana: DIAS_LARGOS[isodow(d) - 1], estado, turnos,
+      todoTurno: turnos.some(t => t.turno === 'noche' && deDia.has(t.matricula)),
+      relevos,
+      ausencia: ausencia ? { situacion: ausencia.etiqueta, desde: ausencia.desde, hasta: ausencia.hasta || null } : null,
+      evento: ev ? ev.nombre : null,
+    });
+  }
+  const { id, nombre, sede } = r.persona;
+  return { conductor: { id, nombre, sede }, desde, hasta, dias, eventos: evs };
+}
+
 /** El lunes de la semana en la que cae ese día. */
 const lunesDe = (...a) => plan.lunesDe(...a);
 
@@ -434,6 +520,7 @@ module.exports = {
   fichajeEstado, fichajeConductor,
   // La puerta
   contactos, salidasHoy, salidasPorCoche, lunesDe, parrilla, GRUPOS_SALIDA,
+  turnosDe, eventosEntre,
 
   liberarPlaza, reponer, repasarEventos,
 };

@@ -52,14 +52,21 @@ function pool() {
   return _pool;
 }
 
-const consulta = (sql, params) => pool().query(sql, params);
+// SOLO LECTURA (14/12/2026, db/327): la misma guarda que services/db.js. Una
+// lectura de la IA que pase por aquí tampoco puede escribir en las fv_*.
+const soloLectura = require('../soloLectura');
+
+const consulta = (sql, params) => {
+  try { soloLectura.vigilar(sql); } catch (e) { return Promise.reject(e); }
+  return pool().query(sql, params);
+};
 
 /** Varias sentencias como una sola cosa: o entran todas o no entra ninguna. */
 async function transaccion(fn) {
   const cli = await pool().connect();
   try {
     await cli.query('BEGIN');
-    const r = await fn(cli);
+    const r = await fn(soloLectura.enSoloLectura() ? soloLectura.conGuarda(cli) : cli);
     await cli.query('COMMIT');
     return r;
   } catch (e) {

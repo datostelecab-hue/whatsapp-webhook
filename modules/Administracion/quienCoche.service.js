@@ -200,8 +200,11 @@ function seccionPuertas({ puertas, ultima, motor }, ts, r) {
   return { id: 'puertas', titulo: 'Puertas y motor', icono: 'fa-key', resumen, filas, notas: [] };
 }
 
-/** Mapon: dónde estaba el coche y a quién le atribuyó cada trayecto. */
-function seccionMapon({ vivo, vivoError, guardadas, nombres, posicion, zonas, unidad }, ts, r) {
+/**
+ * Mapon: dónde estaba el coche y a quién le atribuyó cada trayecto.
+ * `enVivo` en false: no se le preguntó en el momento (ver consultar) y se dice.
+ */
+function seccionMapon({ vivo, vivoError, guardadas, nombres, posicion, zonas, unidad, enVivo = true }, ts, r) {
   const quienEs = id => (id ? (nombres.get(String(id)) || `Conductor de Mapon n.º ${id}`) : 'Sin conductor en Mapon');
   // Un trayecto guardado se cambia por el de Mapon en vivo solo si una RUTA en
   // vivo lo pisa: con una respuesta vacía, lo guardado se queda (revisión, 02/12/2026).
@@ -227,6 +230,7 @@ function seccionMapon({ vivo, vivoError, guardadas, nombres, posicion, zonas, un
   const filas = [...deGuardadas, ...deVivo, ...deZonas].sort((a, b) => a.desdeTs - b.desdeTs);
   const notas = [];
   if (!unidad) notas.push('Este coche no tiene equipo de Mapon conocido.');
+  else if (!enVivo) notas.push('Sin preguntar a Mapon en el momento: solo los trayectos guardados y las zonas, sin direcciones, paradas ni punto del GPS.');
   else if (vivoError) notas.push(`Mapon no ha contestado (${vivoError}): van los trayectos guardados, sin direcciones ni paradas.`);
   else if (vivo && !vivo.length) notas.push('Mapon no ha devuelto nada de ese equipo en esas horas: van los trayectos guardados.');
   const aHora = deVivo.find(f => f.ahora) || deGuardadas.find(f => f.ahora);
@@ -279,8 +283,16 @@ function ultimos({ bolt, bot, puerta, maponUlt }, ts, r) {
 /**
  * Todo lo que se sabe de quién pudo tener ese coche a esa hora. Solo lectura.
  * `quien` es quien consulta: sale en el justificante.
+ *
+ * `enVivo` (14/12/2026, la IA del ERP): con false NO se le pregunta a Mapon en
+ * el momento; salen solo los trayectos guardados y las zonas, con una nota que
+ * lo dice. Es para quien no es la pantalla: una IA no puede salir a una API de
+ * fuera (la regla de la ingesta) ni sacar el punto del GPS de una persona. No
+ * vale apagar `mapon.configurado` como hacen las pruebas: es de todo el proceso
+ * y apagaría Mapon a la vez en la pantalla de otro. Por defecto, como siempre:
+ * la pantalla y el justificante no lo pasan.
  */
-async function consultar(datos = {}, quien = {}) {
+async function consultar(datos = {}, quien = {}, { enVivo = true } = {}) {
   const q = leer(datos);
   const coche = await repo.coche(q.mat);
   if (!coche.id && !coche.enBolt) throw error('Esa matrícula no está ni en Vehículos ni en BOLT', 404);
@@ -302,6 +314,7 @@ async function consultar(datos = {}, quien = {}) {
   };
   // El equipo de Mapon de ESE día (el de hoy puede ser otro); si no se sabe, el de hoy.
   const unidad = (await repo.unidadEn(q.mat, q.ts).catch(() => null)) || coche.unidadMapon;
+  const preguntarMapon = enVivo && !!unidad && mapon.configurado();
   const [propuesta, estado, tramos, ultBolt, frescura, plan, turnosBot, ultBot, puertas, ultPuerta, motor,
     guardadas, zonas, repostajes, excesos, vivo, posicion, consultor] = await Promise.all([
     intenta('propuesta', () => sugerencia.sugerir(q.mat, q.instante), null),
@@ -319,10 +332,11 @@ async function consultar(datos = {}, quien = {}) {
     intenta('mapon', () => repo.zonas(unidad, desde, hasta), []),
     intenta('otras', () => repo.repostajes(q.mat, coche.id, desde, hasta), []),
     intenta('otras', () => repo.excesos(q.mat, desde, hasta), []),
-    // Mapon en el momento (Camilo: «Sí, preguntarle»). Sin equipo o sin clave, no se pregunta.
-    unidad && mapon.configurado() ? mapon.recorridoUnidad(unidad, (ts - MAPON.antes * 60) * 1000, (ts + MAPON.despues * 60) * 1000)
+    // Mapon en el momento (Camilo: «Sí, preguntarle»). Sin equipo o sin clave, no
+    // se pregunta; con enVivo en false, tampoco.
+    preguntarMapon ? mapon.recorridoUnidad(unidad, (ts - MAPON.antes * 60) * 1000, (ts + MAPON.despues * 60) * 1000)
       .catch(e => { errores.maponVivo = e.message; return null; }) : Promise.resolve(null),
-    unidad && mapon.configurado() ? mapon.posicionEn(unidad, ts * 1000).catch(() => null) : Promise.resolve(null),
+    preguntarMapon ? mapon.posicionEn(unidad, ts * 1000).catch(() => null) : Promise.resolve(null),
     intenta('usuario', () => repo.nombreUsuario(quien.usuarioId), null),
   ]);
 
@@ -340,8 +354,8 @@ async function consultar(datos = {}, quien = {}) {
     conError(seccionCuadrante({ plan, botDe, turno, previo, coche }, ts, r, q.mat), 'cuadrante'),
     conError(seccionBot({ turnos: turnosBot, ultimo: ultBot }, ts, r), 'bot'),
     conError(seccionPuertas({ puertas, ultima: ultPuerta, motor }, ts, r), 'puertas'),
-    conError(seccionMapon({ vivo, vivoError: errores.maponVivo || (unidad && !mapon.configurado() ? 'sin clave de Mapon' : null),
-      guardadas, nombres, posicion, zonas, unidad }, ts, r), 'mapon'),
+    conError(seccionMapon({ vivo, vivoError: errores.maponVivo || (enVivo && unidad && !mapon.configurado() ? 'sin clave de Mapon' : null),
+      guardadas, nombres, posicion, zonas, unidad, enVivo }, ts, r), 'mapon'),
     conError(seccionOtras({ repostajes, excesos }, ts, r), 'otras'),
   ];
 

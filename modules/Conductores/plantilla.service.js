@@ -270,6 +270,33 @@ const frescura = () => require('../../services/ingesta').estado();
  */
 const buscarPersona = pistas => con.buscarPersona(pistas || {});
 
+/**
+ * BUSCAR A ALGUIEN EN LA PLANTILLA DE MADRID (14/12/2026, para los asistentes
+ * de IA). Unos pocos candidatos con lo justo para elegir —nº de ficha, nombres,
+ * situación, contrato, coche de hoy y por qué casó—, sin pasar por `lista()`
+ * (cara, y con el DNI y la dirección de todo el mundo). `pistas`:
+ * { nombre, dni, telefono, ficha, legajo, matricula }, vale con que case una.
+ * Barcelona tiene la suya (Barcelona/plantilla.service.buscar).
+ */
+const buscar = (pistas, opciones) => con.buscar(pistas || {}, opciones || {});
+// Cómo se leen esas pistas y un nombre al compararlo: la búsqueda de Barcelona
+// usa la misma regla (no una copia), y entra por aquí y no por el repositorio.
+const pistasEnLimpio = pistas => con.pistasEnLimpio(pistas);
+const textoDeBusqueda = texto => con.textoDeBusqueda(texto);
+
+/**
+ * LA FICHA PARA LEERLA (14/12/2026, asistentes de IA): la fila de Plantilla,
+ * sus contratos y sus papeles, sin lo que `ficha` calcula para la pantalla y
+ * sus botones (descifrar el IBAN para enmascararlo, las cuentas prestadas y su
+ * libro con IPs, si se le puede anular el alta). null si no hay esa ficha; de
+ * una de Barcelona, solo { sede: 'barcelona' }: se lee en su plantilla.
+ */
+async function fichaDeConsulta(id) {
+  const f = await con.fichaDeConsulta(Number(id));
+  if (!f || f.sede !== 'madrid') return f;
+  return { ...f, documentos: await documentosDe(Number(id)) };
+}
+
 // ── Escritura ──────────────────────────────────────────────────────────────
 // Casi todo es pasar el recado: la regla de cada cambio vive en el repositorio,
 // que es quien sabe cerrar una vigencia y abrir la siguiente en una sola
@@ -789,6 +816,7 @@ const documentosQueVencen = dias => docs.porVencer({ dias });
 
 module.exports = {
   paraLaPantalla, lista, mediaDelMes, ficha, hoja, catalogos, campos, buscarPersona,
+  buscar, pistasEnLimpio, textoDeBusqueda, fichaDeConsulta,
   boltLibres, boltSugerencias, boltAuto, altaEnBolt, boltEstado, frescura,
   crear, actualizar, cambiarSituacion, anadirAusencia, editarAusencia, borrarAusencia, corregirVacaciones, vacacionesParaLaPantalla, tiposPermiso, libranzasSugeridas,
   permisosParaLaPantalla, saldoPermisos,

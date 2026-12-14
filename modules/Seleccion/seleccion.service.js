@@ -256,6 +256,23 @@ async function faltaParaFichaDeConductor(conductorId) {
   return faltaParaLaFicha(datos, { documentos: documentos || [] });
 }
 
+/**
+ * Lo mismo, por la CANDIDATURA (14/12/2026, para los asistentes de IA): lo que
+ * le falta a ESTA candidatura para que `fichaPDF(id)` la genere, sin generarla.
+ *
+ * No vale `faltaParaFichaDeConductor` para eso: va por la persona y mira su
+ * ÚLTIMA candidatura (la fecha de inicio prevista, la jornada), y quien tiene
+ * dos procesos vería lo que le falta al otro. Aquí van los mismos datos que lee
+ * `fichaPDF` —`paraFicha` por el id y los documentos de la ficha—, así que lo
+ * que se dice que falta es justo lo que la ficha pararía. Solo lee.
+ */
+async function faltaParaFichaDeCandidatura(id) {
+  const n = Number(id);
+  const [datos, f] = await Promise.all([cand.paraFicha(n), cand.ficha(n)]);
+  if (!f) throw new Error('No existe esa candidatura');
+  return faltaParaLaFicha(datos, { documentos: f.documentos || [] });
+}
+
 async function generarFicha(datos, documentos, { guardar = true, fechaInicio = null } = {}, quien = {}) {
   const f = { documentos };
   // LA FECHA QUE SE ELIGE AL GENERARLA (08/10/2026): la de alguien de la ETT que
@@ -486,7 +503,13 @@ const alContratarEnOtraSede = (conductorId, { alta } = {}, quien = {}) =>
 const faltaPara = (conductorId, via) => require('./exigencia.repo').faltaPara(conductorId, via);
 
 module.exports = {
-  DOCUMENTOS, faltaPara, faltaParaLaFicha, faltaParaFichaDeConductor, sedeDe, sedeDeDocumento, _fijosDe: fijosDe,
+  DOCUMENTOS, faltaPara, faltaParaLaFicha, faltaParaFichaDeConductor, faltaParaFichaDeCandidatura,
+  // Si un papel del catálogo es opcional en una sede (el de delitos sexuales en
+  // Barcelona). La regla vive en exigencia.repo; se ofrece por aquí para que quien
+  // enseña el catálogo desde fuera del módulo (los asistentes de IA) diga lo mismo
+  // que la pantalla sin entrar por el repositorio.
+  opcionalEn,
+  sedeDe, sedeDeDocumento, _fijosDe: fijosDe,
   paraLaPantalla, lista, ficha, catalogos, porTelefono,
   abrir, guardar, cambiarEstado, pasarARRHH, eliminar, alContratar, alContratarEnOtraSede,
   tramoFinal, tramitarAlta, marcarExcelAlta, excelDeAltas,

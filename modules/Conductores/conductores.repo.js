@@ -2434,6 +2434,193 @@ async function buscarPersona({ nombreBolt, dni, telefono } = {}) {
            por: { 1: 'dni', 2: 'telefono', 3: 'nombre_bolt' }[x.por] };
 }
 
+// ── BUSCAR A ALGUIEN CON LO QUE SE TENGA A MANO (14/12/2026, asistentes de IA) ─
+// La caja de Plantilla filtra EN EL NAVEGADOR sobre la lista entera, y
+// `buscarPersona` solo casa exacto y da una persona o nada. Un asistente de IA
+// necesita lo de en medio: «Pérez», «el del 600…», «la ficha 57», y unos pocos
+// CANDIDATOS para que la persona elija, porque el nombre no identifica (hay
+// homónimos). Recorrer `listar()` en cada búsqueda es caro (libranzas, papeles
+// y calificación de cada fila: coste 199.083 en EXPLAIN contra unos 10.000-20.000
+// de esto), así que aquí va una consulta propia que primero encuentra y luego
+// trae lo justo de los pocos que encontró.
+
+/** Un texto como se compara al buscar: sin tildes, en minúsculas, solo letras y cifras separadas por un espacio. */
+const textoDeBusqueda = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * Las pistas de una búsqueda, en limpio. Llegan { nombre, dni, telefono, ficha,
+ * legajo, matricula } (cualquiera, todas opcionales) y salen como se comparan;
+ * lo que no tiene forma de lo que dice ser se descarta en vez de buscar a
+ * ciegas. null si no queda ninguna. Lo usa también la búsqueda de Barcelona:
+ * la misma regla, no una copia.
+ */
+function pistasEnLimpio(pistas = {}) {
+  const p = pistas || {};
+  const sinCeros = s => s.replace(/^0+(?=.)/, '');
+  const palabras = textoDeBusqueda(p.nombre).split(' ').filter(Boolean).slice(0, 8);
+  const doc = String(p.dni == null ? '' : p.dni).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const tel = String(p.telefono == null ? '' : p.telefono).replace(/\D/g, '');
+  const ficha = Number(p.ficha);
+  let legajo = '';
+  try { legajo = p.legajo == null || p.legajo === '' ? '' : (legajoEnLimpio.normalizar(p.legajo) || ''); } catch (_) { legajo = ''; }
+  const mat = String(p.matricula == null ? '' : p.matricula).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const limpias = {
+    palabras,
+    // El DNI con su letra se compara entero; solo con cifras (un DNI sin letra), por las cifras.
+    dni: doc.length >= 5 && /[A-Z]/.test(doc) && /\d/.test(doc) ? sinCeros(doc) : '',
+    dniCifras: /^\d{5,9}$/.test(doc) ? sinCeros(doc) : '',
+    telefono: tel.length >= 9 ? tel.slice(-9) : '',
+    ficha: Number.isSafeInteger(ficha) && ficha > 0 ? ficha : null,
+    legajo,
+    matricula: mat.length >= 4 && mat.length <= 12 ? mat : '',
+  };
+  const hay = limpias.palabras.length || limpias.dni || limpias.dniCifras || limpias.telefono
+    || limpias.ficha || limpias.legajo || limpias.matricula;
+  return hay ? limpias : null;
+}
+
+// Por qué casó cada uno, de lo más seguro a lo menos. El orden es el de la lista.
+const COINCIDE_POR = { 1: 'ficha', 2: 'dni', 3: 'telefono', 4: 'legajo', 5: 'matricula', 6: 'nombre', 7: 'nombre_parcial', 8: 'telefono_anterior' };
+
+/**
+ * Los candidatos de Madrid para unas pistas (ver pistasEnLimpio): vale con que
+ * case una. El nombre casa si TODAS sus palabras están en alguno de sus nombres
+ * (el de BOLT, el suyo, apellidos, el de la Seguridad Social); primero los que
+ * las tienen al principio de una palabra («ana» → Ana antes que Mariana). El
+ * teléfono, por los 9 últimos dígitos: primero el vigente, y al final quien lo
+ * tuvo antes. La matrícula, la del coche que lleva HOY.
+ *
+ * Fuera: la centinela, la ficha de pruebas y las de Barcelona (tienen su
+ * búsqueda en su plantilla). Por omisión salen también las bajas, detrás de los
+ * de alta: «¿este trabajó aquí?» es una pregunta de todos los días.
+ *
+ * Devuelve como mucho `limite` + 1 filas (la de más dice que hay más), solo
+ * con lo que hace falta para elegir: ni DNI, ni teléfono, ni correo, ni nada
+ * del domicilio. Las fechas, ya en AAAA-MM-DD.
+ */
+async function buscar(pistas = {}, { incluirBajas = true, limite = 10 } = {}) {
+  const p = pistasEnLimpio(pistas);
+  if (!p) return [];
+  const tope = Math.min(Math.max(Number(limite) || 10, 1), 50);
+  const r = await db.consulta(`
+    WITH ref AS (SELECT CURRENT_DATE AS dia),
+    hallados AS (
+      SELECT c.id, m.por, ${NOMBRE_BOLT} AS nombre
+        FROM conductor c
+        CROSS JOIN ref
+        LEFT JOIN LATERAL (
+          SELECT externo_nombre FROM conductor_externo
+           WHERE conductor_id = c.id AND sistema = 'bolt' AND visto_hasta IS NULL
+           ORDER BY (estado_externo = 'active') DESC, visto_desde DESC LIMIT 1) bolt ON TRUE
+        -- Todos sus nombres en un texto, como textoDeBusqueda: ' ana perez lopez '.
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN cardinality($1::text[]) > 0
+                      THEN ' ' || regexp_replace(unaccent(lower(concat_ws(' ', c.nombre_bolt, c.nombre, c.apellidos,
+                                 c.nombre_ss, bolt.externo_nombre))), '[^a-z0-9]+', ' ', 'g') || ' ' END AS texto) n
+        CROSS JOIN LATERAL (
+          SELECT CASE
+            WHEN $5::bigint IS NOT NULL AND c.id = $5::bigint THEN 1
+            WHEN $2 <> '' AND ltrim(upper(regexp_replace(COALESCE(c.dni_nie, ''), '[^A-Za-z0-9]', '', 'g')), '0') = $2 THEN 2
+            WHEN $3 <> '' AND ltrim(regexp_replace(COALESCE(c.dni_nie, ''), '[^0-9]', '', 'g'), '0') = $3 THEN 2
+            WHEN $4 <> '' AND EXISTS (SELECT 1 FROM conductor_telefono t
+                                       WHERE t.conductor_id = c.id AND t.sufijo9 = $4 AND t.vigente_hasta IS NULL) THEN 3
+            WHEN $6 <> '' AND c.legajo = $6 THEN 4
+            WHEN $7 <> '' AND EXISTS (
+                   SELECT 1 FROM asignacion a
+                     JOIN plaza p    ON p.id = a.plaza_id
+                     JOIN vehiculo v ON v.id = p.vehiculo_id
+                    WHERE a.conductor_id = c.id AND v.matricula_norm = $7
+                      AND a.desde <= ref.dia AND (a.hasta IS NULL OR a.hasta >= ref.dia)) THEN 5
+            WHEN n.texto IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w WHERE position(' ' || w IN n.texto) = 0) THEN 6
+            WHEN n.texto IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM unnest($1::text[]) w WHERE position(w IN n.texto) = 0) THEN 7
+            WHEN $4 <> '' AND EXISTS (SELECT 1 FROM conductor_telefono t
+                                       WHERE t.conductor_id = c.id AND t.sufijo9 = $4) THEN 8
+          END AS por) m
+       WHERE NOT c.es_centinela${await pruebas.fuera('c')}${await sedeFicha.deMadrid('c')}
+         AND ($8::boolean OR c.empleo_vigente)
+         AND m.por IS NOT NULL
+       ORDER BY m.por, c.empleo_vigente DESC, 3
+       LIMIT $9)
+    SELECT c.id, h.por, h.nombre, ${NOMBRE} AS nombre_legal, c.empleo_vigente,
+           EXISTS (SELECT 1 FROM conductor_periodo_empleo x WHERE x.conductor_id = c.id) AS tuvo_contrato,
+           e.tipo, e.ett_nombre, to_char(e.alta, 'YYYY-MM-DD') AS alta, to_char(e.baja, 'YYYY-MM-DD') AS baja,
+           COALESCE(e.alta > ref.dia, FALSE) AS aun_no_empieza,
+           ultimo.tipo AS ultimo_tipo, ultimo.ett_nombre AS ultimo_ett_nombre,
+           to_char(ultimo.alta, 'YYYY-MM-DD') AS ultimo_alta, to_char(ultimo.baja, 'YYYY-MM-DD') AS fecha_baja,
+           -- La situación y su etiqueta, con la regla de listar(): el contrato manda sobre el estado.
+           CASE WHEN NOT c.empleo_vigente THEN 'baja_empresa' ELSE COALESCE(s.estado, 'activo') END AS situacion,
+           CASE WHEN NOT c.empleo_vigente THEN 'Baja en la empresa'
+                WHEN e.alta > ref.dia     THEN 'Entra el ' || to_char(e.alta, 'DD/MM')
+                ELSE COALESCE(ce.etiqueta, 'Activo') END AS situacion_etiqueta,
+           coche.matricula, coche.rol, coche.turno
+      FROM hallados h
+      JOIN conductor c ON c.id = h.id
+      CROSS JOIN ref
+      LEFT JOIN LATERAL (
+        SELECT tipo, ett_nombre, alta, baja FROM conductor_periodo_empleo
+         WHERE conductor_id = c.id AND (baja IS NULL OR baja >= ref.dia)
+         ORDER BY (baja IS NULL) DESC, alta DESC NULLS LAST LIMIT 1) e ON TRUE
+      LEFT JOIN LATERAL (
+        SELECT tipo, ett_nombre, alta, baja FROM conductor_periodo_empleo
+         WHERE conductor_id = c.id AND baja IS NOT NULL
+         ORDER BY baja DESC LIMIT 1) ultimo ON NOT c.empleo_vigente
+      LEFT JOIN LATERAL (
+        SELECT estado FROM conductor_estado_hist
+         WHERE conductor_id = c.id AND desde <= ref.dia AND (hasta IS NULL OR hasta >= ref.dia)
+         ORDER BY desde DESC, id DESC LIMIT 1) s ON TRUE
+      LEFT JOIN cat_estado_conductor ce ON ce.codigo = s.estado
+      LEFT JOIN LATERAL (
+        SELECT string_agg(DISTINCT v.matricula, ' + ' ORDER BY v.matricula) AS matricula,
+               string_agg(DISTINCT sl.rol, ', ' ORDER BY sl.rol)           AS rol,
+               string_agg(DISTINCT tt.etiqueta, ' + ' ORDER BY tt.etiqueta) AS turno
+          FROM asignacion a
+          JOIN plaza p     ON p.id = a.plaza_id
+          JOIN cat_slot sl ON sl.slot = p.slot
+          JOIN vehiculo v  ON v.id = p.vehiculo_id
+          LEFT JOIN turno tt ON tt.id = sl.turno_id
+         WHERE a.conductor_id = c.id
+           AND a.desde <= ref.dia AND (a.hasta IS NULL OR a.hasta >= ref.dia)) coche ON TRUE
+     ORDER BY h.por, c.empleo_vigente DESC, h.nombre`,
+  [p.palabras, p.dni, p.dniCifras, p.telefono, p.ficha, p.legajo, p.matricula, incluirBajas !== false, tope + 1]);
+
+  // La baja programada (db/191) se dice como en la lista: sigue de alta y se va ese día.
+  const programadas = r.rows.some(x => x.empleo_vigente) ? await bajasProgramadas() : new Map();
+  return r.rows.map(x => ({
+    id: Number(x.id), nombre: x.nombre, nombre_legal: x.nombre_legal, empleo_vigente: x.empleo_vigente,
+    tuvo_contrato: x.tuvo_contrato, tipo: x.tipo, ett_nombre: x.ett_nombre, alta: x.alta, baja: x.baja,
+    aun_no_empieza: x.aun_no_empieza, ultimo_tipo: x.ultimo_tipo, ultimo_ett_nombre: x.ultimo_ett_nombre,
+    ultimo_alta: x.ultimo_alta, fecha_baja: x.fecha_baja, situacion: x.situacion, situacion_etiqueta: x.situacion_etiqueta,
+    baja_prevista: x.empleo_vigente ? ((programadas.get(Number(x.id)) || {}).fecha || null) : null,
+    matricula: x.matricula, rol: x.rol, turno: x.turno,
+    coincide_por: COINCIDE_POR[x.por],
+  }));
+}
+
+/**
+ * LA FICHA PARA LEERLA (14/12/2026, asistentes de IA): la fila de Plantilla
+ * (la MISMA `listar({ id })` de la pantalla: situación, contrato, coche,
+ * libranzas, lo que le falta) y sus contratos, sin lo que `ficha` añade para
+ * la pantalla y sus botones —c.* entero con el domicilio, los historiales de
+ * situaciones con los tickets de las bajas, las cuentas, los alias—.
+ *
+ * Primero mira de qué sede es: una ficha de Barcelona tiene su contrato en
+ * sede_contrato y por aquí saldría «Baja en la empresa». De esas solo devuelve
+ * { sede }, para que se lea en su plantilla. La centinela y la de pruebas no
+ * son personas: null, como una ficha que no existe.
+ */
+async function fichaDeConsulta(id) {
+  const [c] = (await db.consulta(
+    `SELECT ${await sedeFicha.columna('c')}, ${await pruebas.columna('c')}, c.es_centinela
+       FROM conductor c WHERE c.id = $1`, [Number(id)])).rows;
+  if (!c || c.es_centinela || c.es_prueba) return null;
+  if (c.sede !== 'madrid') return { sede: c.sede };
+  const [[fila], empleos] = await Promise.all([listar({ id: Number(id) }), vig.historial('empleo', Number(id))]);
+  return fila ? { sede: 'madrid', fila, empleos } : null;
+}
+
 // El PIN de Ballenoil (guardarlo, la lista de a quién ponérselo y leerlo desde
 // el bot) se quitó el 24/09/2026: ya no se trabaja con Ballenoil. Las columnas
 // `pin_ballenoil` y `obs_ballenoil` se quedan en la base por lo ya escrito.
@@ -2534,6 +2721,8 @@ async function duenoDeLegajo(legajo, menosId = null, cli = null) {
 module.exports = {
   personasParaLegajos, ponerLegajos, propiaSinLegajo, duenoDeLegajo, legajoDe,
   paraGestoria, buscarPersona,
+  // La búsqueda y la ficha de leer de los asistentes de IA (14/12/2026).
+  buscar, pistasEnLimpio, textoDeBusqueda, fichaDeConsulta,
   ibanEnmascarado, guardarIban,
   JORNADAS, TOPE_JORNADA, OPCIONES_JORNADA: jornada.OPCIONES_JORNADA,
   cambiarJornada, contratoAbierto, corregirTipoContrato, cambiarAlta,

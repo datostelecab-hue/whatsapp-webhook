@@ -358,6 +358,14 @@ const CATALOGO = [
     // rol; de inicio la tiene Ignacio y se puede dar a más gente aquí. El
     // superadmin NO entra por serlo (sesion.requiereDesarrolladorOLlave).
     { clave: '/parametros', etiqueta: 'Parámetros de negocio (plazos, topes y horario de oficina)', manual: true },
+    // LOS ASISTENTES DE IA (14/12/2026, db/327). Conectar Claude Code o Codex con
+    // el usuario de cada uno (la pantalla /ia/autorizar). La llave decide solo
+    // QUIÉN puede conectar uno: lo que la IA ve después lo deciden las demás
+    // llaves de esa persona, igual que en pantalla. `manual`: no la reparte
+    // ningún rol, se da persona a persona; el superadmin y el desarrollador la
+    // tienen por su acceso total. Quitarla corta también los ya conectados
+    // (modules/IA/oauth.service.js lo mira en cada uso).
+    { clave: '/ia', etiqueta: 'Asistentes de IA (Claude Code, Codex…): conectarlos con tu usuario', manual: true },
   ] },
 ];
 

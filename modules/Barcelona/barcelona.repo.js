@@ -222,6 +222,35 @@ async function estructura(sede) {
   return { zonas: z.rows, cuadrantes: q.rows, cochesCuadrante: c.rows };
 }
 
+// ── Las fichas de las cuentas (db/319) ──────────────────────────────────────
+// El planificador va por cuenta de BOLT (driver_uuid) y la oficina pregunta por
+// la ficha. El enlace es sede_conductor_bolt, aparte de conductor_externo a
+// propósito (ver db/319). Sin db/319 no hay fichas en la sede: nada que enlazar.
+
+/** Las cuentas de BOLT de la sede que son de esa ficha: ['uuid', …]. */
+async function cuentasDeFicha(sede, conductorId) {
+  try {
+    const r = await db.consulta(
+      `SELECT driver_uuid AS uuid FROM sede_conductor_bolt WHERE sede = $1 AND conductor_id = $2 ORDER BY driver_uuid`,
+      [sede, Number(conductorId)]);
+    return r.rows.map(x => x.uuid);
+  } catch (e) {
+    if (faltaMigracion(e)) return [];
+    throw e;
+  }
+}
+
+/** De qué ficha es cada cuenta de BOLT de la sede: Map uuid → conductorId. */
+async function fichasDeCuentas(sede) {
+  try {
+    const r = await db.consulta(`SELECT driver_uuid AS uuid, conductor_id FROM sede_conductor_bolt WHERE sede = $1`, [sede]);
+    return new Map(r.rows.map(x => [x.uuid, Number(x.conductor_id)]));
+  } catch (e) {
+    if (faltaMigracion(e)) return new Map();
+    throw e;
+  }
+}
+
 // ── El planificador: lo que se escribe ──────────────────────────────────────
 // Las reglas (qué se puede y qué no) las decide el servicio con
 // barcelona.plan.js; aquí solo se guarda, y siempre igual que Madrid: lo vigente
@@ -674,7 +703,7 @@ async function guardarConfigVisibilidad(sede, valor) {
 
 module.exports = {
   faltaMigracion, queFalta, conductores, coches,
-  asignacionesEntre, planEntre, estructura,
+  asignacionesEntre, planEntre, estructura, cuentasDeFicha, fichasDeCuentas,
   asignar, ponerDescanso, agregarCasilla, personaCasilla, quitarCasilla,
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, bajaCuadrante, cocheEnCuadrante,
   apuntesEntre, situaciones, dineroEntre, dineroPorDia, rechazosEntre, leerConfigVisibilidad, guardarConfigVisibilidad,

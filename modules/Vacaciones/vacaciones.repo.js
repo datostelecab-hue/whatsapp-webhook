@@ -50,6 +50,21 @@ async function personas({ id = null, conEtt = false, conBajas = false, desde = '
 }
 
 /**
+ * UNA FICHA, SOLO PARA SABER SI EXISTE Y DE QUÉ SEDE ES (14/12/2026): el id, el
+ * nombre y la sede (db/319). La usa `sinSaldoPorque` para decir por qué alguien
+ * no lleva saldo. Sin el centinela ni la ficha de pruebas, como `personas`.
+ * Null si no hay ficha con ese id.
+ */
+async function conductorDe(id) {
+  const sinP = await pruebas.fuera('c');
+  const r = await db.consulta(
+    `SELECT c.id::text AS id, btrim(c.nombre || ' ' || COALESCE(c.apellidos, '')) AS nombre, c.sede
+       FROM conductor c
+      WHERE c.id = $1::bigint AND NOT c.es_centinela${sinP}`, [id]);
+  return r.rows[0] || null;
+}
+
+/**
  * Vacaciones, permisos y suspensiones de esas personas que tocan el periodo.
  * Con quién lo puso y qué día: si el tramo no trae motivo, eso es lo único que
  * dice de dónde sale.
@@ -379,5 +394,5 @@ async function coberturaDe(conductorId, desde, hasta) {
   return r.rows;
 }
 
-module.exports = { ESTADOS, personas, tramos, tramo, festivos, horasFestivos, festivosPorSellar, guardarHorasFestivo, diasLaborados, justificados, planes,
+module.exports = { ESTADOS, personas, conductorDe, tramos, tramo, festivos, horasFestivos, festivosPorSellar, guardarHorasFestivo, diasLaborados, justificados, planes,
   letraDe, fueraEntre, coberturaDe, solapesMantenidos, solapes, resolverSolape };

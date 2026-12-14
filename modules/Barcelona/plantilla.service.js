@@ -105,6 +105,63 @@ async function lista(quien) {
   return { filas, causas: CAUSAS, ett: ETT_DE_SIEMPRE, puede, hoy: hoy() };
 }
 
+// ── BUSCAR A ALGUIEN (14/12/2026, asistentes de IA) ────────────────────────
+// Son unas 80 fichas: se filtra EN MEMORIA la misma lista de la pantalla, con
+// las pistas de la búsqueda de Madrid (`pistasEnLimpio` y su texto sin tildes,
+// por la puerta de su Plantilla: la misma regla, no una copia), y por qué casó
+// cada uno con los mismos nombres. Sale solo lo que hace falta para elegir: ni
+// el DNI, ni el teléfono, ni los datos personales que la lista lleva para la
+// pantalla. El legajo no se mira: la gestoría de Barcelona aún no está en el ERP.
+const plantillaMadrid = () => require('../Conductores/plantilla.service');
+const ORDEN_SITUACION = { alta: 0, por_empezar: 1, baja: 2, sin_contrato: 3 };
+const POR = { 1: 'ficha', 2: 'dni', 3: 'telefono', 5: 'matricula', 6: 'nombre', 7: 'nombre_parcial' };
+
+/** Por qué casa una fila de la lista con unas pistas en limpio (el número de POR), o null. */
+function casaCon(f, p, dia) {
+  if (p.ficha && Number(f.id) === p.ficha) return 1;
+  const doc = String(f.dni_nie || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (p.dni && doc.replace(/^0+(?=.)/, '') === p.dni) return 2;
+  if (p.dniCifras && doc.replace(/\D/g, '').replace(/^0+(?=.)/, '') === p.dniCifras) return 2;
+  if (p.telefono && String(f.telefono || '').replace(/\D/g, '').slice(-9) === p.telefono) return 3;
+  // La matrícula, la del coche de HOY (la lista trae también la plaza que empieza más adelante).
+  if (p.matricula && f.plaza_desde && f.plaza_desde <= dia
+      && String(f.plaza_matricula || '').toUpperCase().replace(/[^A-Z0-9]/g, '') === p.matricula) return 5;
+  if (p.palabras.length) {
+    const texto = ` ${plantillaMadrid().textoDeBusqueda([f.nombre, f.nombre_legal, f.bolt_nombre, f.nombre_ss].filter(Boolean).join(' '))} `;
+    if (p.palabras.every(w => texto.includes(' ' + w))) return 6;
+    if (p.palabras.every(w => texto.includes(w))) return 7;
+  }
+  return null;
+}
+
+/**
+ * Los candidatos de Barcelona para unas pistas ({ nombre, dni, telefono, ficha,
+ * matricula }; vale con que case una), los de alta primero. Como mucho
+ * `limite` + 1 (la de más dice que hay más).
+ */
+async function buscar(pistas, { incluirBajas = true, limite = 10 } = {}) {
+  const p = plantillaMadrid().pistasEnLimpio(pistas);
+  if (!p || !await repo.hayTablas()) return [];
+  const dia = hoy();
+  const tope = Math.min(Math.max(Number(limite) || 10, 1), 50);
+  return (await repo.lista())
+    .filter(f => incluirBajas !== false || f.situacion === 'alta' || f.situacion === 'por_empezar')
+    .map(f => ({ f, por: casaCon(f, p, dia) }))
+    .filter(x => x.por)
+    .sort((a, b) => a.por - b.por
+      || (ORDEN_SITUACION[a.f.situacion] ?? 9) - (ORDEN_SITUACION[b.f.situacion] ?? 9)
+      || String(a.f.nombre || '').localeCompare(String(b.f.nombre || ''), 'es'))
+    .slice(0, tope + 1)
+    .map(({ f, por }) => ({
+      id: Number(f.id), nombre: f.nombre, nombre_legal: f.nombre_legal, sede_ficha: f.sede_ficha,
+      situacion: f.situacion, baja_programada: !!f.baja_programada,
+      tipo: f.tipo || null, ett_nombre: f.ett_nombre || null, alta: f.alta || null, baja: f.baja || null,
+      plaza_clase: f.plaza_clase || null, plaza_matricula: f.plaza_matricula || null, plaza_turno: f.plaza_turno || null,
+      plaza_cuadrante: f.plaza_cuadrante || null, plaza_desde: f.plaza_desde || null,
+      coincide_por: POR[por],
+    }));
+}
+
 // ── QUÉ LE FALTA A CADA FICHA, COMO EN MADRID (02/12/2026) ─────────────────
 // Camilo: «Deja a todos con los datos que faltan (…) que luego podamos editar
 // la fecha de alta, las fichas, documentos y datos que falten». Para ir
@@ -1445,6 +1502,8 @@ async function excelModelo() {
 module.exports = {
   CAUSAS, ETT_DE_SIEMPRE,
   lista, ficha, campos, cuentasLibres,
+  // La búsqueda de los asistentes de IA (14/12/2026).
+  buscar,
   actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
   // Para la Selección y la ETT de Barcelona (db/320).
   situacionPorTelefono, contratarCandidato, contratoAbiertoDe,

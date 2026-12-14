@@ -220,7 +220,9 @@ function clavesLeidas(codigo) {
 // Con qué layout se pinta cada vista: el portal con el suyo, el acceso con
 // layout-auth (auth.controller) y lo demás con layout-gestion (app.js).
 const VIEWS = path.join(__dirname, '..', 'views');
-const DEL_ACCESO = new Set(['Usuarios/login.ejs', 'Usuarios/cambiar-password.ejs', 'Usuarios/olvide-password.ejs']);
+// Y la de «Permitir» un asistente de IA con su error (db/327): sin JavaScript de la casa.
+const DEL_ACCESO = new Set(['Usuarios/login.ejs', 'Usuarios/cambiar-password.ejs', 'Usuarios/olvide-password.ejs',
+  'IA/autorizar.ejs', 'IA/autorizar-error.ejs']);
 function layoutDe(nombre) {
   if (/(^|\/)(layout-[^/]*|portalLayout)\.ejs$/.test(nombre)) return null;
   if (nombre.startsWith('Portal/')) return path.join(MODULOS, 'Portal', 'vistas', 'portalLayout.ejs');

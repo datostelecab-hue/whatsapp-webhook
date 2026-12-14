@@ -148,6 +148,8 @@ Dos marcas importan:
 
 Las claves que se guardan se filtran contra el catálogo: lo que no sea una clave conocida no se escribe.
 
+**`/ia` (14/12/2026, grupo Sistema, `manual`)** — conectar Claude Code o Codex con el propio usuario ([[Asistentes de IA]]). Solo decide quién puede conectar: lo que ve la IA lo deciden las demás llaves de la persona. El superadmin y el desarrollador la tienen por su acceso total. «Cerrar sesiones» de esta pantalla corta también las conexiones de la IA de esa persona, y quitarle la llave las deja sin valor al momento.
+
 ## Roles y semillas
 
 Los roles **salen de la base** (tabla `rol`), no de una lista escrita a mano. Antes eran un array en el servicio y otra copia con sus nombres bonitos en cada vista, así que añadir un rol obligaba a acordarse de tres sitios y el que se olvidara dejaba un rol que existe pero que nadie puede elegir.

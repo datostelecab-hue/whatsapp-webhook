@@ -2405,6 +2405,31 @@ ninguno.
 
 ---
 
+## Un formulario no puede redirigir a otro origen
+
+La CSP del ERP lleva `form-action 'self'`, y **Chrome (y Safari) la aplican
+también a la redirección que sigue al envío de un formulario**: un POST que
+contesta con un 302 a otra dirección se queda en blanco, sin error en pantalla.
+Le pasa a toda pantalla de consentimiento de OAuth (django-oauth-toolkit,
+OpenStreetMap y Phabricator tropezaron con lo mismo) y le habría pasado al
+«Permitir» de los [[Asistentes de IA]], que acaba en `http://localhost:PUERTO/callback`.
+**Remedio:** la respuesta que PINTA el formulario sobrescribe su CSP con
+`form-action 'self'` más el ORIGEN EXACTO de la vuelta ya validada
+(`oauth.service.politicaDeLaPantalla`), conservando el `script-src` con el nonce.
+Por lo mismo, nunca se aprueba sin pantalla dentro de una cadena que nazca en un
+POST (el del login): siempre sale la pantalla (200) antes del 302 al programa.
+
+## En Windows, Node no encuentra los *.localhost
+
+El navegador resuelve `erptelecab.localhost` solo, pero Node en Windows no
+(`ENOTFOUND`, 14/12/2026): Claude Code y Codex, que son programas de Node, no
+llegan a `http://erptelecab.localhost:3100/mcp`. En local se les da
+`http://localhost:3100/mcp` (`oauth.service.direccionParaProgramas`), y la
+pantalla de «Permitir» hay que abrirla por `localhost:3100`, que es donde el
+programa manda al navegador.
+
+---
+
 ## Dos simplificaciones deliberadas que hay que saber al leer los números
 
 No son trampas: son decisiones, y están dichas para que nadie lea el número como lo

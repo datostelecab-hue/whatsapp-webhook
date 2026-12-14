@@ -92,7 +92,12 @@ async function firmarDelContexto(c) {
     [ctx.usuarioId ? String(ctx.usuarioId) : '', String(ctx.origen || '').slice(0, 60), String(ctx.motivo || '').slice(0, 2000)]);
 }
 
+// SOLO LECTURA (14/12/2026): la MISMA guarda que services/db.js (la IA en la
+// etapa 1 no escribe). Sin esto, la guarda no se probaría nunca.
+const soloLectura = require(path.join(RAIZ, 'services', 'soloLectura'));
+
 const consulta = (sql, params) => {
+  try { soloLectura.vigilar(sql); } catch (e) { return Promise.reject(e); }
   const ctx = contextoDe();
   // Dentro de una transacción del código ya va firmada (en producción sería otra
   // conexión; aquí es la misma, y firmar otra vez borraría la firma de fuera).
@@ -119,7 +124,7 @@ async function transaccion(fn) {
   profundidad++;
   try {
     await firmarDelContexto(c);
-    const r = await fn(c);
+    const r = await fn(soloLectura.enSoloLectura() ? soloLectura.conGuarda(c) : c);
     await c.query(`RELEASE SAVEPOINT ${p}`);
     await c.query(BORRAR_FIRMA);
     return r;

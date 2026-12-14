@@ -66,6 +66,7 @@ const PARES = [
   ['modules/Nominas/vistas/nominas.ejs', 'modules/Nominas/nominas.controller.js', '/nominas'],
   ['modules/Seleccion/vistas/seleccion.ejs', 'modules/Seleccion/seleccion.controller.js', '/seleccion'],
   ['modules/Seleccion/vistas/ett.ejs', 'modules/Seleccion/ett.controller.js', '/ett'],
+  ['modules/IA/vistas/autorizar.ejs', 'modules/IA/autorizar.controller.js', '/ia'],
 ];
 
 let fallos = 0;

@@ -3,6 +3,7 @@ const router = express.Router();
 const sesion = require('../services/sesion');
 const usuarios = require('../modules/Usuarios/usuarios.service');
 const sesiones = require('../modules/Usuarios/sesiones.service');
+const ia = require('../modules/IA/oauth.service');
 const configApp = require('../services/configApp');
 const cripto = require('../services/cripto');
 const correo = require('../services/correo');
@@ -12,7 +13,32 @@ router.get('/', async (req, res) => {
   // La fecha de nacimiento no va en la sesión: se lee aquí (db/204).
   const fechaNacimiento = req.usuario
     ? await usuarios.fechaNacimientoDe(req.usuario.id).catch(() => null) : null;
-  res.render('configuracion', { titulo: 'Configuración', seccion: 'configuracion', layout: 'layout-gestion', fechaNacimiento });
+  // La tarjeta de los asistentes de IA, a quien puede conectarlos: la llave
+  // '/ia' o el acceso total (cargarPermisos deja null para el acceso total).
+  const permisosMios = res.locals.permisos;
+  const veAsistentes = permisosMios === null || (Array.isArray(permisosMios) && permisosMios.includes('/ia'));
+  res.render('configuracion', { titulo: 'Configuración', seccion: 'configuracion', layout: 'layout-gestion', fechaNacimiento, veAsistentes });
+});
+
+// ── ASISTENTES DE IA CONECTADOS (MCP, db/327) ───────────────────────────────
+// Como las sesiones: cada uno ve y desconecta LO SUYO, y el usuario sale de la
+// sesión, nunca de la petición. Desconectar no pide la llave '/ia' a propósito:
+// a quien se la quitan ya no le entra la IA, pero tiene que poder cerrar lo
+// que dejó abierto. Quién puede cerrar qué lo decide oauth.service.
+
+router.get('/mis-asistentes', async (req, res) => {
+  try {
+    if (!req.usuario) return res.status(401).json({ status: 'error', msg: 'Sesión requerida' });
+    res.json({ status: 'ok', conexiones: await ia.conexionesDe(req.usuario.id), direccion: ia.direccionParaProgramas(req) });
+  } catch (e) { res.status(500).json({ status: 'error', msg: e.message }); }
+});
+
+router.post('/mis-asistentes/desconectar', async (req, res) => {
+  try {
+    if (!req.usuario) return res.status(401).json({ status: 'error', msg: 'Sesión requerida' });
+    const r = await ia.desconectar({ usuarioId: req.usuario.id, conexionId: (req.body || {}).id });
+    res.json({ status: 'ok', ...r, conexiones: await ia.conexionesDe(req.usuario.id), direccion: ia.direccionParaProgramas(req) });
+  } catch (e) { res.status(403).json({ status: 'error', msg: e.message }); }
 });
 
 // ── SESIONES ABIERTAS ───────────────────────────────────────────────────────

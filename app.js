@@ -322,6 +322,17 @@ app.use(require('./services/dominioErp').aLaDireccionBuena);
 // modules/Portal/portal.controller.js.
 app.use(require('./modules/Portal/portal.controller').porDominio);
 
+// LOS ASISTENTES DE IA (MCP, db/327, 14/12/2026): lo que piden los programas
+// (Claude Code, Codex) por su cuenta, SIN COOKIE. Va antes de cargarSesion para
+// que no se cuele la persona de una cookie ni se pague su consulta, y antes de
+// `protegido`, que a una máquina le daría un 401 sin decirle adónde ir.
+// Los metadatos OAuth, el canje de pases y la revocación:
+app.use(require('./modules/IA/oauth.controller'));
+// El servidor MCP (POST /mcp, solo con su pase), y al lado lo que contesta en
+// JSON-RPC a un cuerpo que no es JSON (el parser global lo corta antes):
+const mcpIA = require('./modules/IA/mcp.controller');
+app.use(mcpIA.router, mcpIA.cuerpoRoto);
+
 // Carga la sesión (si hay cookie) en req.usuario / res.locals para todas las peticiones.
 app.use(sesion.cargarSesion);
 app.use((req, res, next) => {
@@ -368,6 +379,9 @@ app.use(sesion.protegido);
 app.use(sesion.forzarCambio);
 app.use(sesion.controlAcceso);
 app.use(sesion.cargarPermisos);
+// La pantalla de «Permitir» un asistente de IA (db/327): con sesión, la llave '/ia'
+// y la contraseña ya cambiada, que es lo que dan las tres de arriba.
+app.use('/ia', require('./modules/IA/autorizar.controller'));
 // Qué cuadros de tickets pinta la barra de arriba (los de las bandejas que puede
 // abrir). Después de los permisos, que es de donde sale.
 app.use(require('./modules/Ticketera/ticketera.controller').enLaBarra);

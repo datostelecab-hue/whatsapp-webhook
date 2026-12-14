@@ -1,0 +1,68 @@
+<%#
+  LA PANTALLA DE «PERMITIR» UN ASISTENTE DE IA (OAuth 2.1, db/327). Sale en la
+  tarjeta de layout-auth, como el login, y funciona SIN JavaScript: es un
+  formulario normal con dos botones. Lo que dice, en este orden, es lo que
+  hace falta para decidir: qué programa pide entrar, con qué usuario, qué podrá
+  hacer, adónde vuelve y cómo se desconecta. Los datos van siempre escapados.
+
+  Los campos ocultos son los parámetros que trajo el programa, tal cual, y la
+  firma (csrf) de esta pantalla para esta persona y esta sesión: el servidor
+  los vuelve a comprobar todos al pulsar (modules/IA/oauth.service.js).
+
+  «No permitir» va primero en el orden del tabulador: si alguien recorre la
+  pantalla con el teclado, el primer botón que encuentra es el que no da nada.
+%>
+<form method="POST" action="/ia/autorizar" class="form-acceso">
+  <p class="flex items-center gap-2 mb-2 text-xs font-semibold uppercase tracking-wider text-telecab-gold">
+    <i class="fa-solid fa-plug" aria-hidden="true"></i>Conectar un asistente de IA
+  </p>
+  <h1><%= programa %> quiere entrar al ERP con tu usuario</h1>
+  <p class="bajada">Si lo permites, consultará el ERP en tu nombre. Revisa que todo cuadra.</p>
+
+  <div class="flex items-center gap-3 mb-4 px-3 py-2.5 rounded-xl border border-telecab-border bg-telecab-card2/60">
+    <span class="tc-avatar" aria-hidden="true"><%= persona.iniciales %></span>
+    <div class="min-w-0">
+      <p class="text-sm font-semibold truncate"><%= persona.nombre %></p>
+      <p class="text-xs text-telecab-muted truncate"><%= persona.email %></p>
+    </div>
+  </div>
+
+  <ul class="mb-4 space-y-2 text-sm" aria-label="Lo que podrá hacer <%= programa %>">
+    <li class="flex items-start gap-3">
+      <i class="fa-solid fa-eye w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
+      <span>Ver lo que tú ves en el ERP, con tus permisos.</span>
+    </li>
+    <li class="flex items-start gap-3">
+      <i class="fa-solid fa-lock w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
+      <span>En esta etapa no puede cambiar nada.</span>
+    </li>
+    <li class="flex items-start gap-3">
+      <i class="fa-solid <%= destino.local ? 'fa-laptop' : 'fa-globe' %> w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
+      <% if (destino.local) { %>
+        <span>Vuelve a un programa de este ordenador <span class="text-telecab-muted">(<%= destino.host %>)</span>.</span>
+      <% } else { %>
+        <span>Vuelve a <b class="font-semibold"><%= destino.host %></b>.</span>
+      <% } %>
+    </li>
+    <li class="flex items-start gap-3">
+      <i class="fa-solid fa-plug-circle-xmark w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
+      <span>Lo desconectas cuando quieras en Configuración.</span>
+    </li>
+  </ul>
+
+  <p role="note" class="aviso cuidado">
+    <i class="fa-solid fa-triangle-exclamation mt-0.5" aria-hidden="true"></i>
+    <span>Permítelo solo si acabas de pedirlo tú desde <%= programa %>. Si no, pulsa «No permitir».</span>
+  </p>
+
+  <% campos.forEach(function (c) { %>
+  <input type="hidden" name="<%= c[0] %>" value="<%= c[1] %>">
+  <% }) %>
+
+  <div class="grid grid-cols-2 gap-3">
+    <button type="submit" name="decision" value="denegar" class="tc-boton text-sm">No permitir</button>
+    <button type="submit" name="decision" value="permitir" class="btn-entrar">Permitir</button>
+  </div>
+
+  <p class="nota">Cada consulta que haga queda apuntada a tu nombre.</p>
+</form>

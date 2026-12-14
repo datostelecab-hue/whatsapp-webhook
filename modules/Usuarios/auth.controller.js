@@ -73,7 +73,7 @@ router.post('/login', async (req, res) => {
     sesion.ponerSesion(res, u, { recordar, sid, sede });
     usuarios.registrarAcceso(email);
     if (u.debe_cambiar === 'si') return res.redirect('/cambiar-password');
-    if (sede === 'barcelona') return res.redirect(rutaSegura(next) && next.startsWith('/barcelona') ? next : '/barcelona');
+    if (sede === 'barcelona') return res.redirect(rutaSegura(next) && (next.startsWith('/barcelona') || next.startsWith('/ia/autorizar')) ? next : '/barcelona'); // el permiso a un asistente de IA (db/327) no es de ninguna sede
     return res.redirect(rutaSegura(next) ? next : '/');
   } catch (e) {
     console.error('❌ [AUTH] login:', e.message);

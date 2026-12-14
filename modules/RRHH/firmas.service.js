@@ -400,6 +400,28 @@ async function comprobarParaAprobar(cli, f) {
 }
 
 /**
+ * LO QUE LE FALTA PARA APROBARSE, sin lanzar y sin los valores (14/12/2026,
+ * asistentes de IA, etapa 1). Es la misma regla que `comprobarParaAprobar`,
+ * para quien solo mira: la IA de la oficina dice «falta el móvil» sin ver el
+ * email, el móvil ni el DNI de nadie. Si cambia una, tiene que cambiar la otra:
+ * test/ia-herramientas-firmas_tablero.test.js comprueba que las dos dicen lo
+ * mismo. `firmante` es el de HOY (el `firmanteHoy` de `ficha`). No mira el
+ * estado: solo tiene sentido en el que está por aprobar.
+ *   → [] si se puede aprobar; si no, de entre 'PDF', 'DNI', 'email' y 'móvil'.
+ */
+function faltaParaAprobar(f, firmante) {
+  if (!f) return [];
+  const como = comoSe(f);
+  const p = firmante || {};
+  return [
+    !como.plantilla && !f.documentos ? 'PDF' : '',
+    ['baja_voluntaria', 'incorporacion', 'informativo'].includes(f.tipo) && !p.dni ? 'DNI' : '',
+    !emailValido(p.email) ? 'email' : '',
+    como.sms && !/^\+\d{8,15}$/.test(String(p.movil || '')) ? 'móvil' : '',
+  ].filter(Boolean);
+}
+
+/**
  * APROBAR VARIAS a la vez (las comunicaciones de la semana). Las que no se
  * pueden (sin email…) se quedan como estaban y se dice por qué.
  * → { aprobadas, fallos: [{ id, nombre, motivo }] }
@@ -715,6 +737,6 @@ contadores.registrarFuente('firmas', {
 
 module.exports = {
   crear, desdeFiniquito, desdeSancion, desdeBajaVoluntaria, paraPlantilla, huecosBajaOficial, desdeAlta, alCancelarBaja, aprobar, aprobarVarias, comoSe, descartar, aBorrador, cerrar, lista, ficha, personas, puede, delBot,
-  semanaParaPersonalizar, personalizar, cartaPdf, alCambiarSms,
+  semanaParaPersonalizar, personalizar, cartaPdf, alCambiarSms, faltaParaAprobar,
   TIPOS, ESTADOS, CLAVE_VER, CLAVE_APROBAR, DOC, FIRMADO,
 };

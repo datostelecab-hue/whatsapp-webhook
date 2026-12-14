@@ -91,6 +91,20 @@
     </div>
   </div>
 
+  <!-- Asistentes de IA (MCP, db/327): los programas que entran al ERP con TU
+       usuario. Solo a quien puede conectarlos (llave /ia o acceso total). -->
+  <% if (typeof veAsistentes !== 'undefined' && veAsistentes) { %>
+  <div class="bg-telecab-card border border-telecab-border rounded-2xl p-5" id="card-asistentes">
+    <h2 class="text-sm font-semibold text-telecab-text mb-1 flex items-center gap-2"><i class="fa-solid fa-robot text-telecab-gold" aria-hidden="true"></i> Asistentes de IA</h2>
+    <p class="text-xs text-telecab-muted mb-4">
+      Claude Code o Codex conectados con tu usuario. Ven lo mismo que tú en el ERP, con tus permisos, y por ahora no pueden cambiar nada. La conexión dura hasta que la desconectes.
+    </p>
+    <div id="a-lista" class="space-y-2"><p class="text-xs text-telecab-muted">Cargando…</p></div>
+    <div id="a-como" class="mt-4 hidden"></div>
+    <span id="a-msg" class="text-xs hidden mt-3 block" role="status"></span>
+  </div>
+  <% } %>
+
   <!-- Notificaciones en el móvil o el ordenador (A8, db/250): las de cada uno. -->
   <div class="bg-telecab-card border border-telecab-border rounded-2xl p-5" id="card-notificaciones">
     <h2 class="text-sm font-semibold text-telecab-text mb-1 flex items-center gap-2"><i class="fa-solid fa-bell text-telecab-gold"></i> Notificaciones</h2>
@@ -184,6 +198,10 @@
 <script src="<%= est('/assets/js/vistas/configuracion/perfil.js') %>"></script>
 
 <script src="<%= est('/assets/js/vistas/configuracion/sesiones.js') %>"></script>
+
+<% if (typeof veAsistentes !== 'undefined' && veAsistentes) { %>
+<script src="<%= est('/assets/js/vistas/configuracion/asistentes.js') %>"></script>
+<% } %>
 
 <script src="<%= est('/assets/js/vistas/configuracion/notificaciones.js') %>"></script>
 

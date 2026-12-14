@@ -172,6 +172,24 @@ async function vigenteEn(d) {
 }
 
 /**
+ * LOS EVENTOS QUE TOCAN UNAS FECHAS, con la MISMA condición que f_cobertura
+ * (db/203): ni cancelados ni devueltos a la normalidad, y el día dentro de su
+ * desde-hasta. Esos días el cuadrante es un apaño —las ausencias no quitan a
+ * nadie— y quien lee el plan de esos días tiene que saberlo. Solo nombre y
+ * fechas: quién lo creó o lo canceló no hace falta para leer un turno.
+ * [{ nombre, desde, hasta }] ('AAAA-MM-DD').
+ */
+async function queTocan(desde, hasta) {
+  const r = await db.consulta(
+    `SELECT nombre, to_char(desde, 'YYYY-MM-DD') AS desde, to_char(hasta, 'YYYY-MM-DD') AS hasta
+       FROM evento_operativo
+      WHERE cancelado_at IS NULL AND restaurado_at IS NULL
+        AND desde <= $2::date AND hasta >= $1::date
+      ORDER BY desde, id`, [desde, hasta]);
+  return r.rows;
+}
+
+/**
  * LA FOTO DEL CUADRANTE JUSTO ANTES DEL EVENTO.
  *
  * Una fila por plaza con quien la tenía, con qué días y hasta cuándo — incluidas
@@ -458,7 +476,7 @@ async function cancelar(id, { usuarioId, nota } = {}) {
 }
 
 module.exports = {
-  estado, vigenteEn, crear, editar, cancelar, cierreDe,
+  estado, vigenteEn, queTocan, crear, editar, cancelar, cierreDe,
   fotografiar, restaurar, repasar, entregas,
   SLOTS_REFUERZO, MAX_DIAS,
 };

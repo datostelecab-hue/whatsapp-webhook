@@ -23,6 +23,9 @@
 //   · el pool de la base importado   lo mismo, por la puerta de atrás
 //   · manejadores largos             donde se esconde la lógica de negocio
 //   · un repositorio llamando a un servicio   la flecha al revés
+//   · una herramienta de la IA (modules/*/herramientas/*.js) que no entra
+//     por un .service: SQL, el pool, un repositorio, un controlador o una API
+//     de fuera (14/12/2026, ver «Revisar una herramienta» abajo)
 //
 // No pretende ser un analizador de verdad: no hay árbol sintáctico, se leen
 // los ficheros con expresiones regulares después de quitar comentarios y
@@ -424,6 +427,62 @@ function revisarRepositorio(fichero) {
   return { fichero, capa: 'repositorio', faltas, avisos: [], lineas: nLineas(src) };
 }
 
+// ── Revisar una herramienta de la IA ───────────────────────────────────────
+// Las herramientas del servidor MCP (modules/IA/herramientas/, db/327) son la
+// IA leyendo el ERP con el usuario de una persona. Son capa de SERVICIO, pero
+// con una regla más dura que la de cualquier servicio, porque lo que hace una
+// herramienta lo decide un modelo y no una pantalla:
+//   · ni SQL ni el pool: si leyera la base por su cuenta, se saltaría lo que
+//     cada módulo esconde o filtra al leer (los partes de baja, por ejemplo);
+//   · ni NINGÚN repositorio, tampoco el de su propio módulo: se entra por el
+//     .service del módulo dueño del dato, que es donde viven esos filtros;
+//   · ni un controlador (lo que el controlador decide sobre la respuesta, como
+//     esconder papeles según la llave, hay que bajarlo a un servicio);
+//   · ni nada que hable con fuera: BOLT, Mapon, Google, WhatsApp, el correo,
+//     las puertas, el motor… En la etapa 1 la IA SOLO lee lo que ya está en la
+//     base; una orden a un coche no la para la guarda de solo lectura.
+// Los ficheros de la carpeta, uno a uno (sin subcarpetas): apoyo.js e index.js
+// también, que son de la misma capa.
+const HABLAN_FUERA = new Set([
+  'services/whatsapp', 'services/drive', 'services/sheets', 'services/correo', 'services/mapon',
+  'services/bolt', 'services/geocoding', 'services/mensatek', 'services/almacen',
+  'services/notificacionesPush', 'services/videosWhatsapp', 'services/dkim',
+  'services/ingesta',            // la única puerta a BOLT y Mapon
+  'services/puertasBot', 'services/puertasOficina',
+  'services/flotaViva/fuentes',
+  'modules/BloqueoMotor/bloqueoMotor.service',
+  'modules/Combustible/combustible.auditoria',
+  'modules/Operaciones/mapon.diagnostico',
+]);
+const PAQUETES_DE_FUERA = new Set(['pg', 'http', 'https', 'http2', 'net', 'tls', 'dgram', 'child_process',
+  'axios', 'node-fetch', 'undici', 'ws', 'nodemailer', 'imapflow', 'googleapis', 'web-push', '@aws-sdk/client-s3']);
+
+function revisarHerramienta(fichero) {
+  const abs = path.join(RAIZ, fichero);
+  const src = fs.readFileSync(abs, 'utf8');
+  const desnudo = desnudar(src);
+  const imps = importes(sinComentarios(src), abs);
+  const faltas = [];
+  for (const s of cadenasDe(src)) {
+    if (ES_SQL.test(s)) { faltas.push({ que: 'lleva SQL dentro', detalle: s.replace(/\s+/g, ' ').trim().slice(0, 70) + '…' }); break; }
+  }
+  const una = (que, lista) => { for (const d of new Set(lista)) faltas.push({ que, detalle: d }); };
+  una('importa el pool de la base', imps.filter(i => i.capa === 'base').map(i => i.rel));
+  una('entra en un repositorio (una herramienta solo entra por el .service del módulo)',
+    imps.filter(i => i.capa === 'repositorio').map(i => i.rel));
+  una('llama a un controlador (lo que decide sobre la respuesta, a un servicio)',
+    imps.filter(i => i.capa === 'controlador').map(i => i.rel));
+  una('habla con fuera (en la etapa 1 la IA solo lee lo que ya está en la base)', [
+    // Y por el nombre, lo que no es un servicio (un .service con «Bolt» en el
+    // nombre puede leer de la base lo que la ingesta ya trajo; eso vale).
+    ...imps.filter(i => i.rel && (HABLAN_FUERA.has(i.rel)
+      || (['otro', 'adaptador'].includes(i.capa) && /mapon|bolt/i.test(i.rel)))).map(i => i.rel),
+    ...imps.filter(i => i.capa === 'externo' && PAQUETES_DE_FUERA.has(i.spec.replace(/^node:/, ''))).map(i => i.spec),
+    ...(/\bfetch\s*\(/.test(desnudo) ? ['fetch()'] : []),
+  ]);
+  return { fichero, capa: 'herramienta', faltas, avisos: [], lineas: nLineas(src) };
+}
+
 // ── Arranque ───────────────────────────────────────────────────────────────
 // Se miran los dos sitios A LA VEZ: `routes/` y `services/repo/` (la casa
 // vieja) y `modules/*/` (la nueva). Durante la Fase 2 conviven, y un modulo ya
@@ -434,16 +493,21 @@ const dir = p => { try { return fs.readdirSync(path.join(RAIZ, p)); } catch (e) 
 const rutas = dir('routes').filter(f => f.endsWith('.js')).sort().map(f => 'routes/' + f);
 const repos = dir('services/repo').filter(f => f.endsWith('.js')).sort().map(f => 'services/repo/' + f);
 
+const herramientas = [];
 for (const m of dir('modules')) {
   for (const f of dir('modules/' + m).sort()) {
     if (f.endsWith('.controller.js')) rutas.push(`modules/${m}/${f}`);
     else if (f.endsWith('.repo.js')) repos.push(`modules/${m}/${f}`);
   }
+  for (const f of dir(`modules/${m}/herramientas`).filter(x => x.endsWith('.js')).sort()) {
+    herramientas.push(`modules/${m}/herramientas/${f}`);
+  }
 }
 
 const infC = rutas.map(revisarControlador);
 const infR = repos.map(revisarRepositorio);
-const todos = [...infC, ...infR];
+const infH = herramientas.map(revisarHerramienta);
+const todos = [...infC, ...infR, ...infH];
 
 const nFaltas = todos.reduce((a, x) => a + x.faltas.length, 0);
 const nAvisos = todos.reduce((a, x) => a + x.avisos.length, 0);
@@ -500,6 +564,7 @@ console.log(`     ${soloRepo} van directos al repositorio (sin capa de servicio)
 console.log(`     ${conServicio} pasan por algún servicio`);
 console.log(`     ${sinNada} no tocan dominio (pantallas sueltas, redirecciones)`);
 console.log(`  ${infR.length} repositorios · ${infR.reduce((a, x) => a + x.lineas, 0)} líneas`);
+console.log(`  ${infH.length} ficheros de herramientas de la IA (solo por .service)`);
 console.log(`\n  ${nFaltas} incumplimiento(s) · ${nAvisos} aviso(s)`);
 
 if (TODO) {

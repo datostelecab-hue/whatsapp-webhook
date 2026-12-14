@@ -52,6 +52,11 @@ function pool() {
 // para que cada escritura diga quién la hizo sin que cada función lo pase a
 // mano. Lo que firme el código después (libro.conFirma) manda sobre esto.
 const contexto = require('./contexto');
+// SOLO LECTURA (14/12/2026, db/327): con el contexto en `soloLectura` (la IA en
+// la etapa 1) no pasa ninguna escritura salvo las cachés que una lectura rehace
+// sola. La regla y la lista PERMITIDAS_EN_LECTURA, en services/soloLectura.js:
+// allí porque los tests sustituyen este fichero y tienen que usar la misma.
+const soloLectura = require('./soloLectura');
 const ES_ESCRITURA = /\b(INSERT\s+INTO|UPDATE\s+[\w."]+\s+SET|DELETE\s+FROM)\b/i;
 const MANEJA_TRANSACCION = /\b(BEGIN|COMMIT|ROLLBACK|START\s+TRANSACTION)\b/i;
 
@@ -81,6 +86,7 @@ async function firmarDelContexto(cli) {
  * transacción) va como siempre, sin coste.
  */
 async function consulta(sql, params) {
+  soloLectura.vigilar(sql);
   const c = contexto.actual();
   if (c && c.usuarioId && ES_ESCRITURA.test(String(sql)) && !MANEJA_TRANSACCION.test(String(sql))) {
     return transaccion(cli => cli.query(sql, params));
@@ -98,7 +104,9 @@ async function transaccion(fn) {
   try {
     await cli.query('BEGIN');
     await firmarDelContexto(cli);
-    const r = await fn(cli);
+    // En solo lectura, cada sentencia de dentro pasa por la guarda (el BEGIN y la
+    // firma de arriba no: no escriben nada).
+    const r = await fn(soloLectura.enSoloLectura() ? soloLectura.conGuarda(cli) : cli);
     await cli.query('COMMIT');
     return r;
   } catch (e) {

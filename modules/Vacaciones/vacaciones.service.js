@@ -448,8 +448,14 @@ async function lista({ hoy = hoyMadrid() } = {}) {
   return { filas, hoy, reglas: reglas(sinHistorico) };
 }
 
-/** La ficha de una persona: el saldo y de dónde sale cada número. */
-async function ficha(id, { hoy = hoyMadrid() } = {}) {
+/**
+ * La ficha de una persona: el saldo y de dónde sale cada número.
+ * `permisosConvenio: false` (14/12/2026) se salta el saldo de los permisos del
+ * convenio (una consulta por tipo de permiso, unas 13): lo usa quien solo
+ * quiere el saldo de vacaciones (el simulador, el asistente de IA). La pantalla
+ * lo sigue trayendo, que es lo de siempre.
+ */
+async function ficha(id, { hoy = hoyMadrid(), permisosConvenio = true } = {}) {
   const n = Number(id);
   if (!Number.isInteger(n) || n <= 0) throw new Error('Falta la persona');
   const { gente, festivos, porId, sinHistorico } = await cargar({ id: n });
@@ -467,10 +473,36 @@ async function ficha(id, { hoy = hoyMadrid() } = {}) {
     ...saldoPara(p, x, festivos, hoy),
     // EL SALDO DE SUS PERMISOS DEL CONVENIO este año (módulo 1 de RR. HH.,
     // 25/11/2026: «el saldo por conductor y tipo de permiso siempre visible»).
-    permisosConvenio: await plantilla.saldoPermisos(p.id, hoy.slice(0, 4)).catch(() => null),
+    permisosConvenio: permisosConvenio ? await plantilla.saldoPermisos(p.id, hoy.slice(0, 4)).catch(() => null) : null,
     // Los días de vacaciones que pisó una baja (db/292): por decidir y decididos.
     solapes: await repo.solapes({ conductorId: p.id }),
   };
+}
+
+/**
+ * POR QUÉ UNA FICHA NO LLEVA SALDO (14/12/2026, para el asistente de IA:
+ * modules/IA/herramientas/vacaciones.js). `ficha` lo dice con un texto para la
+ * pantalla, que no separa una ficha que no existe de una de Barcelona ni de
+ * quien se fue antes de 2026; al asistente le hace falta, para no decir «no
+ * tiene contrato» de un id que no es de nadie. Se pregunta después de que
+ * `ficha` falle: → null si la persona SÍ lleva saldo (el fallo fue otra cosa), o
+ * { motivo, nombre }:
+ *   · 'no_existe'    no hay ficha con ese id (o es el centinela o la de pruebas);
+ *   · 'barcelona'    la ficha es de Barcelona: su contrato va en sede_contrato
+ *                    (db/319) y aquí no lleva saldo;
+ *   · 'ett'          plantilla de ETT: sus vacaciones se las da la agencia;
+ *   · 'sin_contrato' ni contrato abierto ni baja desde el 01/01/2026.
+ */
+async function sinSaldoPorque(id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return { motivo: 'no_existe', nombre: null };
+  const c = await repo.conductorDe(n);
+  if (!c) return { motivo: 'no_existe', nombre: null };
+  if ((await repo.personas({ id: n, conBajas: true, desde: DESDE_HISTORICO })).length) return null;
+  if (c.sede && c.sede !== 'madrid') return { motivo: 'barcelona', nombre: c.nombre };
+  const [ett] = await repo.personas({ id: n, conEtt: true });
+  if (ett && ett.tipo === 'ett') return { motivo: 'ett', nombre: c.nombre };
+  return { motivo: 'sin_contrato', nombre: c.nombre };
 }
 
 /**
@@ -522,7 +554,9 @@ async function simular(id, { desde, hasta, libra } = {}, { hoy = hoyMadrid() } =
   if (b < a) throw new Error('El último día va antes que el primero');
   if (dias(a, b) > 366) throw new Error('Como mucho un año de una vez');
   const dosDias = libranzas.dosDiasLibra(libra);
-  const f = await ficha(id, { hoy });            // la misma persona y el mismo saldo que la ficha
+  // La misma persona y el mismo saldo que la ficha (sin los permisos del
+  // convenio, que el simulador no enseña).
+  const f = await ficha(id, { hoy, permisosConvenio: false });
   const { porId } = await cargar({ id: Number(id) });
   const x = porId.get(String(f.id));
   const fest = new Map((await repo.festivos()).map(z => [z.fecha, z.nombre]));
@@ -748,6 +782,6 @@ async function paraDecidir(id, { desde, hasta } = {}, { hoy = hoyMadrid() } = {}
 module.exports = {
   paraDecidir, resolverSolape,
   TASA, TOPE_MES, DESDE_HISTORICO, UMBRAL_LABORADO, UMBRAL_FESTIVO, FESTIVOS_PAGADOS_HASTA, NUCLEO_DESDE, ASUNTOS_PROPIOS, AP_POR_ANIO,
-  lista, ficha, simular, libranzasSugeridas, sellarFestivos, cambiarVacaciones, corregirVacaciones,
+  lista, ficha, sinSaldoPorque, simular, libranzasSugeridas, sellarFestivos, cambiarVacaciones, corregirVacaciones,
   _saldoDe: saldoDe, _validarCambio: validarCambio,
 };
