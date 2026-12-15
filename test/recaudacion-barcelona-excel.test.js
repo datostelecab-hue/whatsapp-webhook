@@ -93,10 +93,28 @@ test('el Excel da lo mismo que el cuadro de la pantalla, de más a menos, con f�
   assert.ok(!textos.some(t => t.includes('999')), 'la anulada no sale');
 }));
 
-test('el botón está solo en la pantalla de Barcelona', async () => {
+test('el botón está en las dos sedes (Madrid desde el 15/12/2026) y su ruta la pone el controlador común', async () => {
   const fs = require('fs');
   const vista = fs.readFileSync(require.resolve('../modules/Administracion/vistas/recaudacion.ejs'), 'utf8');
   assert.match(vista, /CON_EXCEL[\s\S]*href="<%= BASE %>\/excel"/);
   assert.match(fs.readFileSync(require.resolve('../modules/Barcelona/recaudacion.controller.js'), 'utf8'), /conExcel: true/);
-  assert.doesNotMatch(fs.readFileSync(require.resolve('../modules/Administracion/recaudacion.controller.js'), 'utf8'), /conExcel/);
+  const comun = fs.readFileSync(require.resolve('../modules/Administracion/recaudacion.controller.js'), 'utf8');
+  assert.match(comun, /if \(vista\.conExcel\)[\s\S]*router\.get\('\/excel'/);
+  assert.match(comun, /conRemesas: true, conExcel: true/, 'Madrid lleva el botón');
+  const rutas = r => r.stack.filter(l => l.route).map(l => l.route.path);
+  assert.ok(rutas(require('../modules/Administracion/recaudacion.controller')).includes('/excel'), 'Madrid tiene /recaudacion/excel');
+  assert.ok(rutas(require('../modules/Barcelona/recaudacion.controller')).includes('/excel'), 'Barcelona sigue con el suyo');
+  const permisos = require('../services/permisos');
+  assert.equal(permisos.claveDeRuta('/recaudacion/excel', 'GET'), permisos.claveDeRuta('/recaudacion', 'GET'), 'la misma llave que la pantalla');
 });
+
+test('el Excel de Madrid sale con el nombre de Madrid y con lo que debe cada uno', () => conBase(async () => {
+  const madrid = require('../modules/Administracion/recaudacion.service');
+  const { bytes, nombre } = await madrid.excelDeuda();
+  assert.match(nombre, /^Recaudacion Madrid - lo que debe cada uno - \d{2}-\d{2}-\d{4}\.xlsx$/);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  assert.ok(wb.worksheets.length >= 2, 'sus hojas: lo que debe cada uno y las entregas');
+  const { nombre: nBcn } = await bcn.excelDeuda();
+  assert.match(nBcn, /^Recaudacion Barcelona - /, 'Barcelona sigue con su nombre');
+}));

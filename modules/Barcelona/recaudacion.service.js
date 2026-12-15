@@ -36,23 +36,14 @@ const repo = fabricaRepo.crear({
   soloCuentas: true,
 });
 
-const servicio = fabricaServicio.crear({ repo, claveNomina: CLAVE_NOMINA });
+const servicio = fabricaServicio.crear({ repo, claveNomina: CLAVE_NOMINA, sedeNombre: 'Barcelona' });
 
 // POR FECHAS (23/11/2026): de X a Y, lo cobrado, lo entregado y lo que se le
 // dio a cada cuenta. Solo Barcelona (Camilo). Ver recaudacion.repo.porFechas.
 const porFechas = rango => repo.porFechas(rango);
 
-// EL EXCEL DE LO QUE DEBE CADA UNO (24/11/2026, Camilo: «hazlo ya automático en
-// el ERP, que sea un botón»). Los números, los del cuadro de la pantalla; por
-// quincena, los cierres; y las entregas, apunte a apunte. Lo pinta
-// recaudacion.excel.js. Solo lee.
-async function excelDeuda() {
-  const [{ filas }, cierres, movs] = await Promise.all([
-    repo.cuadro(), repo.cierresPorQuincena(), repo.movimientosVigentes(),
-  ]);
-  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
-  const bytes = await require('./recaudacion.excel').generar({ filas, cierres, movs, hoy, sede: 'Barcelona' });
-  return { bytes, nombre: `Recaudacion Barcelona - lo que debe cada uno - ${hoy.split('-').reverse().join('-')}.xlsx` };
-}
+// EL EXCEL DE LO QUE DEBE CADA UNO (24/11/2026): el de la fábrica
+// (Administracion/recaudacion.service.excelDeuda), con el nombre de la sede.
+const { excelDeuda } = servicio;
 
 module.exports = { ...servicio, porFechas, excelDeuda, repo, SEDE, CLAVE, CLAVE_NOMINA };

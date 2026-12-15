@@ -18,18 +18,8 @@ const router = crear(servicio, {
   vista: { base: '/barcelona/recaudacion', sedeNombre: 'Barcelona', soloCuentas: true, conFechas: true, conExcel: true },
 });
 
-// EL EXCEL DE LO QUE DEBE CADA UNO (24/11/2026): el botón de arriba. Solo lee.
-router.get('/excel', async (req, res) => {
-  try {
-    const { bytes, nombre } = await servicio.excelDeuda();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
-    res.send(bytes);
-  } catch (e) {
-    console.error('❌ [Recaudación Barcelona] Excel:', e.message);
-    res.status(500).send('No se ha podido generar el Excel. Inténtalo de nuevo en un momento.');
-  }
-});
+// EL EXCEL DE LO QUE DEBE CADA UNO: la ruta /excel la pone ya el controlador
+// común (Administracion/recaudacion.controller.js) con `conExcel`.
 
 // POR FECHAS, DE X A Y (23/11/2026): lo cobrado, entregado y dado de cada cuenta
 // en esos días. Una consulta: no congela ni cambia nada. La llave, la de la ruta.

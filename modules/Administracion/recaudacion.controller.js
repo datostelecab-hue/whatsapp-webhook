@@ -36,6 +36,23 @@ function crear(recaudacion, { titulo = 'Recaudación', seccion = 'recaudacion', 
     });
   });
 
+  // EL EXCEL DE LO QUE DEBE CADA UNO, con el botón «Descargar Excel» de arriba
+  // (`conExcel`). Barcelona desde el 24/11/2026; Madrid desde el 15/12/2026.
+  // Solo lee. La llave, la de la ruta (la misma que la pantalla).
+  if (vista.conExcel) {
+    router.get('/excel', async (req, res) => {
+      try {
+        const { bytes, nombre } = await recaudacion.excelDeuda();
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+        res.send(bytes);
+      } catch (e) {
+        console.error(`❌ [${etiqueta}] Excel:`, e.message);
+        res.status(500).send('No se ha podido generar el Excel. Inténtalo de nuevo en un momento.');
+      }
+    });
+  }
+
   // ── Mirar ──────────────────────────────────────────────────────────────────
 
   router.get('/api/cuadro', responde(async req =>
@@ -96,7 +113,7 @@ function crear(recaudacion, { titulo = 'Recaudación', seccion = 'recaudacion', 
 
 // Madrid: el servicio de siempre, en /recaudacion (app.js), con sus Remesas
 // (db/266, 18/11/2026: «solo Madrid por ahora»).
-const madrid = crear(require('./recaudacion.service'), { vista: { conRemesas: true } });
+const madrid = crear(require('./recaudacion.service'), { vista: { conRemesas: true, conExcel: true } });
 require('./remesas.controller')(madrid, { quienEs });
 module.exports = madrid;
 module.exports.crear = crear;

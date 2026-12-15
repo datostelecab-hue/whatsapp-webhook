@@ -1,6 +1,10 @@
 // ============================================================
-// BARCELONA · RECAUDACIÓN — el Excel de lo que debe cada uno
+// RECAUDACIÓN — el Excel de lo que debe cada uno (Madrid y Barcelona)
 // ============================================================
+// Nació en Barcelona (24/11/2026) y desde el 15/12/2026 lo usan las dos sedes:
+// Camilo pidió el mismo botón en la recaudación de Madrid. Es el mismo libro;
+// cambia el nombre de la sede (`sede`), y lo arma recaudacion.service.excelDeuda.
+//
 // Camilo, 24/11/2026: «necesito un excel de recaudación con el monto que debe
 // cada uno según los datos de BOLT y lo que nos han dado, pero solo en
 // Barcelona», y luego «hazlo ya automático en el ERP, que sea un botón». El

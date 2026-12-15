@@ -39,7 +39,7 @@ const ADMIN_TOTAL = ['superadmin', 'desarrollador'];
 // su corte, su efectivo) y la llave de la nómina. Madrid es la de siempre.
 // `caja` (solo Madrid, db/314): cada cobro en mano lleva quién lo recibió, de
 // entre quienes tienen la función «Recibe efectivo» (Camilo, 30/11/2026).
-function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
+function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false, sedeNombre = 'Madrid' }) {
   const laCaja = () => require('./caja.service');
   const conReceptor = async () => caja && await require('./caja.repo').hayReceptor().catch(() => false);
 
@@ -303,6 +303,22 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
   /** Las quincenas terminadas que se pueden cerrar con el informe, y cuáles ya lo están. */
   const quincenasParaInforme = async () => ({ quincenas: await repo.quincenasParaInforme() });
 
+  /**
+   * EL EXCEL DE LO QUE DEBE CADA UNO (Barcelona 24/11/2026; Madrid 15/12/2026,
+   * Camilo: «haz el botón en recaudación para descargar el excel de Madrid ya
+   * que solo está en Barcelona»). Los números, los del cuadro de la pantalla;
+   * por quincena, los cierres; y las entregas, apunte a apunte. Lo pinta
+   * recaudacion.excel.js. Solo lee. → { bytes, nombre }
+   */
+  async function excelDeuda() {
+    const [{ filas }, cierres, movs] = await Promise.all([
+      repo.cuadro(), repo.cierresPorQuincena(), repo.movimientosVigentes(),
+    ]);
+    const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid' }).format(new Date());
+    const bytes = await require('./recaudacion.excel').generar({ filas, cierres, movs, hoy, sede: sedeNombre });
+    return { bytes, nombre: `Recaudacion ${sedeNombre} - lo que debe cada uno - ${hoy.split('-').reverse().join('-')}.xlsx` };
+  }
+
   return {
     puedeNomina,
     paraLaPantalla,
@@ -330,7 +346,8 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
     importarCierre,
     importarInforme,
     quincenasParaInforme,
+    excelDeuda,
   };
 }
 
-module.exports = { ...crear({ repo: repoMadrid, claveNomina: '/recaudacion/nomina', caja: true }), crear };
+module.exports = { ...crear({ repo: repoMadrid, claveNomina: '/recaudacion/nomina', caja: true, sedeNombre: 'Madrid' }), crear };
