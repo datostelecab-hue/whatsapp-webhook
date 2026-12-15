@@ -48,10 +48,9 @@ const OTROS = { clave: 'otros', etiqueta: 'Otros de RRHH' };
 // números de la barra, y no se puede actuar sobre ellos. Que alguien ESTÁ de
 // baja y hasta cuándo se sigue viendo donde hace falta (planificador,
 // bitácora, Control): eso no es el parte.
-const SENSIBLES = [
-  { clave: '/ticketera/salud', subtipos: ['BAJA_AUSENCIA'] },
-  { clave: '/ticketera/nomina', subtipos: ['INCIDENCIA_NOMINA', 'CAMBIO_CUENTA'] },
-];
+// La lista vive en el servicio (15/12/2026): la usan también los asistentes de
+// IA, que no pueden leer un controlador.
+const { SENSIBLES } = ticketera;
 /** Los subtipos que NO puede ver quien tiene esas llaves (null = las tiene todas). */
 function ocultosDe(mias) {
   const out = new Set();

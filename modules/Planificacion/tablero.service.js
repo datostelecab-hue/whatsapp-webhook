@@ -470,6 +470,56 @@ async function turnosDe({ conductorId, desde, hasta } = {}) {
   return { conductor: { id, nombre, sede }, desde, hasta, dias, eventos: evs };
 }
 
+// ── Preparar un cambio sin hacerlo (15/12/2026, asistentes de IA) ───────────
+// La IA prepara cada cambio del cuadrante y la persona lo confirma antes de que
+// se haga (db/328). Para enseñarlo entero hace falta leer lo mismo que mira la
+// escritura. TODO esto LEE: las reglas son las de colocar, cubrirAusencia,
+// fijarDescanso y comprobarPlan (planificador.repo, bloque «Para preparar un
+// cambio sin hacerlo»), no una copia. Lo que escribe es lo de siempre: guardar,
+// cubrirAusencia, fijarDescanso… con los mismos argumentos que la pantalla.
+
+/**
+ * Un coche por su matrícula con sus seis plazas un día: quién lleva cada una
+ * (con sus días si es de correturnos), quién la tiene escrita para más
+ * adelante, si está reservada (y para quién), su descanso, si va sin
+ * correturnos, su estado y el número VIVO de su cuadrante. null si no existe.
+ */
+async function cocheConPlazas({ matricula, dia } = {}) {
+  const c = await plan.cocheConPlazas({ matricula, dia });
+  if (!c) return null;
+  const [vivos, reservadas] = await Promise.all([plan.listarCuadrantes(), reservas().abiertasPorPlaza()]);
+  const cu = c.cuadranteId ? vivos.find(x => String(x.id) === String(c.cuadranteId)) : null;
+  return {
+    ...c,
+    cuadrante: cu ? cu.numero : null,
+    plazas: c.plazas.map(p => ({ ...p, reserva: reservadas.get(String(p.plazaId)) || null })),
+  };
+}
+
+/** La persona a planificar: nombre, sede, si es de pruebas, su alta y su baja programada. null si no existe. */
+const personaParaPlanificar = id => plan.personaParaPlanificar(id);
+
+/** Las plazas que tiene una persona un día (lo que suelta si se la mueve). */
+const plazasDe = (conductorId, dia) => plan.plazasDe(conductorId, dia);
+
+/** Lo que colocar decide antes de escribir: { entra, rol, turnoId, hastaFinal, futuro, actual }. Lanza sus mismos errores. */
+const comprobarColocar = (datos, opciones) => plan.comprobarColocar(datos, opciones);
+
+/** Lo que cubrirAusencia decide antes de escribir: { rol, titular, ausencia, entra, sale, dias }. Lanza sus mismos errores. */
+const comprobarCubrir = (datos, opciones) => plan.comprobarCubrir(datos, opciones);
+
+/** Lo que fijarDescanso comprueba antes de escribir: { dia, dias, turnoId }. Lanza sus mismos errores. */
+const comprobarDescanso = ({ vehiculoId, dias, dia, turno } = {}) => plan.comprobarDescanso(vehiculoId, dias, { dia, turno });
+
+/** Las libranzas excepcionales de una persona que tocan unas fechas: [{ id, diaTrabaja, diaLibra }]. */
+const libranzasExcepcionalesDe = (conductorId, desde, hasta) => plan.libranzasExcepcionalesDe(conductorId, desde, hasta);
+
+/** Los relevos vivos (planificar a la fuerza) de unas fechas. */
+const relevosEntre = (desde, hasta) => plan.relevosEntre(desde, hasta);
+
+/** Por qué se aparta al del cuadrante al planificar a la fuerza: [{ codigo, etiqueta }]. */
+const MOTIVOS_RELEVO = plan.MOTIVOS_RELEVO;
+
 /** El lunes de la semana en la que cae ese día. */
 const lunesDe = (...a) => plan.lunesDe(...a);
 
@@ -521,6 +571,9 @@ module.exports = {
   // La puerta
   contactos, salidasHoy, salidasPorCoche, lunesDe, parrilla, GRUPOS_SALIDA,
   turnosDe, eventosEntre,
+  // Para preparar un cambio sin hacerlo (asistentes de IA): solo leen.
+  cocheConPlazas, personaParaPlanificar, plazasDe, comprobarColocar, comprobarCubrir, comprobarDescanso,
+  libranzasExcepcionalesDe, relevosEntre, MOTIVOS_RELEVO,
 
   liberarPlaza, reponer, repasarEventos,
 };

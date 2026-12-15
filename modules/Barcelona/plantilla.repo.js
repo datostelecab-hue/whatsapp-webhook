@@ -524,10 +524,50 @@ async function todosLosChoques() {
   return { dnis: dnis.rows, tels: tels.rows };
 }
 
+/**
+ * TODAS las cuentas de BOLT de la sede (las de sus empresas), enlazadas a una
+ * ficha o no, con su estado y su última actividad (15/12/2026, la IA del
+ * desarrollador: cuentas_bolt). La ficha es la de `sede_conductor_bolt`; la
+ * actividad, el último cambio de estado de `sede_bolt_state_log`. Los mismos
+ * filtros que la de Madrid (Conductores/cazamiento.repo.cuentasBolt). Sin
+ * uuid, teléfono ni correo. → { resumen: [{ estado, n, padron }], cuentas, total }
+ */
+async function cuentasBolt({ estado = null, enlazada = null, buscar = null, limite = 50 } = {}, sede = SEDE) {
+  const [resumen, lista] = await Promise.all([
+    db.consulta(
+      `SELECT ce.estado_externo AS estado, count(*)::int AS n,
+              to_char(max(ce.visto_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS padron
+         FROM conductor_externo ce
+         JOIN flota f ON f.company_id = ce.bolt_company_id AND f.sede = $1
+        WHERE ce.sistema = 'bolt'
+        GROUP BY 1 ORDER BY 2 DESC`, [sede]),
+    db.consulta(
+      `SELECT ce.id AS cuenta_id, ce.externo_nombre AS nombre_bolt, ce.estado_externo AS estado,
+              l.conductor_id, CASE WHEN l.conductor_id IS NOT NULL THEN ${NOMBRE} END AS ficha_nombre,
+              to_char(u.ultimo AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS ultima_actividad,
+              to_char(ce.visto_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS visto,
+              count(*) OVER ()::int AS total
+         FROM conductor_externo ce
+         JOIN flota f ON f.company_id = ce.bolt_company_id AND f.sede = $1
+         LEFT JOIN sede_conductor_bolt l ON l.driver_uuid = ce.externo_id
+         LEFT JOIN conductor c ON c.id = l.conductor_id
+         LEFT JOIN LATERAL (SELECT max(x.ocurrido_at) AS ultimo FROM sede_bolt_state_log x WHERE x.driver_uuid = ce.externo_id) u ON true
+        WHERE ce.sistema = 'bolt'
+          AND ($2::text IS NULL OR ce.estado_externo = $2)
+          AND ($3::boolean IS NULL OR (l.conductor_id IS NOT NULL) = $3)
+          AND ($4::text IS NULL OR unaccent(lower(ce.externo_nombre)) LIKE '%' || unaccent(lower($4)) || '%')
+        ORDER BY u.ultimo DESC NULLS LAST, ce.externo_nombre
+        LIMIT $5`,
+      [sede, estado, enlazada, buscar ? String(buscar).trim() : null, limite]),
+  ]);
+  return { resumen: resumen.rows, cuentas: lista.rows, total: lista.rows.length ? lista.rows[0].total : 0 };
+}
+
 module.exports = {
   porTelefono, duenoDocumento, fichasPorDni, docsQueFaltan, plazasDeHoy, historial,
   SEDE, hayTablas,
   lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
   cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,
   crearFicha, abrirContrato, cambiarContrato, cerrarContrato, reabrirContrato, enlazar, soltar,
+  cuentasBolt,
 };

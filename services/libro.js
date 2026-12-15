@@ -32,6 +32,7 @@
 'use strict';
 
 const db = require('./db');
+const contexto = require('./contexto');
 const repo = require('./repo/libro');
 
 /** Cómo se dice cada acción. Una acción nueva es una entrada más. */
@@ -90,9 +91,12 @@ function detalleJson(detalle) {
  *   accion     opcional, para los cambios: si no, la deduce la base
  *   motivo     opcional: por qué (una reasignación, una anulación)
  */
-async function firmar(cli, { usuarioId, origen, accion, motivo } = {}) {
+async function firmar(cli, { usuarioId, origen: origenPantalla, accion, motivo: motivoPantalla } = {}) {
   const acc = accion ? String(accion) : '';
   if (acc && !ACCION_VALIDA.test(acc)) throw new Error(`Acción de auditoría no válida: «${accion}»`);
+  // Un cambio confirmado a la IA (db/328) dice que vino de ella, aunque la
+  // pantalla firme con su origen. Fuera de eso, lo de siempre (contexto.js).
+  const { origen, motivo } = contexto.firmaDeLaIA({ origen: origenPantalla, motivo: motivoPantalla });
   const n = usuario(usuarioId);
   const puesta = await repo.firmar(cli, {
     usuarioId: n ? String(n) : '', origen: texto(origen, ORIGEN_MAX), accion: acc, motivo: texto(motivo, 2000),
@@ -113,7 +117,8 @@ function conFirma(firma, fn) {
  * una reasignación que se quiere dejar con su motivo… Con `cli`, dentro de esa
  * transacción.
  */
-async function apuntar({ tabla, registro, accion, usuarioId, origen, motivo, detalle } = {}, cli = null) {
+async function apuntar({ tabla, registro, accion, usuarioId, origen: origenPantalla, motivo: motivoPantalla, detalle } = {}, cli = null) {
+  const { origen, motivo } = contexto.firmaDeLaIA({ origen: origenPantalla, motivo: motivoPantalla });
   const t = texto(tabla, 63);
   if (!t) throw new Error('Un apunte del libro dice de qué tabla y de qué registro');
   const r = claveDeRegistro(registro);

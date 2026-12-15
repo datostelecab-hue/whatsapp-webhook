@@ -200,6 +200,23 @@ const tarjetaId = (periodo, etapa) => `${periodo}|${etapa}`;
 
 /** Marca una etapa hecha. `nota` hace falta si se mandan las variables sin estar todo. */
 async function marcar({ periodo, etapa, nota } = {}, quien) {
+  const { ya, n } = await comprobarMarcar({ periodo, etapa, nota }, quien);
+  await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'gestoria · cierre', accion: 'cambio',
+    motivo: `Cierre de la nómina de ${mesDe(periodo)}: ${ya.titulo.toLowerCase()}` }, async cli => {
+    await repo.marcar(cli, { periodo, etapa, nota: n, usuarioId: quien.usuarioId });
+    await tablero.cerrarPorOrigen(cli, { tipo: TIPO_TARJETA, origenId: tarjetaId(periodo, etapa), autorId: quien.usuarioId, nota: 'Marcada en Gestoría › Cierre' });
+  });
+  retrasos = null;
+  contadores.cambio('gestoria_cierre');
+  return { ok: true, estado: await estado(periodo, quien) };
+}
+
+/**
+ * TODO LO QUE `marcar` COMPRUEBA ANTES DE ESCRIBIR, sin escribir (lo usa
+ * `marcar`, y la IA para enseñar el cambio antes de hacerlo, etapa 2, db/328).
+ * → { ya (la etapa, como la da `estado`), n (la nota limpia), estado }
+ */
+async function comprobarMarcar({ periodo, etapa, nota } = {}, quien) {
   if (!esPeriodo(periodo)) throw error('Elige el mes');
   if (!A_MANO.includes(etapa)) throw error('Esa etapa no se marca a mano');
   if (!await repo.hayTabla()) throw error('Falta aplicar la migración 299');
@@ -218,18 +235,11 @@ async function marcar({ periodo, etapa, nota } = {}, quien) {
       throw error(`${faltan.map(r => r.texto).join('. ')}. Si se mandan igual, di por qué en la nota.`);
     }
   }
-  await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'gestoria · cierre', accion: 'cambio',
-    motivo: `Cierre de la nómina de ${mesDe(periodo)}: ${ya.titulo.toLowerCase()}` }, async cli => {
-    await repo.marcar(cli, { periodo, etapa, nota: n, usuarioId: quien.usuarioId });
-    await tablero.cerrarPorOrigen(cli, { tipo: TIPO_TARJETA, origenId: tarjetaId(periodo, etapa), autorId: quien.usuarioId, nota: 'Marcada en Gestoría › Cierre' });
-  });
-  retrasos = null;
-  contadores.cambio('gestoria_cierre');
-  return { ok: true, estado: await estado(periodo, quien) };
+  return { ya, n, estado: e };
 }
 
-/** Deshace la última etapa hecha, con motivo. */
-async function deshacer({ periodo, etapa, motivo } = {}, quien) {
+/** Lo que comprueba `deshacer` antes de escribir, sin escribir (lo usan `deshacer` y la IA). → { m (el motivo), estado } */
+async function comprobarDeshacer({ periodo, etapa, motivo } = {}, quien) {
   if (!esPeriodo(periodo)) throw error('Elige el mes');
   if (!A_MANO.includes(etapa)) throw error('Esa etapa no se marca a mano');
   if (etapa === 'aprobada') await exigir(quien, CLAVE_APROBAR, 'Reabrir la nómina aprobada es de quien la aprueba');
@@ -239,6 +249,12 @@ async function deshacer({ periodo, etapa, motivo } = {}, quien) {
   const e = await estado(periodo, quien);
   const despues = e.etapas.filter(x => A_MANO.includes(x.clave) && ETAPA[x.clave].orden > ETAPA[etapa].orden && x.hecha);
   if (despues.length) throw error(`Primero hay que deshacer «${despues[despues.length - 1].titulo}»`);
+  return { m, estado: e };
+}
+
+/** Deshace la última etapa hecha, con motivo. */
+async function deshacer({ periodo, etapa, motivo } = {}, quien) {
+  const { m } = await comprobarDeshacer({ periodo, etapa, motivo }, quien);
   await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'gestoria · cierre', accion: 'cambio',
     motivo: `Cierre de la nómina de ${mesDe(periodo)}: se deshace «${ETAPA[etapa].titulo.toLowerCase()}». ${m}` }, async cli => {
     if (!await repo.deshacer(cli, { periodo, etapa, motivo: m.slice(0, 2000), usuarioId: quien.usuarioId })) throw error('Esa etapa no está marcada', 409);
@@ -333,4 +349,5 @@ contadores.registrarFuente('gestoria_cierre', {
   },
 });
 
-module.exports = { ETAPAS, CLAVE_APROBAR, CLAVE_MARCAR, TIPO_TARJETA, periodoDe, fechas, estado, vista, marcar, deshacer, tarjetas, resumenDe };
+module.exports = { ETAPAS, CLAVE_APROBAR, CLAVE_MARCAR, TIPO_TARJETA, periodoDe, fechas, estado, vista, marcar, deshacer, tarjetas, resumenDe,
+  comprobarMarcar, comprobarDeshacer };

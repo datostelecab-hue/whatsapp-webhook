@@ -451,7 +451,69 @@ contadores.registrarFuente('ausencias', {
   },
 });
 
+// ── DECIDIR, COMPROBADO SIN ESCRIBIR (15/12/2026, los asistentes de IA) ──────
+/**
+ * Lo que `decidir` comprueba antes de escribir, SOLO LEYENDO: las llaves, que
+ * existan y se puedan decidir, quién decide cada una por su fecha (Tráfico o
+ * RR. HH.), la nota, las horas de la J de Tráfico (y que el día no esté a mano
+ * como libranza, que la J no pisa) y, para una baja o un permiso, las fechas y
+ * lo que comprueba Plantilla al ponerlo. Mismos errores que `decidir`.
+ * → { estado, filas: [{ id, conductorId, nombre, dia, estado }], horas, desde, hasta, conJ }
+ */
+async function comprobarDecision({ ids, estado, nota, desde, hasta, tipoPermiso, motivoExceso, horas } = {}, quien = {}) {
+  const [valida, trafico] = await Promise.all([puede(quien, CLAVE_VALIDAR), puede(quien, CLAVE_TRAFICO)]);
+  if (!valida && !trafico) throw error('No tienes permiso para esto', 403);
+  if (!EN_BLOQUE.includes(estado) && !valida) throw error('Abrir una baja médica o un permiso es de RR. HH.', 403);
+  const lista_ = [...new Set([].concat(ids || []).map(String).filter(x => /^\d+$/.test(x)))];
+  if (!lista_.length) throw error('No hay ninguna ausencia elegida');
+  if (!ESTADOS[estado] || estado === 'pendiente' || estado === 'ya_no_es') throw error('Esa decisión no existe');
+  const n = textoNota(nota);
+  const filas = (await Promise.all(lista_.map(id => repo.porId(id)))).filter(Boolean);
+  const breve = f => ({ id: f.id, conductorId: f.conductor_id, nombre: f.nombre, dia: f.dia, estado: f.estado });
+
+  if (EN_BLOQUE.includes(estado)) {
+    if (estado === 'justificada' && n.length < 3) throw error('Di por qué está justificada');
+    const ajena = filas.find(f => (deTrafico(f.dia) ? !trafico : !valida));
+    if (ajena) {
+      throw error(deTrafico(ajena.dia)
+        ? `Desde el ${dmy(DESDE_TRAFICO)} las ausencias las confirma Tráfico (la del ${dmy(ajena.dia)} de ${ajena.nombre}).`
+        : `Las ausencias de antes del ${dmy(DESDE_TRAFICO)} las decide RR. HH. (la del ${dmy(ajena.dia)} de ${ajena.nombre}).`, 403);
+    }
+    const conJ = filas.filter(f => deTrafico(f.dia) && DECIDIBLES.includes(f.estado));
+    let h = null;
+    if (estado === 'justificada' && conJ.length) {
+      h = Number(String(horas == null ? '' : horas).trim().replace(',', '.'));
+      if (String(horas == null ? '' : horas).trim() === '' || !Number.isFinite(h) || h < 0 || h > 24) {
+        throw error('Di cuántas horas se le justifican (entre 0 y 24, por ejemplo 8)');
+      }
+      for (const f of conJ) {
+        await bitacora.comprobarJ({ conductorId: f.conductor_id, dia: f.dia, horas: h, observacion: `Ausencia justificada por Tráfico: ${n}`, tipo: 'trafico' });
+      }
+    }
+    if (filas.length !== lista_.length) throw error('Alguna de esas ausencias ya no existe');
+    const malas = filas.filter(f => !DECIDIBLES.includes(f.estado));
+    if (malas.length) {
+      throw error(`La del ${dmy(malas[0].dia)} de ${malas[0].nombre} ya es «${ESTADOS[malas[0].estado].etiqueta}»: `
+        + 'eso lo decide su baja o su permiso, o la bitácora.', 409);
+    }
+    return { estado, filas: filas.map(breve), horas: estado === 'justificada' && conJ.length ? h : null, conJ: estado === 'justificada' ? conJ.length : 0 };
+  }
+
+  if (lista_.length !== 1) throw error('Una baja o un permiso se abre de una en una: elige solo una ausencia');
+  const f = filas[0];
+  if (!f) throw error('No existe esa ausencia', 404);
+  if (!DECIDIBLES.includes(f.estado)) throw error(`Esta ya es «${ESTADOS[f.estado].etiqueta}»`, 409);
+  const d = esIso(desde) ? desde : f.dia;
+  const h = hasta === '' || hasta === null ? null : (esIso(hasta) ? hasta : f.dia);
+  if (d > f.dia || (h && h < f.dia)) throw error(`Las fechas tienen que cubrir el ${dmy(f.dia)}, que es el día de la ausencia`);
+  if (estado === 'permiso' && !tipoPermiso) throw error('Elige qué permiso es');
+  await plantilla.comprobarAusencia(Number(f.conductor_id),
+    { estado, desde: d, hasta: h, tipoPermiso: estado === 'permiso' ? tipoPermiso : undefined, motivoExceso }, quien);
+  return { estado, filas: [breve(f)], desde: d, hasta: h, conJ: 0 };
+}
+
 module.exports = {
+  comprobarDecision,
   detectar, lista, ficha, decidir, historicoBaja, puede, periodoDe,
   ESTADOS, DESDE, DESDE_TRAFICO, TIPO_TARJETA, DUENO, CLAVE_VER, CLAVE_VALIDAR, CLAVE_TRAFICO,
 };

@@ -218,7 +218,8 @@ test('el flujo entero: pantalla → Permitir → código → pases → renovar, 
     assert.match(p.html, /Claude Code quiere entrar al ERP con tu usuario/);
     assert.ok(p.html.includes(u.email) && p.html.includes(u.nombre), 'con qué usuario');
     assert.match(p.html, /un programa de este ordenador/);
-    assert.match(p.html, /no puede cambiar nada/);
+    // Etapa 2 (db/328): prepara cambios, y ninguno se hace sin confirmarlo.
+    assert.match(p.html, /Puede preparar cambios que tú puedas hacer; ninguno se hace sin que lo confirmes/);
     assert.match(p.html, /Configuración/);
     assert.match(p.html, /name="decision" value="permitir"[^>]*>Permitir</);
     assert.match(p.html, /name="decision" value="denegar"[^>]*>No permitir</);

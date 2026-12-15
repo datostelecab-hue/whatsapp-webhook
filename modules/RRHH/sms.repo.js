@@ -158,7 +158,30 @@ async function expediente(conductorId) {
       WHERE d.conductor_id = $1 ORDER BY e.enviado_at DESC NULLS LAST LIMIT 20`, [conductorId])).rows;
 }
 
+// ── Lo que mira «desde una sanción, un finiquito o un comunicado» sin crear
+// nada (los asistentes de IA, 15/12/2026): las mismas consultas que hace
+// sms.service.borradorDesde antes de escribir.
+/** La persona de una sanción o un finiquito ({ id, nombre }), o null si no existe. */
+async function conductorDe(origen, origenId) {
+  const tabla = { sancion: 'sancion', finiquito: 'finiquito' }[origen];
+  if (!tabla) return null;
+  const f = (await db.consulta(`SELECT x.conductor_id::text AS id, ${nombre('c')} AS nombre
+    FROM ${tabla} x JOIN conductor c ON c.id = x.conductor_id WHERE x.id = $1`, [origenId])).rows[0];
+  return f || null;
+}
+/** El borrador que ya hay de ese origen (su id), o null. */
+async function borradorDe(origen, origenId) {
+  const r = (await db.consulta(`SELECT id::text AS id FROM sms_envio WHERE origen = $1 AND origen_id = $2 AND estado = 'borrador' ORDER BY id DESC LIMIT 1`,
+    [origen, String(origenId)])).rows[0];
+  return r ? r.id : null;
+}
+/** Un comunicado: su título y su estado. */
+async function comunicadoDe(id) {
+  return (await db.consulta(`SELECT id::text AS id, titulo, estado FROM comunicado WHERE id = $1`, [id])).rows[0] || null;
+}
+
 module.exports = {
   hayTabla, lista, porId, insertar, cambiar, cambiarDestinatario, destinatariosDe, personas, guardarDestinatario,
   destinatariosDelEnvio, porComprobar, porMensaje, apuntarReport, expediente,
+  conductorDe, borradorDe, comunicadoDe,
 };

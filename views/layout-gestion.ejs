@@ -434,6 +434,17 @@
         <span>Soporte técnico</span>
       </a>
       <% } %>
+      <%# Los cambios que prepara el asistente de IA de cada uno (db/328): a quien
+          puede conectar uno (la llave '/ia', o acceso total), en Madrid y en
+          Barcelona. Su número, los que esperan su «sí». %>
+      <% if (typeof permisos === 'undefined' || !permisos || permisos.includes('/ia')) { %>
+      <a href="/ia/cambios" class="nav-item <%= seccionActiva === 'ia-cambios' ? 'activo' : '' %> flex items-center gap-3 px-3 py-2 rounded-xl transition text-sm mb-1
+                <%= seccionActiva === 'ia-cambios' ? 'bg-telecab-gold/10 text-telecab-gold font-semibold' : 'text-telecab-text hover:bg-telecab-card2' %>">
+        <i class="fa-solid fa-robot w-5 text-center <%= seccionActiva === 'ia-cambios' ? '' : 'text-telecab-muted' %>" aria-hidden="true"></i>
+        <span class="flex-1">Cambios de la IA</span>
+        <span class="tc-contador tc-contador-menu" data-contador="ia.pendientes" hidden></span>
+      </a>
+      <% } %>
       <%# Las novedades de la versión y el recorrido guiado, cuando se quiera (novedades.js). %>
       <a href="#" data-novedades-abrir class="nav-item flex items-center gap-3 px-3 py-2 rounded-xl transition text-sm mb-1 text-telecab-text hover:bg-telecab-card2">
         <i class="fa-solid fa-wand-magic-sparkles w-5 text-center text-telecab-muted"></i>

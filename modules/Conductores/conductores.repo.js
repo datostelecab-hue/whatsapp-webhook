@@ -928,6 +928,36 @@ async function tipoDePermiso(estado, tipo) {
  * está decidido en el esquema y aquí solo se respeta.
  */
 async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipoPermiso, libraDias }, { usuarioId } = {}) {
+  const { finContrato, previsto, tipo, libra, conSolapes } =
+    await comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias });
+  // Irse de la empresa, por la puerta de la baja (ver comprobarSituacion).
+  if (finContrato) return bajaOProgramada(id, { fecha: desde, motivo }, { usuarioId });
+  return conLibraDias(() => db.transaccion(async cli => {
+    const solapes = conSolapes
+      ? await recortarVacaciones(cli, id, desde || new Date().toISOString().slice(0, 10), previsto) : [];
+    // Y la ausencia nace CERRADA en esa fecha (`hasta`), no solo "prevista": así
+    // el día que toca vuelve al cuadrante sola, sin que nadie tenga que acordarse
+    // de cerrarla. Si no vuelve, se amplía; que es justo lo que se quiere mirar.
+    const nueva = await vig.reemplazar('situacion', id, {
+      estado, hasta: previsto, hasta_previsto: previsto,
+      motivo: motivo || null, usuario_id: usuarioId || null,
+      ...(tipo ? { leave_type_code: tipo } : {}),
+      ...(libra ? { libra_dias: libra } : {}),
+    }, { desde, cli });
+    await apuntarSolapes(cli, id, nueva.id, solapes);
+    return nueva;
+  }));
+}
+
+/**
+ * LO QUE `cambiarSituacion` COMPRUEBA ANTES DE ESCRIBIR, SOLO LEYENDO (14/12/2026,
+ * para que la IA prepare el cambio sin tocar nada). Es la MISMA comprobación
+ * —cambiarSituacion la llama—, no una copia. Lanza el mismo error que la
+ * pantalla, o devuelve lo que hace falta para escribir: el catálogo, la vuelta,
+ * el tipo de permiso, los dos días que libra, si una baja recortaría unas
+ * vacaciones y si es la baja en la empresa (`finContrato`: va por su puerta).
+ */
+async function comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias } = {}) {
   if (!estado) throw new Error('Falta la situación');
   const cat = (await db.consulta(
     `SELECT codigo, etiqueta, fin_previsible, es_fin_contrato
@@ -946,7 +976,7 @@ async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipo
   // persona. Dos pantallas respondiendo cosas distintas porque se les preguntaba
   // por cosas distintas.
   // Con fecha futura se programa, como desde el botón (db/191).
-  if (cat.es_fin_contrato) return bajaOProgramada(id, { fecha: desde, motivo }, { usuarioId });
+  if (cat.es_fin_contrato) return { cat, finContrato: true };
 
   // LA FECHA DE VUELTA ES OBLIGATORIA en lo que tiene vuelta (vacaciones,
   // permiso). Sin ella la ausencia no termina NUNCA: se guardaba `hasta` en NULL
@@ -995,21 +1025,30 @@ async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipo
   // La baja por paternidad o maternidad (db/325), igual: el art. 21 del convenio
   // da derecho a coger después las vacaciones que coincidan con ella.
   const conSolapes = (estado === 'baja_medica' || estado === 'nacimiento') && await haySolapes();
-  return conLibraDias(() => db.transaccion(async cli => {
-    const solapes = conSolapes
-      ? await recortarVacaciones(cli, id, desde || new Date().toISOString().slice(0, 10), previsto) : [];
-    // Y la ausencia nace CERRADA en esa fecha (`hasta`), no solo "prevista": así
-    // el día que toca vuelve al cuadrante sola, sin que nadie tenga que acordarse
-    // de cerrarla. Si no vuelve, se amplía; que es justo lo que se quiere mirar.
-    const nueva = await vig.reemplazar('situacion', id, {
-      estado, hasta: previsto, hasta_previsto: previsto,
-      motivo: motivo || null, usuario_id: usuarioId || null,
-      ...(tipo ? { leave_type_code: tipo } : {}),
-      ...(libra ? { libra_dias: libra } : {}),
-    }, { desde, cli });
-    await apuntarSolapes(cli, id, nueva.id, solapes);
-    return nueva;
-  }));
+  return { cat, finContrato: false, previsto, tipo, libra, conSolapes };
+}
+
+/**
+ * LO QUE TOCARÍA «Cambiar situación» desde `desde` (hasta `hasta`, o abierta),
+ * solo leyendo, para decirlo ANTES de hacerlo (14/12/2026, la IA): reemplazar
+ * cierra la víspera lo que sigue vigente ese día y quita lo que empieza dentro
+ * del tramo nuevo (vigencia.reemplazar). Sin `desde`, hoy. Fechas AAAA-MM-DD.
+ * → { seCierran: [{ id, estado, etiqueta, desde, hasta }], seQuitan: [...] }
+ */
+async function loQueReemplaza(id, { desde, hasta } = {}) {
+  const r = await db.consulta(
+    `SELECT h.id::text AS id, h.estado, COALESCE(c.etiqueta, h.estado) AS etiqueta,
+            to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta,
+            (h.desde < COALESCE($2::date, CURRENT_DATE)) AS se_cierra
+       FROM conductor_estado_hist h
+       LEFT JOIN cat_estado_conductor c ON c.codigo = h.estado
+      WHERE h.conductor_id = $1
+        AND ((h.desde < COALESCE($2::date, CURRENT_DATE)
+              AND (h.hasta IS NULL OR h.hasta >= COALESCE($2::date, CURRENT_DATE)))
+          OR (h.desde >= COALESCE($2::date, CURRENT_DATE) AND ($3::date IS NULL OR h.desde <= $3::date)))
+      ORDER BY h.desde`, [Number(id), desde || null, hasta || null]);
+  const fila = x => ({ id: x.id, estado: x.estado, etiqueta: x.etiqueta, desde: x.desde, hasta: x.hasta || null });
+  return { seCierran: r.rows.filter(x => x.se_cierra).map(fila), seQuitan: r.rows.filter(x => !x.se_cierra).map(fila) };
 }
 
 /**
@@ -1074,6 +1113,41 @@ async function partirFondos(cli, id, fondos, desde, fin) {
  * dice cuál es el que estorba. Nada se pierde en silencio.
  */
 async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipoPermiso, libraDias }, { usuarioId } = {}) {
+  const { cat, fin, tipo, libra, vacPisadas, fondos } = await comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias });
+
+  // TODO JUNTO O NADA. Partir el fondo y meter la ausencia son tres escrituras;
+  // a medias quedaría alguien sin ningún tramo —o con dos— y eso lo leen la
+  // bitácora, el cuadrante y la nómina.
+  return conLibraDias(() => db.transaccion(async cli => {
+    const solapes = vacPisadas.length ? await recortarVacaciones(cli, id, desde, fin) : [];
+    await partirFondos(cli, id, fondos, desde, fin);
+
+    // Quién la abrió queda en `usuario_id`, que es la pregunta que de verdad se
+    // hace: "¿quién le puso estas vacaciones?". Y si vino de un ticket, se
+    // apunta CUÁL: desde ahí se llega al motivo que escribió el conductor y al
+    // justificante que subió, sin copiar ninguno de los dos. Unas vacaciones
+    // llevan además sus dos días de libranza (db/233); el resto, no.
+    const r = await cli.query(
+      `INSERT INTO conductor_estado_hist
+         (conductor_id, estado, desde, hasta, hasta_previsto, motivo, usuario_id, ticket_id, leave_type_code${libra ? ', libra_dias' : ''})
+       VALUES ($1, $2, $3::date, $4::date, $5::date, $6, $7, $8, $9${libra ? ', $10::smallint[]' : ''}) RETURNING *`,
+      [id, estado, desde, fin, cat.fin_previsible ? fin : null, motivo || null,
+       usuarioId || null, ticketId || null, tipo, ...(libra ? [libra] : [])]);
+    await apuntarSolapes(cli, id, r.rows[0].id, solapes);
+    return { anadida: r.rows[0], fondoPartido: fondos.length, solapes: solapes.length };
+  }));
+}
+
+/**
+ * LO QUE `anadirAusencia` COMPRUEBA ANTES DE ESCRIBIR, SOLO LEYENDO (14/12/2026,
+ * para que la IA prepare el cambio sin tocar nada). Es la MISMA comprobación
+ * —anadirAusencia la llama—, no una copia: si cambia la regla, cambia en los
+ * dos sitios a la vez. Lanza el mismo error que la pantalla, o devuelve lo que
+ * hace falta para escribir y para contarlo: el catálogo de la situación, la
+ * vuelta, el tipo de permiso, los dos días que libra, las vacaciones que una
+ * baja recortaría y los «Activo» de fondo que se parten.
+ */
+async function comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias } = {}) {
   if (!estado) throw new Error('Falta la situación');
   if (!desde) throw new Error('Falta el día en que empieza');
   const cat = (await db.consulta(
@@ -1141,28 +1215,7 @@ async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipo
             + 'no cabe ningún tramo después. Ponle primero cuándo vuelve.'));
   }
   const fondos = pisa.filter(x => !x.es_ausencia);
-
-  // TODO JUNTO O NADA. Partir el fondo y meter la ausencia son tres escrituras;
-  // a medias quedaría alguien sin ningún tramo —o con dos— y eso lo leen la
-  // bitácora, el cuadrante y la nómina.
-  return conLibraDias(() => db.transaccion(async cli => {
-    const solapes = vacPisadas.length ? await recortarVacaciones(cli, id, desde, fin) : [];
-    await partirFondos(cli, id, fondos, desde, fin);
-
-    // Quién la abrió queda en `usuario_id`, que es la pregunta que de verdad se
-    // hace: "¿quién le puso estas vacaciones?". Y si vino de un ticket, se
-    // apunta CUÁL: desde ahí se llega al motivo que escribió el conductor y al
-    // justificante que subió, sin copiar ninguno de los dos. Unas vacaciones
-    // llevan además sus dos días de libranza (db/233); el resto, no.
-    const r = await cli.query(
-      `INSERT INTO conductor_estado_hist
-         (conductor_id, estado, desde, hasta, hasta_previsto, motivo, usuario_id, ticket_id, leave_type_code${libra ? ', libra_dias' : ''})
-       VALUES ($1, $2, $3::date, $4::date, $5::date, $6, $7, $8, $9${libra ? ', $10::smallint[]' : ''}) RETURNING *`,
-      [id, estado, desde, fin, cat.fin_previsible ? fin : null, motivo || null,
-       usuarioId || null, ticketId || null, tipo, ...(libra ? [libra] : [])]);
-    await apuntarSolapes(cli, id, r.rows[0].id, solapes);
-    return { anadida: r.rows[0], fondoPartido: fondos.length, solapes: solapes.length };
-  }));
+  return { cat, fin, tipo, libra, vacPisadas, fondos };
 }
 
 /**
@@ -1240,6 +1293,66 @@ async function apuntarSolapes(cli, id, bajaId, solapes) {
  * podía por base de datos.
  */
 async function editarAusencia(id, filaId, { desde, hasta, motivo, tipoPermiso, libraDias, estado }, { usuarioId } = {}) {
+  const { fila, cambios, sinCambios } = await cambiosDeAusencia(id, filaId, { desde, hasta, motivo, tipoPermiso, libraDias, estado });
+  if (sinCambios) return { sinCambios: true };
+
+  cambios.usuario_id = usuarioId || null;
+
+  // EL «ACTIVO» DE FONDO SE PARTE, igual que al añadirla (16/10/2026). Al poner
+  // una ausencia a quien volvió de una baja, su tramo «Activo» abierto se parte
+  // alrededor; luego, alargar o mover esas fechas chocaba con el trozo de
+  // después («pisan otro tramo suyo») y no había forma de corregirlas. Otra
+  // AUSENCIA en medio sí sigue siendo un error: la avisa `vig.editar`.
+  const nd = vig.dia(cambios.desde || fila.desde);
+  const nh = 'hasta' in cambios ? (cambios.hasta ? vig.dia(cambios.hasta) : null) : (fila.hasta ? vig.dia(fila.hasta) : null);
+  return db.transaccion(async cli => {
+    const fondos = (await cli.query(
+      `SELECT h.id, h.desde, h.hasta, h.estado, h.motivo, h.usuario_id
+         FROM conductor_estado_hist h
+         JOIN cat_estado_conductor c ON c.codigo = h.estado AND NOT c.es_ausencia
+        WHERE h.conductor_id = $1 AND h.id <> $2
+          AND h.desde <= COALESCE($4::date, 'infinity'::date)
+          AND COALESCE(h.hasta, 'infinity'::date) >= $3::date
+        ORDER BY h.desde`, [id, filaId, nd, nh])).rows;
+    await partirFondos(cli, id, fondos, nd, nh);
+    const r = await conLibraDias(() => vig.editar('situacion', filaId, id, cambios, { cli }));
+    return { editada: r.despues || r, fondoPartido: fondos.length };
+  });
+}
+
+/**
+ * LO QUE `editarAusencia` COMPRUEBA ANTES DE ESCRIBIR, SOLO LEYENDO (14/12/2026,
+ * para la IA): los mismos cambios que se harían (`cambiosDeAusencia`, que es lo
+ * que usa editarAusencia) y el choque que `vig.editar` encontraría con otra
+ * AUSENCIA suya —los «Activo» de fondo se parten, no chocan—. Lanza el mismo
+ * error que la pantalla. → { fila, cambios, sinCambios, desde, hasta }
+ */
+async function comprobarEdicionAusencia(id, filaId, datos = {}) {
+  const r = await cambiosDeAusencia(id, filaId, datos);
+  if (r.sinCambios) return { ...r, desde: vig.dia(r.fila.desde), hasta: r.fila.hasta ? vig.dia(r.fila.hasta) : null };
+  const nd = vig.dia(r.cambios.desde || r.fila.desde);
+  const nh = 'hasta' in r.cambios ? (r.cambios.hasta ? vig.dia(r.cambios.hasta) : null) : (r.fila.hasta ? vig.dia(r.fila.hasta) : null);
+  if (nh && nh < nd) throw new Error('La fecha de fin no puede ser anterior a la de inicio');
+  const choca = (await db.consulta(
+    `SELECT h.desde, h.hasta FROM conductor_estado_hist h
+       JOIN cat_estado_conductor c ON c.codigo = h.estado AND c.es_ausencia
+      WHERE h.conductor_id = $1 AND h.id <> $2
+        AND h.desde <= COALESCE($4::date, 'infinity'::date)
+        AND COALESCE(h.hasta, 'infinity'::date) >= $3::date
+      ORDER BY h.desde LIMIT 1`, [id, filaId, nd, nh])).rows[0];
+  if (choca) {
+    throw new Error(`Esas fechas pisan otro tramo suyo (${vig.dia(choca.desde)} → ${vig.dia(choca.hasta)}). `
+      + 'Cambia primero ese o ajusta las fechas.');
+  }
+  return { ...r, desde: nd, hasta: nh };
+}
+
+/**
+ * Los cambios que pide una corrección de una ausencia ya puesta, comprobados
+ * contra su fila (sin escribir nada). Lo usan editarAusencia y su comprobación.
+ * → { fila, cambios, sinCambios }
+ */
+async function cambiosDeAusencia(id, filaId, { desde, hasta, motivo, tipoPermiso, libraDias, estado } = {}) {
   const fila = (await db.consulta(
     `SELECT h.*, c.fin_previsible, c.etiqueta
        FROM conductor_estado_hist h
@@ -1292,30 +1405,7 @@ async function editarAusencia(id, filaId, { desde, hasta, motivo, tipoPermiso, l
     // enseñando las dos fechas a la vez, la vieja como prevista.
     cambios.hasta_previsto = h;
   }
-  if (!Object.keys(cambios).length) return { sinCambios: true };
-
-  cambios.usuario_id = usuarioId || null;
-
-  // EL «ACTIVO» DE FONDO SE PARTE, igual que al añadirla (16/10/2026). Al poner
-  // una ausencia a quien volvió de una baja, su tramo «Activo» abierto se parte
-  // alrededor; luego, alargar o mover esas fechas chocaba con el trozo de
-  // después («pisan otro tramo suyo») y no había forma de corregirlas. Otra
-  // AUSENCIA en medio sí sigue siendo un error: la avisa `vig.editar`.
-  const nd = vig.dia(cambios.desde || fila.desde);
-  const nh = 'hasta' in cambios ? (cambios.hasta ? vig.dia(cambios.hasta) : null) : (fila.hasta ? vig.dia(fila.hasta) : null);
-  return db.transaccion(async cli => {
-    const fondos = (await cli.query(
-      `SELECT h.id, h.desde, h.hasta, h.estado, h.motivo, h.usuario_id
-         FROM conductor_estado_hist h
-         JOIN cat_estado_conductor c ON c.codigo = h.estado AND NOT c.es_ausencia
-        WHERE h.conductor_id = $1 AND h.id <> $2
-          AND h.desde <= COALESCE($4::date, 'infinity'::date)
-          AND COALESCE(h.hasta, 'infinity'::date) >= $3::date
-        ORDER BY h.desde`, [id, filaId, nd, nh])).rows;
-    await partirFondos(cli, id, fondos, nd, nh);
-    const r = await conLibraDias(() => vig.editar('situacion', filaId, id, cambios, { cli }));
-    return { editada: r.despues || r, fondoPartido: fondos.length };
-  });
+  return { fila, cambios, sinCambios: !Object.keys(cambios).length };
 }
 
 /** Un tramo del historial con sus fechas en 'AAAA-MM-DD' (o null si no es de esta persona). */
@@ -1426,17 +1516,9 @@ async function soltarBolt(id, cuentaId, { usuarioId } = {}) {
 
 /** Añade o sustituye el teléfono principal. */
 async function guardarTelefono(id, e164, { origen = 'manual', usuarioId, desde } = {}) {
-  const limpio = String(e164 || '').replace(/[^0-9+]/g, '');
-  if (limpio.replace(/\D/g, '').length < 9) throw new Error('El teléfono no parece válido');
+  const limpio = telefonoEnLimpio(e164);
   return db.transaccion(async cli => {
-    // El sufijo de 9 dígitos es único entre los vigentes: si ya es de otro, la
-    // base lo rechaza. Se comprueba antes para poder decir de quién es.
-    const duenio = (await cli.query(
-      `SELECT t.conductor_id, ${NOMBRE} AS nombre
-         FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id
-        WHERE t.vigente_hasta IS NULL AND t.sufijo9 = right(regexp_replace($1,'[^0-9]','','g'), 9)
-          AND t.conductor_id <> $2`, [limpio, id])).rows[0];
-    if (duenio) throw new Error(`Ese teléfono ya es de ${duenio.nombre}`);
+    await nadieMasTieneElTelefono(cli, id, limpio);
 
     await vig.reemplazar('telefono', id,
       { e164: limpio, origen, principal: true }, { desde, cli });
@@ -1446,6 +1528,40 @@ async function guardarTelefono(id, e164, { origen = 'manual', usuarioId, desde }
     });
     return limpio;
   });
+}
+
+/** El teléfono como se guarda (dígitos y el +), o el error de la pantalla si no lo parece. */
+function telefonoEnLimpio(e164) {
+  const limpio = String(e164 || '').replace(/[^0-9+]/g, '');
+  if (limpio.replace(/\D/g, '').length < 9) throw new Error('El teléfono no parece válido');
+  return limpio;
+}
+
+/**
+ * El sufijo de 9 dígitos es único entre los vigentes: si ya es de otro, la base
+ * lo rechaza. Se comprueba antes para poder decir de quién es. `q` es el
+ * cliente de la transacción o la base (para comprobarlo sin escribir).
+ */
+async function nadieMasTieneElTelefono(q, id, limpio) {
+  const duenio = (await q.query(
+    `SELECT t.conductor_id, ${NOMBRE} AS nombre
+       FROM conductor_telefono t JOIN conductor c ON c.id = t.conductor_id
+      WHERE t.vigente_hasta IS NULL AND t.sufijo9 = right(regexp_replace($1,'[^0-9]','','g'), 9)
+        AND t.conductor_id <> $2`, [limpio, id])).rows[0];
+  if (duenio) throw new Error(`Ese teléfono ya es de ${duenio.nombre}`);
+}
+
+/**
+ * LO QUE `guardarTelefono` COMPRUEBA, SOLO LEYENDO (14/12/2026, la IA): que el
+ * número lo parezca y que no sea ya de otra persona. → el teléfono en limpio y
+ * el que tiene ahora (o null).
+ */
+async function comprobarTelefono(id, e164) {
+  const limpio = telefonoEnLimpio(e164);
+  await nadieMasTieneElTelefono({ query: (sql, p) => db.consulta(sql, p) }, Number(id), limpio);
+  const r = await db.consulta(
+    `SELECT e164 FROM conductor_telefono WHERE conductor_id = $1 AND vigente_hasta IS NULL ORDER BY vigente_desde DESC LIMIT 1`, [Number(id)]);
+  return { limpio, actual: r.rows[0] ? r.rows[0].e164 : null };
 }
 
 /**
@@ -2161,13 +2277,53 @@ async function bajasProgramadas() {
  *   un contrato que nunca arranca no tiene nada que esperar.
  */
 async function bajaOProgramada(id, { fecha, motivo, causa = null, comunicada = null } = {}, { usuarioId } = {}) {
-  if (!fecha) return { dado: await darDeBaja(id, { fecha, motivo, causa, comunicada }, { usuarioId }) };
+  if ((await modoDeBaja(id, fecha)) !== 'programar') return { dado: await darDeBaja(id, { fecha, motivo, causa, comunicada }, { usuarioId }) };
+  return { programada: await programarBaja(id, { fecha, motivo, causa, comunicada }, { usuarioId }) };
+}
+
+/**
+ * QUÉ HARÍA `bajaOProgramada` con esa fecha, solo leyendo: 'programar' (fecha
+ * futura con el contrato ya empezado) o 'dar' (hoy, pasada o sin fecha; si es
+ * antes del alta, darDeBaja cancela ese alta). La misma pregunta que se hace al
+ * dar la baja —bajaOProgramada la usa—, para poder decirlo antes (la IA).
+ */
+async function modoDeBaja(id, fecha) {
+  if (!fecha) return 'dar';
   const r = (await db.consulta(
     `SELECT $2::date > (now() AT TIME ZONE 'Europe/Madrid')::date AS futura,
             (SELECT alta > $2::date FROM conductor_periodo_empleo
               WHERE conductor_id = $1 AND baja IS NULL) AS antes_del_alta`, [id, fecha])).rows[0];
-  if (!r.futura || r.antes_del_alta) return { dado: await darDeBaja(id, { fecha, motivo, causa, comunicada }, { usuarioId }) };
-  return { programada: await programarBaja(id, { fecha, motivo, causa, comunicada }, { usuarioId }) };
+  return !r.futura || r.antes_del_alta ? 'dar' : 'programar';
+}
+
+/** La baja programada que tiene pendiente (de su contrato abierto), o null. → { fecha, motivo } */
+async function bajaProgramadaDe(id) {
+  return (await expedienteBajas(Number(id))).filter(x => x.estado === 'pendiente')
+    .map(x => ({ fecha: x.fecha, motivo: x.motivo_baja || '' }))[0] || null;
+}
+
+/**
+ * LOS TRAMOS DE SITUACIÓN DE UNA PERSONA, para elegir cuál se corrige o se
+ * quita (14/12/2026, la IA). SIN el motivo ni el tipo de permiso a propósito:
+ * el motivo de una baja médica es texto libre que puede llevar un diagnóstico,
+ * y el tipo de permiso dice si murió un familiar. Lo justo para saber qué tramo
+ * es: qué situación, sus fechas, si tiene ticket y sus dos días de libranza.
+ * Los más nuevos primero; `desde` (AAAA-MM-DD) deja fuera lo que acabó antes.
+ */
+async function situacionesDe(id, { desde = null, limite = 60 } = {}) {
+  const r = await db.consulta(
+    `SELECT h.id::text AS id, h.estado, COALESCE(c.etiqueta, h.estado) AS etiqueta,
+            COALESCE(c.es_ausencia, false) AS es_ausencia,
+            to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta,
+            to_char(h.hasta_previsto, 'YYYY-MM-DD') AS hasta_previsto,
+            h.libra_dias, t.codigo AS ticket
+       FROM conductor_estado_hist h
+       LEFT JOIN cat_estado_conductor c ON c.codigo = h.estado
+       LEFT JOIN ticket t ON t.id = h.ticket_id
+      WHERE h.conductor_id = $1 AND ($2::date IS NULL OR COALESCE(h.hasta, 'infinity'::date) >= $2::date)
+      ORDER BY h.desde DESC
+      LIMIT $3`, [Number(id), desde, Math.min(Math.max(Number(limite) || 60, 1), 200)]);
+  return r.rows.map(x => ({ ...x, libra_dias: x.libra_dias ? x.libra_dias.map(Number) : null }));
 }
 
 /**
@@ -2736,4 +2892,9 @@ module.exports = {
   enlazarBolt, soltarBolt, primerDiaDeCuenta, guardarTelefono,
   darDeAlta, darDeBaja, doblePlaza,
   bajaOProgramada, cancelarBajaProgramada, bajasVencidas,
+  // Las comprobaciones de solo lectura de lo que escribe la ficha (14/12/2026):
+  // las usan sus propias funciones de escribir y los asistentes de IA para
+  // preparar un cambio sin tocar nada.
+  comprobarAusencia, comprobarSituacion, loQueReemplaza, comprobarEdicionAusencia, modoDeBaja, bajaProgramadaDe, situacionesDe,
+  comprobarTelefono,
 };

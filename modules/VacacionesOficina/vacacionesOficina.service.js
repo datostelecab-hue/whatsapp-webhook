@@ -798,7 +798,67 @@ contadores.registrarFuente(ORIGEN_PERMISO, {
   },
 });
 
+// ── PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, los asistentes de IA) ───
+// La IA enseña lo que va a pasar y la persona lo confirma. Estas SOLO LEEN y
+// lanzan los mismos errores que su función de escribir, en el mismo orden; lo
+// que aquella vuelve a mirar dentro de su transacción (que no se pise con otra
+// petición a la vez) lo sigue mirando al hacerse.
+
+/** Lo que `pedir` comprueba antes de escribir. → la simulación (lo que gasta y lo que le queda). */
+async function comprobarPedir(quien, { desde, hasta, libra } = {}) {
+  const sim = await simular(quien, { desde, hasta, libra });
+  const e = await entorno();
+  if (desde < e.hoy) throw error('Las vacaciones se piden de hoy en adelante');
+  if (!sim.cuentan) throw error('Esos días no gastan vacaciones (son libranzas o festivos)');
+  if ((await repo.solapadas(null, quien.id, desde, hasta)).length) throw error('Ya tienes vacaciones pedidas o aprobadas esos días', 409);
+  return sim;
+}
+
+/** Lo que `pedirPermiso` comprueba antes de escribir. → la simulación (sus días y el banco). */
+async function comprobarPedirPermiso(quien, { tipo, desde, hasta, fraccion, nota } = {}) {
+  const sim = await simularPermiso(quien, { tipo, desde, hasta, fraccion });
+  if (!sim.cuentan) throw error('Esos días no cuentan: son fin de semana, festivo o fuera del horario de la oficina');
+  const texto = String(nota || '').trim().slice(0, 1000);
+  if (PERMISO_TIPOS[tipo].motivo && texto.length < 3) throw error(MOTIVO_OBLIGATORIO);
+  if (!await repo.persona(quien.id)) throw error('Esa persona no es de la oficina', 403);
+  for (const x of await repo.permisosActivosEntre(null, quien.id, desde, hasta)) {
+    if (x.fraccion === 'dia' || fraccion === 'dia' || x.fraccion === fraccion) throw error(`Ya tienes un permiso el ${fecha(x.fecha)}`, 409);
+  }
+  const vac = await choqueDeVacaciones(null, quien.id, sim.dias);
+  if (vac) throw error(`Ese día tienes vacaciones (del ${fecha(vac.desde)} al ${fecha(vac.hasta)})`, 409);
+  return sim;
+}
+
+/**
+ * Una petición de vacaciones, para decidirla (quien aprueba) o retirarla (quien
+ * la pidió): de quién es, sus fechas, su estado y, si espera, su previsión (lo
+ * que gasta y lo que le queda al volver). Sin la nota. Lanza si no la puede ver.
+ */
+async function peticion(quien, id) {
+  const v = await repo.vacacion(null, Number(id));
+  if (!v) throw error('Esas vacaciones no existen', 404);
+  if (v.usuario_id !== quien.id && !await puedeAprobar(quien)) throw error('Solo ves tus vacaciones', 403);
+  const e = await entorno();
+  const { p, s } = await deUna(v.usuario_id, e);
+  const x = s.vacaciones.find(z => z.id === v.id) || v;
+  return { id: v.id, usuarioId: v.usuario_id, nombre: p.nombre, desde: v.desde, hasta: v.hasta, estado: v.estado,
+    libra: v.libra_dias, prevision: v.estado === 'pedida' ? previsionDe(s, x, e) : null };
+}
+
+/** Una solicitud de permisos (todos sus días), para decidirla o retirarla. Sin la nota. */
+async function solicitudDePermiso(quien, grupo) {
+  const filas = await repo.permisosDeGrupo(null, Number(grupo));
+  if (!filas.length) throw error('Esa solicitud no existe', 404);
+  if (filas[0].usuario_id !== quien.id && !await puedeAprobar(quien)) throw error('Solo ves tus permisos', 403);
+  const [g] = agrupar(filas);
+  const p = await repo.persona(g.usuarioId);
+  return { grupo: g.grupo, usuarioId: g.usuarioId, nombre: (p && p.nombre) || g.nombre, tipo: g.tipo, etiquetaTipo: g.etiquetaTipo,
+    fraccion: g.fraccion, etiquetaFraccion: g.etiquetaFraccion, estado: g.estado, desde: g.desde, hasta: g.hasta,
+    dias: g.dias.length, valor: g.valor, descripcion: g.descripcion };
+}
+
 module.exports = {
+  comprobarPedir, comprobarPedirPermiso, peticion, solicitudDePermiso,
   mias, de, lista, calendarioOficina, simular, registrar, pedir, aprobar, rechazar, retirar, anular, puedeAprobar,
   // Para las pruebas:
   _saldoDe: saldoDe, _simularSobre: simularSobre, _previsionDe: previsionDe, _festivosDe: festivosDe, _dosDias: dosDias, _tasaDe: tasaDe, DESDE,

@@ -1320,7 +1320,7 @@ function isodow(iso) {
  * calculan igual y se enseñan, porque la pregunta "¿qué días va a hacer?" es la
  * misma y la respuesta también tiene que verse antes de guardar.
  */
-async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta } = {}, cli) {
+async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta, soltar } = {}, cli) {
   if (!plazaId) throw new Error('Falta la plaza');
   if (!conductorId) throw new Error('Falta el conductor');
   // Con `cli` la comprobacion corre DENTRO de la transaccion que esta guardando,
@@ -1380,7 +1380,7 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta } = {}, 
   const cob = await (
     q(
       `SELECT to_char(c.dia, 'YYYY-MM-DD') AS dia, c.vehiculo_id, c.turno_id, c.conductor_id,
-              c.plaza_id, c.rol, v.matricula, t.codigo AS turno_codigo, t.etiqueta AS turno,
+              c.plaza_id, c.asignacion_id, c.rol, v.matricula, t.codigo AS turno_codigo, t.etiqueta AS turno,
               COALESCE(NULLIF(btrim(co.nombre_bolt), ''),
                        btrim(co.nombre || ' ' || COALESCE(co.apellidos, ''))) AS conductor
          FROM f_cobertura($1::date, $2::date, TRUE) c
@@ -1402,11 +1402,15 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta } = {}, 
        FROM conductor WHERE id = $1`, [conductorId]);
 
   const libra = new Set((lib.rows[0].dias || []).map(Number));
+  // `soltar` (15/12/2026, la IA): las asignaciones que el MISMO movimiento cierra
+  // desde `desde` (mover a alguien de un coche a otro en una sola vez). Lo suyo ya
+  // no estará ahí esos días: no choca. Sin `soltar`, como siempre.
+  const sueltas = new Set((soltar || []).map(String));
   const filas = [];
   for (let d = entra; d <= fin; d = masDias(d, 1)) {
     const dow = isodow(d);
     if (!laborales.includes(dow)) continue;
-    const delDia = cob.rows.filter(r => r.dia === d);
+    const delDia = cob.rows.filter(r => r.dia === d && !sueltas.has(String(r.asignacion_id)));
 
     // ¿Ya está en OTRO COCHE ese día? Lo imposible es llevar dos coches, no
     // hacer día y noche del MISMO: eso es un TodoTurno, existe desde siempre
@@ -1665,14 +1669,8 @@ async function entraDesde(q, conductorId, fecha) {
 const ddmmaaaa = iso => String(iso || '').slice(0, 10).split('-').reverse().join('/');
 
 async function colocar(cli, { plazaId, conductorId, desde, hasta, dias, evento }, { dia, usuarioId }) {
-  // Desde el día que se dice —o el que se está mirando—, pero nunca antes de su alta.
-  const pedido = desde || dia;
-  const entra = await entraDesde((sql, a) => cli.query(sql, a), conductorId, pedido);
-  if (hasta && hasta < entra) {
-    throw new Error(`Esa persona entra el ${ddmmaaaa(entra)} (su alta): no puede llevar la plaza hasta el ${ddmmaaaa(hasta)}.`);
-  }
-  const rol = (await cli.query('SELECT rol, turno_id FROM v_plaza WHERE plaza_id = $1', [plazaId])).rows[0];
-  if (!rol) throw new Error('Esa plaza ya no existe');
+  const { entra, rol, hastaFinal, actual } =
+    await calcularColocar(cli, { plazaId, conductorId, desde, hasta, evento }, { dia });
 
   // ── SI ES UN APAÑO DE EVENTO, LA VUELTA SE PREPARA AHORA ──────────────────
   // Colocar a alguien en una plaza ocupada cierra la asignación del que estaba.
@@ -1686,32 +1684,10 @@ async function colocar(cli, { plazaId, conductorId, desde, hasta, dias, evento }
   // Hacerlo ahora y no al cerrar el evento tiene una consecuencia que se nota:
   // la base dice la verdad sobre el futuro desde el primer minuto, así que el
   // WhatsApp de "tus turnos de la semana que viene" ya sale bien sin que nadie
-  // haya cerrado nada.
+  // haya cerrado nada. (El «hasta» del apaño, cortado al último día del evento,
+  // ya viene en `hastaFinal`: lo decide calcularColocar.)
   const repuestos = [];
-  if (evento && evento.hasta) {
-    if (!hasta || hasta > evento.hasta) hasta = evento.hasta;
-  }
 
-  // Auto-corte: si no hay "hasta" (o se pasa) y ya hay un ocupante FUTURO en la
-  // plaza, se cierra la vispera de su llegada. Asi se puede colocar a alguien
-  // "mientras llega el otro", y el otro lo desplaza solo el dia que entra. La
-  // exclusion de la base rechazaria el solape; esto lo evita a proposito.
-  let hastaFinal = hasta || null;
-  const futuro = (await cli.query(
-    'SELECT desde FROM asignacion WHERE plaza_id = $1 AND desde > $2 ORDER BY desde LIMIT 1',
-    [plazaId, entra])).rows[0];
-  if (futuro) {
-    const tope = vispera(fechaDe(futuro.desde));
-    if (!hastaFinal || hastaFinal > tope) hastaFinal = tope;
-  }
-  // Y si con eso se acaba ANTES de que entre —la plaza ya es de otro desde un día
-  // anterior a su alta—, no hay hueco para él: se dice, en vez de dejar que la
-  // base rechace una asignación que termina antes de empezar.
-  if (hastaFinal && hastaFinal < entra) {
-    throw new Error(`Esa plaza ya tiene dueño desde el ${ddmmaaaa(siguiente(hastaFinal))}, y esta persona no entra hasta el ${ddmmaaaa(entra)} (su alta).`);
-  }
-
-  const actual = await asignacionEn(cli, plazaId, entra);
   // Ya está ahí: no se abre otra, se ajusta la que hay. Abrir una segunda por
   // cambiarle la fecha de fin partía su historia en dos sin motivo.
   if (actual && String(actual.conductor_id) === String(conductorId)) {
@@ -1761,6 +1737,56 @@ async function colocar(cli, { plazaId, conductorId, desde, hasta, dias, evento }
     }
   }
   return { id: r.rows[0].id, nueva: true, ...(repuestos.length ? { repuestos } : {}) };
+}
+
+/**
+ * LO QUE colocar DECIDE ANTES DE ESCRIBIR, sin escribir nada: desde cuándo entra
+ * de verdad (nunca antes de su alta), hasta cuándo (el «hasta» pedido, cortado al
+ * último día del evento si es un apaño y a la víspera de quien ya tiene la plaza
+ * escrita para más adelante) y quién la tiene ese día. Aparte (15/12/2026) para
+ * que la IA enseñe el cambio entero antes de que la persona lo confirme, con la
+ * MISMA regla: colocar la llama dentro de su transacción. Lanza los mismos
+ * errores que lanzaba colocar. `cli` es el cliente de la transacción o algo con
+ * `query` que lea del pool.
+ * → { entra, rol: { rol, turno_id }, hastaFinal, actual (asignación de ese día o null), futuro ('AAAA-MM-DD' o null) }
+ */
+async function calcularColocar(cli, { plazaId, conductorId, desde, hasta, evento }, { dia }) {
+  // Desde el día que se dice —o el que se está mirando—, pero nunca antes de su alta.
+  const pedido = desde || dia;
+  const entra = await entraDesde((sql, a) => cli.query(sql, a), conductorId, pedido);
+  if (hasta && hasta < entra) {
+    throw new Error(`Esa persona entra el ${ddmmaaaa(entra)} (su alta): no puede llevar la plaza hasta el ${ddmmaaaa(hasta)}.`);
+  }
+  const rol = (await cli.query('SELECT rol, turno_id FROM v_plaza WHERE plaza_id = $1', [plazaId])).rows[0];
+  if (!rol) throw new Error('Esa plaza ya no existe');
+
+  // Un apaño de evento se cierra el último día del evento aunque no se diga
+  // (ver colocar: al que sale se le repone el día siguiente).
+  if (evento && evento.hasta) {
+    if (!hasta || hasta > evento.hasta) hasta = evento.hasta;
+  }
+
+  // Auto-corte: si no hay "hasta" (o se pasa) y ya hay un ocupante FUTURO en la
+  // plaza, se cierra la vispera de su llegada. Asi se puede colocar a alguien
+  // "mientras llega el otro", y el otro lo desplaza solo el dia que entra. La
+  // exclusion de la base rechazaria el solape; esto lo evita a proposito.
+  let hastaFinal = hasta || null;
+  const futuro = (await cli.query(
+    'SELECT desde FROM asignacion WHERE plaza_id = $1 AND desde > $2 ORDER BY desde LIMIT 1',
+    [plazaId, entra])).rows[0];
+  if (futuro) {
+    const tope = vispera(fechaDe(futuro.desde));
+    if (!hastaFinal || hastaFinal > tope) hastaFinal = tope;
+  }
+  // Y si con eso se acaba ANTES de que entre —la plaza ya es de otro desde un día
+  // anterior a su alta—, no hay hueco para él: se dice, en vez de dejar que la
+  // base rechace una asignación que termina antes de empezar.
+  if (hastaFinal && hastaFinal < entra) {
+    throw new Error(`Esa plaza ya tiene dueño desde el ${ddmmaaaa(siguiente(hastaFinal))}, y esta persona no entra hasta el ${ddmmaaaa(entra)} (su alta).`);
+  }
+
+  const actual = await asignacionEn(cli, plazaId, entra);
+  return { entra, rol, hastaFinal, actual, futuro: futuro ? fechaDe(futuro.desde) : null };
 }
 
 // TodoTurno. El id vive en la tabla `turno` y no cambia; tenerlo aquí evita una
@@ -1869,51 +1895,8 @@ async function cubrirAusencia({ plazaId, conductorId, desde, hasta, dias }, { di
   const base = dia || hoy();
 
   return db.transaccion(async cli => {
-    const plaza = (await cli.query('SELECT rol FROM v_plaza WHERE plaza_id = $1', [plazaId])).rows[0];
-    if (!plaza) throw new Error('Esa plaza ya no existe');
-
-    // El titular es quien la tiene HOY: si la plaza está vacía no hay nada que
-    // cubrir, se coloca a alguien y punto.
-    const titular = await asignacionEn(cli, plazaId, base);
-    if (!titular) throw new Error('Esa plaza está libre: no hace falta cubrir a nadie, coloca al conductor directamente.');
-    if (String(titular.conductor_id) === String(conductorId)) {
-      throw new Error('Esa persona ya lleva esa plaza: elige a quien la cubre, no a quien se va.');
-    }
-
-    // La ausencia del titular, para las fechas por defecto. La MÁS PRÓXIMA que
-    // no haya terminado: sirve tanto si ya está fuera como si se va la semana
-    // que viene y se quiere dejar cubierto desde ya.
-    const aus = (await cli.query(
-      `SELECT h.desde, h.hasta, COALESCE(ce.etiqueta, h.estado) AS etiqueta
-         FROM conductor_estado_hist h
-         JOIN cat_estado_conductor ce ON ce.codigo = h.estado
-        WHERE h.conductor_id = $1 AND ce.es_ausencia
-          AND (h.hasta IS NULL OR h.hasta >= $2::date)
-        ORDER BY h.desde LIMIT 1`, [titular.conductor_id, base])).rows[0];
-
-    // Sin fechas puestas a mano: las de la ausencia. Nunca antes del día que se
-    // está planificando, que reescribir el pasado no arregla nada.
-    // Y nunca antes del alta de quien cubre: no puede cubrir a nadie antes de entrar.
-    const entra = await entraDesde((sql, a) => cli.query(sql, a), conductorId,
-      desde || (aus ? (fechaDe(aus.desde) > base ? fechaDe(aus.desde) : base) : base));
-    const sale = hasta !== undefined && hasta !== null && hasta !== ''
-      ? hasta
-      : (aus && aus.hasta ? fechaDe(aus.hasta) : null);
-    if (!desde && !aus) {
-      throw new Error('Esa persona no tiene ninguna ausencia apuntada: pon las fechas del reemplazo a mano, '
-        + 'o dale antes sus vacaciones desde la plantilla.');
-    }
-    if (sale && sale < entra) throw new Error('El reemplazo no puede terminar antes de empezar');
-
-    // Los días del sustituto: los que se digan o, si no, LOS MISMOS que tenía el
-    // titular. Un correturnos que cubre a otro cubre sus días, no unos nuevos.
-    let diasFinal = dias;
-    if ((!diasFinal || !diasFinal.length) && plaza.rol === 'CT') {
-      const d = await cli.query(
-        'SELECT array_agg(dia_semana ORDER BY dia_semana) AS d FROM asignacion_dia WHERE asignacion_id = $1',
-        [titular.id]);
-      diasFinal = (d.rows[0] || {}).d || null;
-    }
+    const { plaza, titular, aus, entra, sale, diasFinal } =
+      await calcularCubrir(cli, { plazaId, conductorId, desde, hasta, dias }, base);
 
     const finTitular = titular.hasta ? fechaDe(titular.hasta) : null;
     // Se corta el tramo del titular la víspera. Si aún no había empezado, se
@@ -1951,6 +1934,63 @@ async function cubrirAusencia({ plazaId, conductorId, desde, hasta, dias }, { di
       vuelve: vuelta,
     };
   });
+}
+
+/**
+ * LO QUE cubrirAusencia DECIDE ANTES DE ESCRIBIR, sin escribir nada: el titular,
+ * su ausencia, desde y hasta cuándo cubre el sustituto y con qué días. Aparte
+ * (14/12/2026) para que la IA pueda enseñar el cambio entero antes de que la
+ * persona lo confirme, con la MISMA regla (cubrirAusencia la usa dentro de su
+ * transacción). `cli` es el cliente de la transacción o algo con `query` que
+ * lea del pool.
+ */
+async function calcularCubrir(cli, { plazaId, conductorId, desde, hasta, dias }, base) {
+  const plaza = (await cli.query('SELECT rol FROM v_plaza WHERE plaza_id = $1', [plazaId])).rows[0];
+  if (!plaza) throw new Error('Esa plaza ya no existe');
+
+  // El titular es quien la tiene HOY: si la plaza está vacía no hay nada que
+  // cubrir, se coloca a alguien y punto.
+  const titular = await asignacionEn(cli, plazaId, base);
+  if (!titular) throw new Error('Esa plaza está libre: no hace falta cubrir a nadie, coloca al conductor directamente.');
+  if (String(titular.conductor_id) === String(conductorId)) {
+    throw new Error('Esa persona ya lleva esa plaza: elige a quien la cubre, no a quien se va.');
+  }
+
+  // La ausencia del titular, para las fechas por defecto. La MÁS PRÓXIMA que
+  // no haya terminado: sirve tanto si ya está fuera como si se va la semana
+  // que viene y se quiere dejar cubierto desde ya.
+  const aus = (await cli.query(
+    `SELECT h.desde, h.hasta, COALESCE(ce.etiqueta, h.estado) AS etiqueta
+       FROM conductor_estado_hist h
+       JOIN cat_estado_conductor ce ON ce.codigo = h.estado
+      WHERE h.conductor_id = $1 AND ce.es_ausencia
+        AND (h.hasta IS NULL OR h.hasta >= $2::date)
+      ORDER BY h.desde LIMIT 1`, [titular.conductor_id, base])).rows[0];
+
+  // Sin fechas puestas a mano: las de la ausencia. Nunca antes del día que se
+  // está planificando, que reescribir el pasado no arregla nada.
+  // Y nunca antes del alta de quien cubre: no puede cubrir a nadie antes de entrar.
+  const entra = await entraDesde((sql, a) => cli.query(sql, a), conductorId,
+    desde || (aus ? (fechaDe(aus.desde) > base ? fechaDe(aus.desde) : base) : base));
+  const sale = hasta !== undefined && hasta !== null && hasta !== ''
+    ? hasta
+    : (aus && aus.hasta ? fechaDe(aus.hasta) : null);
+  if (!desde && !aus) {
+    throw new Error('Esa persona no tiene ninguna ausencia apuntada: pon las fechas del reemplazo a mano, '
+      + 'o dale antes sus vacaciones desde la plantilla.');
+  }
+  if (sale && sale < entra) throw new Error('El reemplazo no puede terminar antes de empezar');
+
+  // Los días del sustituto: los que se digan o, si no, LOS MISMOS que tenía el
+  // titular. Un correturnos que cubre a otro cubre sus días, no unos nuevos.
+  let diasFinal = dias;
+  if ((!diasFinal || !diasFinal.length) && plaza.rol === 'CT') {
+    const d = await cli.query(
+      'SELECT array_agg(dia_semana ORDER BY dia_semana) AS d FROM asignacion_dia WHERE asignacion_id = $1',
+      [titular.id]);
+    diasFinal = (d.rows[0] || {}).d || null;
+  }
+  return { plaza, titular, aus, entra, sale, diasFinal };
 }
 
 /** Los días que cubre un correturnos. Un fijo no tiene: cubre todos menos los que libra. */
@@ -2058,6 +2098,19 @@ async function sinCorreturnosEn(q, vehiculoId, dia) {
  * 'noche'), el de ese fijo, y solo en un coche sin correturnos (db/203).
  */
 async function fijarDescanso(vehiculoId, dias, { dia, usuarioId, turno } = {}) {
+  const c = await comprobarDescanso(vehiculoId, dias, { dia, turno });
+  await db.transaccion(async cli => { await ponerDescansoCoche(cli, vehiculoId, c.dias, c.dia, usuarioId, c.turnoId); });
+  return turno ? { dia: c.dia, dias: c.dias, turno } : { dia: c.dia, dias: c.dias };
+}
+
+/**
+ * LO QUE fijarDescanso COMPRUEBA ANTES DE ESCRIBIR, sin escribir nada. Aparte
+ * (14/12/2026) para que la IA pueda preparar el cambio con las MISMAS reglas que
+ * la pantalla y enseñarlo antes de que la persona lo confirme; fijarDescanso la
+ * llama primero, así que la regla sigue estando en un solo sitio.
+ * → { dia, dias, turnoId } (turnoId null = el descanso del coche entero).
+ */
+async function comprobarDescanso(vehiculoId, dias, { dia, turno } = {}) {
   if (!vehiculoId) throw new Error('Falta el coche');
   const efectivo = /^\d{4}-\d{2}-\d{2}$/.test(dia || '') ? dia : hoy();
   const parsed = parsearDias(dias);
@@ -2068,15 +2121,13 @@ async function fijarDescanso(vehiculoId, dias, { dia, usuarioId, turno } = {}) {
     const turnoId = TURNO_ID[turno];
     if (!turnoId) throw new Error('El turno es «dia» o «noche»');
     if (!sinCt) throw new Error('Solo un coche sin correturnos lleva un descanso distinto para cada fijo');
-    await db.transaccion(async cli => { await ponerDescansoCoche(cli, vehiculoId, parsed, efectivo, usuarioId, turnoId); });
-    return { dia: efectivo, dias: parsed, turno };
+    return { dia: efectivo, dias: parsed, turnoId };
   }
   if (sinCt) throw new Error('Este coche no tiene correturnos: cada fijo tiene su propio descanso (el de día y el de noche)');
   // Si el coche esta en un cuadrante, no puede repetir el bloque de dias de otro.
   const choca = await chocaEnElCuadrante(q, vehiculoId, parsed);
   if (choca) throw new Error(mensajeChoque(choca));
-  await db.transaccion(async cli => { await ponerDescansoCoche(cli, vehiculoId, parsed, efectivo, usuarioId); });
-  return { dia: efectivo, dias: parsed };
+  return { dia: efectivo, dias: parsed, turnoId: null };
 }
 
 /** El descanso de un coche un día: el común y el de cada fijo (ISODOW). */
@@ -3210,6 +3261,173 @@ async function reemplazarMatricula(deVehiculoId, aVehiculoId, { dia, usuarioId }
   return { dia: efectivo, movidos };
 }
 
+// ============================================================
+// PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, asistentes de IA)
+// ============================================================
+// La IA prepara cada cambio del cuadrante y la persona lo confirma antes de que
+// se haga (db/328). Para enseñarlo entero —quién deja la plaza, desde cuándo
+// entra de verdad, hasta cuándo, a quién se aparta— hace falta leer lo MISMO
+// que mira la escritura, sin escribir. Las reglas no se copian: calcularColocar,
+// calcularCubrir, comprobarDescanso y comprobarPlan son las que usan colocar,
+// cubrirAusencia, fijarDescanso y guardar; aquí solo se llaman contra el pool.
+// Todo lo de este bloque LEE.
+
+/** Algo con `query` que lee del pool: lo que esperan las funciones de dentro de una transacción. */
+const enPool = { query: (sql, args) => db.consulta(sql, args) };
+
+/** Una asignación leída a pelo, con las fechas en 'AAAA-MM-DD' (sin pasar por UTC). */
+const asignacionLimpia = a => (a ? {
+  asignacionId: String(a.id), conductorId: String(a.conductor_id),
+  desde: fechaDe(a.desde), hasta: a.hasta ? fechaDe(a.hasta) : null,
+} : null);
+
+/**
+ * calcularColocar, sin transacción. → { entra, rol, turnoId, hastaFinal, futuro,
+ * actual: { asignacionId, conductorId, desde, hasta } | null }
+ */
+async function comprobarColocar(datos, { dia } = {}) {
+  const c = await calcularColocar(enPool, datos, { dia: dia || hoy() });
+  return { entra: c.entra, rol: c.rol.rol, turnoId: c.rol.turno_id, hastaFinal: c.hastaFinal, futuro: c.futuro,
+    actual: asignacionLimpia(c.actual) };
+}
+
+/**
+ * calcularCubrir, sin transacción. `dia` es el día que se planifica (por
+ * omisión, hoy). → { rol, titular: { asignacionId, conductorId, desde, hasta },
+ * ausencia: { etiqueta, desde, hasta } | null, entra, sale, dias }
+ */
+async function comprobarCubrir(datos, { dia } = {}) {
+  const c = await calcularCubrir(enPool, datos, dia || hoy());
+  return {
+    rol: c.plaza.rol, titular: asignacionLimpia(c.titular),
+    ausencia: c.aus ? { etiqueta: c.aus.etiqueta, desde: fechaDe(c.aus.desde), hasta: c.aus.hasta ? fechaDe(c.aus.hasta) : null } : null,
+    entra: c.entra, sale: c.sale || null, dias: c.diasFinal ? c.diasFinal.map(Number) : null,
+  };
+}
+
+const NOMBRE_CONDUCTOR = a =>
+  `COALESCE(NULLIF(btrim(${a}.nombre_bolt), ''), btrim(${a}.nombre || ' ' || COALESCE(${a}.apellidos, '')))`;
+
+/**
+ * UN COCHE POR SU MATRÍCULA, CON SUS SEIS PLAZAS un día: quién lleva cada una
+ * ese día (con sus días si es de correturnos), quién la tiene escrita para más
+ * adelante, y lo que manda sobre la plaza (descanso, sin correturnos, estado).
+ * La matrícula se compara sin espacios ni guiones, como en Vehículos. null si no
+ * hay un coche vivo con esa matrícula.
+ */
+async function cocheConPlazas({ matricula, dia }) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(dia || '') ? dia : hoy();
+  const v = (await db.consulta(
+    `SELECT v.id, v.matricula, v.sede, v.estado_operativo, ev.etiqueta AS estado, ev.es_operativo,
+            cu.id::text AS cuadrante_id, COALESCE(bz.nombre, cbz.nombre) AS zona,
+            EXISTS (SELECT 1 FROM vehiculo_sin_ct x
+                     WHERE x.vehiculo_id = v.id AND x.desde <= $2::date AND (x.hasta IS NULL OR x.hasta >= $2::date)) AS sin_ct
+       FROM vehiculo v
+       LEFT JOIN cat_estado_vehiculo ev ON ev.codigo::text = v.estado_operativo::text
+       LEFT JOIN cuadrante cu  ON cu.id = v.cuadrante_id AND cu.baja_at IS NULL
+       LEFT JOIN base_zona bz  ON bz.id = v.base_zona_id
+       LEFT JOIN base_zona cbz ON cbz.id = cu.base_zona_id
+      WHERE v.matricula_norm = upper(regexp_replace($1, '[^A-Za-z0-9]', '', 'g')) AND v.baja_at IS NULL
+      LIMIT 1`, [String(matricula || ''), d])).rows[0];
+  if (!v) return null;
+  const plazas = await db.consulta(
+    `SELECT p.plaza_id::text AS plaza_id, p.slot, p.rol, p.orden_ct, p.turno_codigo,
+            a.id::text AS asignacion_id, a.conductor_id::text AS conductor_id, ${NOMBRE_CONDUCTOR('c')} AS conductor,
+            a.evento_id::text AS evento_id,
+            to_char(a.desde, 'YYYY-MM-DD') AS desde, to_char(a.hasta, 'YYYY-MM-DD') AS hasta,
+            (SELECT array_agg(ad.dia_semana ORDER BY ad.dia_semana)
+               FROM asignacion_dia ad WHERE ad.asignacion_id = a.id) AS dias,
+            f.conductor_id::text AS futuro_id, ${NOMBRE_CONDUCTOR('cf')} AS futuro,
+            to_char(f.desde, 'YYYY-MM-DD') AS futuro_desde
+       FROM v_plaza p
+       LEFT JOIN LATERAL (
+         SELECT id, conductor_id, desde, hasta, evento_id FROM asignacion
+          WHERE plaza_id = p.plaza_id AND desde <= $2::date AND (hasta IS NULL OR hasta >= $2::date)
+          ORDER BY desde DESC LIMIT 1) a ON TRUE
+       LEFT JOIN conductor c ON c.id = a.conductor_id
+       LEFT JOIN LATERAL (
+         SELECT conductor_id, desde FROM asignacion
+          WHERE plaza_id = p.plaza_id AND desde > $2::date ORDER BY desde LIMIT 1) f ON TRUE
+       LEFT JOIN conductor cf ON cf.id = f.conductor_id
+      WHERE p.vehiculo_id = $1
+      ORDER BY p.slot`, [v.id, d]);
+  return {
+    vehiculoId: String(v.id), matricula: v.matricula, sede: v.sede || 'madrid',
+    estadoCodigo: v.estado_operativo, estado: v.estado || v.estado_operativo, operativo: !!v.es_operativo,
+    cuadranteId: v.cuadrante_id || null, zona: v.zona || null, sinCt: !!v.sin_ct,
+    descanso: await descansosDe(enPool, v.id, d),
+    plazas: plazas.rows.map(p => ({
+      plazaId: p.plaza_id, slot: Number(p.slot), rol: p.rol, ordenCt: p.orden_ct == null ? null : Number(p.orden_ct),
+      turno: p.turno_codigo,
+      ocupante: p.asignacion_id ? {
+        asignacionId: p.asignacion_id, conductorId: p.conductor_id, nombre: p.conductor,
+        desde: p.desde, hasta: p.hasta || null, dias: (p.dias || []).map(Number), eventoId: p.evento_id || null,
+      } : null,
+      futuro: p.futuro_id ? { conductorId: p.futuro_id, nombre: p.futuro, desde: p.futuro_desde } : null,
+    })),
+  };
+}
+
+/**
+ * LA PERSONA A LA QUE SE VA A PLANIFICAR: su nombre (BOLT primero), su sede, si
+ * es la ficha de pruebas o el centinela, y su contrato ABIERTO (el alta, y su
+ * último día si tiene la baja programada). Es la misma gente que el tablero
+ * ofrece para colocar. null si no hay ficha con ese id.
+ */
+async function personaParaPlanificar(conductorId) {
+  const id = Number(conductorId);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  const r = (await db.consulta(
+    `SELECT c.id, c.sede, c.es_centinela, ${await pruebas.columna('c')}, ${NOMBRE_CONDUCTOR('c')} AS nombre,
+            -- El contrato ABIERTO, como el banquillo del tablero (e.baja IS NULL);
+            -- y su último día si tiene la baja programada (db/191), como «se va el».
+            (SELECT to_char(pe.alta, 'YYYY-MM-DD') FROM conductor_periodo_empleo pe
+              WHERE pe.conductor_id = c.id AND pe.baja IS NULL ORDER BY pe.alta DESC LIMIT 1) AS alta,
+            (SELECT to_char(bp.fecha, 'YYYY-MM-DD') FROM conductor_baja_programada bp
+               JOIN conductor_periodo_empleo pe ON pe.id = bp.periodo_id AND pe.baja IS NULL
+              WHERE bp.conductor_id = c.id ORDER BY bp.fecha LIMIT 1) AS baja
+       FROM conductor c WHERE c.id = $1`, [id])).rows[0];
+  if (!r) return null;
+  return {
+    id: Number(r.id), nombre: r.nombre || `#${r.id}`, sede: r.sede || 'madrid',
+    esPrueba: !!r.es_prueba, esCentinela: !!r.es_centinela, alta: r.alta || null, baja: r.baja || null,
+  };
+}
+
+/**
+ * LAS PLAZAS DE UNA PERSONA un día (las que tiene ese día), con su coche y su
+ * puesto: lo que suelta si se la MUEVE a otro coche.
+ */
+async function plazasDe(conductorId, dia) {
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(dia || '') ? dia : hoy();
+  const r = await db.consulta(
+    `SELECT a.id::text AS asignacion_id, p.plaza_id::text AS plaza_id, p.vehiculo_id::text AS vehiculo_id,
+            p.matricula, p.rol, p.orden_ct, p.turno_codigo,
+            to_char(a.desde, 'YYYY-MM-DD') AS desde, to_char(a.hasta, 'YYYY-MM-DD') AS hasta,
+            (SELECT array_agg(ad.dia_semana ORDER BY ad.dia_semana)
+               FROM asignacion_dia ad WHERE ad.asignacion_id = a.id) AS dias
+       FROM asignacion a
+       JOIN v_plaza p ON p.plaza_id = a.plaza_id
+      WHERE a.conductor_id = $1 AND a.desde <= $2::date AND (a.hasta IS NULL OR a.hasta >= $2::date)
+      ORDER BY p.matricula, p.slot`, [Number(conductorId), d]);
+  return r.rows.map(x => ({
+    asignacionId: x.asignacion_id, plazaId: x.plaza_id, vehiculoId: x.vehiculo_id, matricula: x.matricula,
+    rol: x.rol, ordenCt: x.orden_ct == null ? null : Number(x.orden_ct), turno: x.turno_codigo,
+    desde: x.desde, hasta: x.hasta || null, dias: (x.dias || []).map(Number),
+  }));
+}
+
+/** Las libranzas excepcionales de una persona que tocan unas fechas (sin el motivo: texto libre). */
+async function libranzasExcepcionalesDe(conductorId, desde, hasta) {
+  const r = await db.consulta(
+    `SELECT id::text AS id, to_char(dia_trabaja, 'YYYY-MM-DD') AS dia_trabaja, to_char(dia_libra, 'YYYY-MM-DD') AS dia_libra
+       FROM libranza_excepcional
+      WHERE conductor_id = $1
+        AND (dia_trabaja BETWEEN $2::date AND $3::date OR dia_libra BETWEEN $2::date AND $3::date)
+      ORDER BY LEAST(dia_trabaja, dia_libra), id`, [Number(conductorId), desde, hasta]);
+  return r.rows.map(x => ({ id: x.id, diaTrabaja: x.dia_trabaja, diaLibra: x.dia_libra }));
+}
+
 // Para la VUELTA de un evento (repo/eventos): soltar una plaza y volver a poner
 // a quien estaba. Van sin comprobaciones a propósito — no se está planificando
 // nada nuevo, se está deshaciendo un apaño y devolviendo el cuadrante a lo que
@@ -3227,4 +3445,7 @@ module.exports = {
   listarCuadrantes, salidasHoy, salidasPorCoche, GRUPOS_SALIDA: GRUPOS, turnosDe,
   contactos, crearCuadrante, anadirBloque, borrarCuadrante, meterCoche, asignarCTcuadrante,
   lunesDe, semanaDesde, fechaDe, parsearDias, vispera, DIAS, LETRAS,
+  // Para preparar un cambio sin hacerlo (asistentes de IA, 15/12/2026): solo leen.
+  comprobarColocar, comprobarCubrir, comprobarDescanso,
+  cocheConPlazas, personaParaPlanificar, plazasDe, libranzasExcepcionalesDe,
 };

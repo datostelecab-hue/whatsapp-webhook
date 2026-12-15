@@ -142,6 +142,9 @@ async function libranzasDe(id, { momento } = {}) {
 module.exports = {
   // Qué es un campo de la ficha (y de qué tipo). Es un catálogo, no una función.
   CAMPOS: repo.CAMPOS,
+  // Los campos que puede escribir un rol (Tráfico, solo lo operativo): Selección
+  // lo mira antes de proponer un cambio de la IA (15/12/2026).
+  camposDe: (...a) => repo.camposDe(...a),
   libranzasDe,
   AVISO_INDUCCION,
   crearPersona: (...a) => repo.crearPersona(...a),
@@ -155,5 +158,8 @@ module.exports = {
   corregirTipoContrato: (...a) => repo.corregirTipoContrato(...a),
   cambiarTurno: (...a) => repo.cambiarTurno(...a),
   enlazarBolt: (...a) => repo.enlazarBolt(...a),
+  // Todas las cuentas de BOLT de Madrid con su estado y su última actividad,
+  // para la IA del desarrollador (cuentas_bolt, 15/12/2026).
+  cuentasBolt: (filtros = {}) => require('./cazamiento.repo').cuentasBolt(filtros),
   realizarAlta,
 };

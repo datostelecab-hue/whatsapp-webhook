@@ -1504,6 +1504,8 @@ module.exports = {
   lista, ficha, campos, cuentasLibres,
   // La búsqueda de los asistentes de IA (14/12/2026).
   buscar,
+  // Todas las cuentas de BOLT de la sede, para la IA del desarrollador (15/12/2026).
+  cuentasBolt: (filtros = {}) => repo.cuentasBolt(filtros),
   actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
   // Para la Selección y la ETT de Barcelona (db/320).
   situacionPorTelefono, contratarCandidato, contratoAbiertoDe,

@@ -352,6 +352,93 @@ async function excelDelMes(periodo, quien) {
   return { buffer: Buffer.from(await wb.xlsx.writeBuffer()), nombre: `Descuentos en nómina ${mesDe(periodo)}.xlsx` };
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (etapa 2, 15/12/2026) ─
+// La IA PREPARA un descuento y la persona lo confirma (modules/IA). Antes de
+// confirmar tiene que saberse si se podrá hacer y con qué cifras: lo que miran
+// `crear`, `aprobar`, `anular`, `aplazar` y `cerrarMes` antes de escribir, con
+// las mismas reglas y los mismos mensajes, sin tocar nada.
+
+/**
+ * Lo que mira `crear`, y cómo quedaría: el importe ya leído, su mes de nómina y
+ * si sale aprobado (quien lo apunta puede aprobar, salvo el combustible).
+ * → { persona: { id, nombre }, origen, etiqueta, importe, fecha, periodo, mes, estado }
+ */
+async function comprobarCrear({ conductorId, origen, importe, fecha, motivo } = {}, quien = {}) {
+  if (!ORIGENES[origen] || origen === 'km') throw error('Elige de dónde sale el descuento');
+  const proponer = await puede(quien, CLAVE_PROPONER) || (origen === 'efectivo' && await puede(quien, CLAVE_RECAUDACION));
+  if (!proponer) throw error('Proponer descuentos es de quien tiene la llave «Descuentos · proponer»', 403);
+  const euros = importeDe(importe);
+  if (!(euros > 0)) throw error('El importe tiene que ser mayor que cero');
+  const dia = esIso(fecha) ? fecha : calendario.hoy();
+  if (texto(motivo).length < 3) throw error('Di por qué se le descuenta');
+  const persona = (await repo.personas()).find(p => p.id === String(conductorId));
+  if (!persona) throw error('No encuentro a esa persona');
+  const aprueba = origen !== 'combustible' && await puede(quien, CLAVE_APROBAR);
+  const periodo = await periodoDe(dia);
+  return { persona: { id: persona.id, nombre: persona.nombre }, origen, etiqueta: ORIGENES[origen].etiqueta, importe: euros,
+    fecha: dia, periodo, mes: mesDe(periodo), estado: aprueba ? 'aprobado' : 'pendiente' };
+}
+
+/** Lo que mira `aprobar`. → el descuento */
+async function comprobarAprobar(id, { vistoLegal } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aprobar descuentos es de quien tiene la llave «Descuentos · aprobar»');
+  const d = await cargar(null, id);
+  if (d.estado !== 'pendiente') throw error('Solo se aprueba el que está por aprobar', 409);
+  if (d.origen === 'combustible' && texto(vistoLegal, 500).length < 3) throw error('La sustracción de combustible necesita el visto bueno de Legal: di quién lo dio y cuándo');
+  return { ...d, mes: mesDe(d.periodo) };
+}
+
+/** Lo que mira `anular`. → el descuento */
+async function comprobarAnular(id, { motivo } = {}, quien = {}) {
+  if (texto(motivo).length < 3) throw error('Di por qué se anula');
+  const d = await cargar(null, id);
+  const propio = d.estado === 'pendiente' && await esSuyo(d.id, quien.usuarioId);
+  if (!propio) await exigir(quien, CLAVE_APROBAR, 'Anular descuentos es de quien los aprueba');
+  if (!['pendiente', 'aprobado', 'aplazado'].includes(d.estado)) throw error('Ese ya no se puede anular', 409);
+  if (d.descontado > 0) throw error('Ya se le ha descontado una parte: aplázalo o deja que se descuente lo que queda', 409);
+  return { ...d, mes: mesDe(d.periodo) };
+}
+
+/**
+ * Lo que mira `aplazar`, y cómo quedaría: con importe, eso este mes y el resto
+ * al siguiente; sin él, todo al siguiente. → { descuento, parte, periodo, mes }
+ */
+async function comprobarAplazar(id, { importe } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aplazar descuentos es de quien los aprueba');
+  const d = await cargar(null, id);
+  if (!['aprobado', 'aplazado'].includes(d.estado)) throw error('Solo se aplaza uno aprobado', 409);
+  const parte = importe == null || String(importe).trim() === '' ? 0 : importeDe(importe);
+  if (parte < 0 || parte >= d.saldo) throw error(`Este mes se le puede descontar menos de ${String(d.saldo).replace('.', ',')} € (lo que le queda); el resto pasa al mes siguiente`);
+  const periodo = parte > 0 ? d.periodo : siguiente(d.periodo);
+  return { descuento: { ...d, mes: mesDe(d.periodo) }, parte, periodo, mes: mesDe(periodo), siguiente: mesDe(siguiente(d.periodo)) };
+}
+
+/**
+ * Lo que haría `cerrarMes`: cuántos descuentos, cuánto en total, cuántos quedan
+ * con saldo para el mes siguiente y cuántos son efectivo (saldan Recaudación).
+ * → { periodo, mes, descuentos, total, aplazaran, efectivo }
+ */
+async function comprobarCerrarMes({ periodo } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Cerrar los descuentos de un mes es de quien los aprueba');
+  if (!/^\d{4}-\d{2}$/.test(String(periodo || ''))) throw error('Elige el mes');
+  const lista_ = await repo.delPeriodo(null, periodo);
+  if (!lista_.length) throw error(`No hay ningún descuento aprobado en la nómina de ${mesDe(periodo)}`);
+  let total = 0, aplazaran = 0;
+  for (const d of lista_) {
+    const x = dosDec(Math.min(d.a_descontar || d.saldo, d.saldo));
+    total = dosDec(total + x);
+    if (dosDec(d.saldo - x) > 0) aplazaran++;
+  }
+  return { periodo, mes: mesDe(periodo), descuentos: lista_.length, total, aplazaran, efectivo: lista_.filter(d => d.origen === 'efectivo').length };
+}
+
+/** SUBIR UNA PRUEBA (fotos del siniestro, el ticket, el parte), como la pantalla: con su permiso. */
+async function adjuntarPrueba(id, { nombre, mime, contenido } = {}, quien = {}) {
+  const { Readable } = require('stream');
+  return adjuntos.subir({ tipo: PRUEBAS, duenoId: String(id), nombre, mime, cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, rol: quien.rol } });
+}
+
 // ── Las pruebas (fotos del siniestro, el ticket, el parte…) ────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 adjuntos.registrarDueno(PRUEBAS, {
@@ -379,4 +466,5 @@ contadores.registrarFuente('descuentos', {
 module.exports = {
   crear, aprobar, anular, aplazar, cerrarMes, kmDeLaSemana, kmPendientes, lista, ficha, personas, excelDelMes, periodoDe, puede,
   ORIGENES, ESTADOS, CLAVE_VER, CLAVE_PROPONER, CLAVE_APROBAR,
+  comprobarCrear, comprobarAprobar, comprobarAnular, comprobarAplazar, comprobarCerrarMes, adjuntarPrueba,
 };

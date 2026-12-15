@@ -453,6 +453,162 @@ async function sesionSigueValiendo(id, iat) {
 /** Olvida lo cacheado de alguien: lo llama quien acaba de cortarle la sesión. */
 const olvidarCorte = id => _corte.delete(Number(id));
 
+// ── EL CORREO DE ACCESO (alta y contraseña restablecida) ───────────────────
+// El que manda /usuarios al crear una cuenta o al restablecer su contraseña,
+// con la provisional dentro. Vive aquí para que la pantalla y la IA (etapa 2,
+// db/328) manden el MISMO texto. → { enviado, motivo? } (el de services/correo:
+// nunca lanza; en pruebas no sale a nadie).
+async function mandarAcceso(tipo, { email, nombre, provisional }) {
+  const correo = require('../../services/correo');
+  if (tipo === 'alta') {
+    return correo.enviarCorreo({
+      to: email, subject: 'Acceso a la plataforma Telecab',
+      text: `Hola ${nombre},\n\nSe ha creado tu acceso a la plataforma Telecab.\n\nUsuario: ${email}\nContraseña provisional: ${provisional}\n\nEntra y el sistema te pedirá crear tu propia contraseña.`,
+    });
+  }
+  if (tipo === 'reset') {
+    return correo.enviarCorreo({
+      to: email, subject: 'Nueva contraseña provisional — Telecab',
+      text: `Se ha restablecido el acceso de ${email}.\n\nContraseña provisional: ${provisional}\n\nEntra y el sistema te pedirá crear una nueva.`,
+    });
+  }
+  throw new Error(`Correo de acceso desconocido: «${tipo}»`);
+}
+
+// ── LAS REGLAS DE /usuarios, SIN ESCRIBIR (la IA, etapa 2, db/328) ─────────
+// La IA PREPARA un cambio de cuentas, se lo enseña a quien la usa y solo se
+// hace cuando esa persona lo confirma. Para enseñarlo hay que saber si saldría
+// bien: estas funciones repiten, con los mismos mensajes, las reglas que
+// usuarios.controller.js mira antes de escribir. `gestor` = { usuarioId, rol }
+// de quien hace el cambio (de su sesión o de su pase, nunca de lo que pida la
+// IA). Solo leen. Las tres reglas de quien entra por la llave '/usuarios' sin
+// ser el desarrollador (db/168):
+//   · no da el rol de desarrollador;
+//   · no toca la cuenta del desarrollador (rol, estado, contraseña, sesiones,
+//     permisos): no puede dejar el sistema sin quien lo mantiene;
+//   · no se quita a sí mismo la llave '/usuarios' (se quedaría fuera).
+
+const esDesarrolladorGestor = gestor => !!gestor && gestor.rol === 'desarrollador';
+
+/** ¿Puede gestionar usuarios? El desarrollador, o quien tiene la llave '/usuarios' DE VERDAD (el superadmin no por serlo). */
+async function puedeGestionarUsuarios(gestor) {
+  if (esDesarrolladorGestor(gestor)) return true;
+  const id = Number(gestor && gestor.usuarioId);
+  if (!Number.isInteger(id) || id <= 0) return false;
+  try { return (await permisos.clavesDe(id)).has('/usuarios'); } catch (_) { return false; }
+}
+
+/** La cuenta de la que se habla, por su id, o el error de la pantalla. */
+async function cuentaDe(usuarioId) {
+  const id = Number(usuarioId);
+  const u = Number.isInteger(id) && id > 0 ? (await leerUsuarios()).lista.find(x => x.id === id) : null;
+  if (!u) throw new Error('No existe ese usuario');
+  return u;
+}
+
+function noDaDesarrollador(gestor, rol) {
+  if (!esDesarrolladorGestor(gestor) && rol === 'desarrollador') throw new Error('El rol de desarrollador solo lo da el desarrollador.');
+}
+function noEsDelDesarrollador(gestor, objetivo) {
+  if (!esDesarrolladorGestor(gestor) && objetivo && objetivo.rol === 'desarrollador') {
+    throw new Error('Esa es la cuenta del desarrollador: solo la toca él.');
+  }
+}
+
+/** Crear una cuenta: lo que exigen la pantalla y crearUsuario. → los datos limpios. */
+async function comprobarAlta({ email, nombre, apellidos, telefono, rol } = {}, gestor) {
+  if (!String(apellidos || '').trim()) throw new Error('Faltan los apellidos');
+  if (!String(telefono || '').trim()) throw new Error('Falta el teléfono');
+  noDaDesarrollador(gestor, rol);
+  const e = normalizarEmail(email);
+  if (!esEmail(e)) throw new Error('Email no válido');
+  if (!await esRol(rol)) throw new Error(`Rol no válido: "${rol}"`);
+  if (!String(nombre || '').trim()) throw new Error('Falta el nombre');
+  if (await buscarUsuario(e)) throw new Error('Ya existe un usuario con ese email');
+  return { email: e, nombre: String(nombre).trim(), apellidos: String(apellidos).trim(), telefono: String(telefono).trim(), rol };
+}
+
+/** Cambiar el rol. → { objetivo, rol (el nuevo, de la tabla), siembra (si pierde el acceso total y le toca la matriz de su rol) } */
+async function comprobarRol(usuarioId, rol, gestor) {
+  const lista = await roles();
+  const nuevo = lista.find(r => r.codigo === rol);
+  if (!nuevo) throw new Error(`Rol no válido: "${rol}"`);
+  noDaDesarrollador(gestor, rol);
+  const objetivo = await cuentaDe(usuarioId);
+  noEsDelDesarrollador(gestor, objetivo);
+  if (esDesarrolladorGestor(gestor) && objetivo.id === Number(gestor.usuarioId) && rol !== 'desarrollador') {
+    throw new Error('No puedes quitarte a ti mismo el rol de desarrollador');
+  }
+  if (objetivo.rol === rol) throw new Error(`Ya tiene el rol «${nuevo.etiqueta}»`);
+  return { objetivo, rol: nuevo, siembra: objetivo.accesoTotal && !nuevo.accesoTotal };
+}
+
+/** Bloquear o activar. → { objetivo, estado } */
+async function comprobarEstado(usuarioId, estado, gestor) {
+  const objetivo = await cuentaDe(usuarioId);
+  const e = estado === 'bloqueado' ? ESTADOS_U.BLOQUEADO : ESTADOS_U.ACTIVO;
+  noEsDelDesarrollador(gestor, objetivo);
+  if (objetivo.id === Number(gestor && gestor.usuarioId) && e === ESTADOS_U.BLOQUEADO) throw new Error('No puedes desactivarte a ti mismo');
+  // Nunca dejar el sistema sin nadie con acceso total activo.
+  if (e === ESTADOS_U.BLOQUEADO && objetivo.accesoTotal) {
+    const { lista } = await leerUsuarios();
+    if (lista.filter(u => u.accesoTotal && u.estado !== ESTADOS_U.BLOQUEADO).length <= 1) throw new Error('Debe quedar al menos un administrador activo');
+  }
+  // La pantalla lo deja pasar sin más; aquí se dice, para no confirmar un cambio que no cambia nada.
+  if (e === ESTADOS_U.BLOQUEADO && objetivo.estado === ESTADOS_U.BLOQUEADO) throw new Error('Ya está bloqueado');
+  if (e === ESTADOS_U.ACTIVO && objetivo.estado === ESTADOS_U.ACTIVO) throw new Error('Ya está activo');
+  return { objetivo, estado: e };
+}
+
+/** Restablecer la contraseña o cerrar sus sesiones: la cuenta existe y no es la del desarrollador. → objetivo */
+async function comprobarCuentaAjena(usuarioId, gestor) {
+  const objetivo = await cuentaDe(usuarioId);
+  noEsDelDesarrollador(gestor, objetivo);
+  return objetivo;
+}
+
+/**
+ * Los permisos de una cuenta, con lo que se da y lo que se quita. → { objetivo,
+ * antes, claves (la lista final, como la guarda permisos.guardar), dadas,
+ * quitadas }. Las de una sola persona que ya tiene otra se dicen aquí, con quién.
+ */
+async function comprobarPermisos(usuarioId, { dar = [], quitar = [] } = {}, gestor) {
+  const objetivo = await cuentaDe(usuarioId);
+  if (objetivo.accesoTotal) throw new Error(`${objetivo.nombre} tiene acceso total por su rol: no lleva matriz`);
+  noEsDelDesarrollador(gestor, objetivo);
+  const valida = new Set(permisos.CLAVES);
+  const raras = [...dar, ...quitar].filter(c => !valida.has(c));
+  if (raras.length) throw new Error(`No existe esa llave: ${raras.map(c => `«${c}»`).join(', ')}`);
+  const antes = await permisos.clavesDe(objetivo.id);
+  const claves = new Set(antes);
+  dar.forEach(c => claves.add(c));
+  quitar.forEach(c => claves.delete(c));
+  // Quien entra por la llave no se la quita a sí mismo: se quedaría fuera.
+  if (!esDesarrolladorGestor(gestor) && objetivo.id === Number(gestor && gestor.usuarioId) && !claves.has('/usuarios')) {
+    if (quitar.includes('/usuarios')) throw new Error('No puedes quitarte a ti mismo la llave de Usuarios y permisos: te quedarías fuera.');
+    claves.add('/usuarios');
+  }
+  const dadas = [...claves].filter(c => !antes.has(c));
+  const quitadas = [...antes].filter(c => !claves.has(c));
+  if (!dadas.length && !quitadas.length) throw new Error('Con eso no cambia nada: ya tiene esas llaves (o no tiene las que se quitan)');
+  // LAS LLAVES DE UNA SOLA PERSONA (db/159): permisos.guardar lo para la base;
+  // aquí se dice antes, y quién la tiene.
+  const deUna = dadas.filter(x => LLAVES_DE_UNA.includes(x));
+  if (deUna.length) {
+    const { lista } = await leerUsuarios();
+    for (const c of deUna) {
+      for (const u of lista) {
+        if (u.id === objetivo.id || !(await permisos.clavesDe(u.id)).has(c)) continue;
+        throw new Error(`La llave «${c}» solo la puede tener una persona, y ya la tiene ${[u.nombre, u.apellidos].filter(Boolean).join(' ')}. ` +
+          'Quítasela primero y luego dásela a quien quieras.');
+      }
+    }
+  }
+  return { objetivo, antes: [...antes], claves: [...claves], dadas, quitadas };
+}
+// Las de una sola persona: un índice único en la base (db/159, db/168, db/285).
+const LLAVES_DE_UNA = ['/fichaje/revisar', '/usuarios', '/vacaciones/aprobar'];
+
 module.exports = {
   fechaNacimientoDe, ponerFechaNacimiento,
   roles, esRol, ESTADOS_U,
@@ -463,5 +619,7 @@ module.exports = {
   hashPassword, verificarHash, generarPasswordProvisional,
   normalizarEmail, esEmail,
   fijarFichaObligatorio, losQueFichan, fijarFichaCoche, fechasDeAlta, fijarFechaAlta,
-  cortarSesiones, sesionSigueValiendo, olvidarCorte
+  cortarSesiones, sesionSigueValiendo, olvidarCorte,
+  // El correo de acceso y las reglas de /usuarios sin escribir (la IA, etapa 2).
+  mandarAcceso, puedeGestionarUsuarios, comprobarAlta, comprobarRol, comprobarEstado, comprobarCuentaAjena, comprobarPermisos,
 };

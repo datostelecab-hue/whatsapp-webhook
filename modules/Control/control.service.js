@@ -342,6 +342,26 @@ async function quitarSlack(b, usuario, usuarioId) {
   return { dia, quitados: n };
 }
 
+/**
+ * LO DE UN CONDUCTOR EN UNA JORNADA, SOLO LEYENDO (14/12/2026, para los
+ * asistentes de IA, que preparan un «No saldrá» o una llamada y la persona lo
+ * confirma después): sus marcas vigentes y las llamadas que ya tiene. Así el
+ * resumen puede decir «sustituye al que ya tenía» o «ya le llamaron a las 10:12»,
+ * que es lo que la carta del cockpit le enseña a quien lo hace en pantalla.
+ * → { dia, noSale, slack, llamadas: [{ hora, tipo, resultado, quien }] }
+ */
+async function delConductor(conductorId, dia) {
+  const cid = idConductor(conductorId);
+  const d = diaDe(dia);
+  const [m, l] = await Promise.all([marcas.delDia(d), llamadas.delDia(cid, d)]);
+  return {
+    dia: d,
+    noSale: m.noSale.get(String(cid)) || null,
+    slack: m.slack.get(String(cid)) || null,
+    llamadas: (l.llamadas || []).map(x => ({ hora: x.hora, tipo: x.tipo, resultado: x.resultado, quien: x.quien })),
+  };
+}
+
 /** Las llamadas de un rango de días (la lista del Histórico). */
 const listarLlamadas = ({ desde, hasta } = {}) => llamadas.listar({ desde, hasta });
 
@@ -591,7 +611,7 @@ module.exports = {
   directo, ahora, campanas, campanasInforme,
   historico, historicoExcel, historicoPdf, trazos, historialLlamadas,
   apuntarLlamada, listarLlamadas, justificarEnDirecto, ponerMenosJ, personasMenosJ,
-  marcarNoSale, quitarNoSale, marcarSlack, quitarSlack,
+  marcarNoSale, quitarNoSale, marcarSlack, quitarSlack, delConductor,
   kmTraza, kmDiagnostico,
   asistenciaPdf, asistenciaExcel, asistenciaPeriodo, auditoriaLunesExcel,
   jornadaSemanalExcel, semanasJornada, rendimientoExcel, rendimientoPdf, mesesRendimiento,

@@ -1410,11 +1410,39 @@ async function cargar(mes, ano) {
   return { fuente: 'calculada', resultado: await calcular(mes, ano) };
 }
 
-/** Congela el mes con la config actual. Una nómina congelada ya no se recalcula. */
-async function congelar(mes, ano, usuarioId) {
+/**
+ * Congela el mes con la config actual. Una nómina congelada ya no se recalcula.
+ *
+ * `esperado` (opcional; la IA, etapa 2, db/328): { conductores, total } de lo que
+ * la persona vio y confirmó. Si al congelar sale otra cosa (entró algo de BOLT
+ * entre medias), no se congela: lo que se aprueba es lo que se guarda. Y con
+ * `esperado` tampoco se pisa una ya congelada (la pantalla sí deja: volver a
+ * congelar borra la de antes y la recalcula, que es descongelar, del
+ * desarrollador). Sin él, lo de siempre.
+ */
+async function congelar(mes, ano, usuarioId, { esperado = null } = {}) {
+  if (esperado && await repo.leerCongelada(mes, ano)) {
+    throw new Error(`La nómina de ${MESES_NOM[mes - 1].toLowerCase()} de ${ano} ya está congelada: volver a congelarla la recalcula y pisa lo guardado (eso es descongelar, del desarrollador).`);
+  }
   const r = await calcular(mes, ano);
   if (!r.filas.length) throw new Error('No hay nadie con horas en el mes de trabajo: no hay nada que congelar');
+  if (esperado) {
+    const total = Math.round(Number(r.totales.total) * 100);
+    // La huella mira cada fila (horas, propinas, extras…), no solo el total: dos
+    // horas más de alguien que no llega al umbral no mueven el total y sí lo
+    // que se guarda.
+    if (r.filas.length !== Number(esperado.conductores) || total !== Math.round(Number(esperado.total) * 100)
+        || (esperado.huella && huella(r) !== esperado.huella)) {
+      throw new Error(`Los números cambiaron desde que se preparó (eran ${esperado.conductores} conductores y ${Number(esperado.total).toFixed(2)} €; ` +
+        `ahora ${r.filas.length} y ${(total / 100).toFixed(2)} €, y han cambiado las filas): no se ha congelado. Prepáralo otra vez con los de ahora.`);
+    }
+  }
   return repo.congelar(r, usuarioId);
+}
+
+/** La huella de un cálculo de la nómina: cambia si cambia cualquier fila o total. Para `congelar({ esperado })`. */
+function huella(r) {
+  return require('crypto').createHash('sha256').update(JSON.stringify({ filas: r.filas, totales: r.totales })).digest('hex');
 }
 
 const descongelar = (mes, ano) => repo.descongelar(mes, ano);
@@ -1544,7 +1572,7 @@ module.exports = {
   ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de noviembre de 2026
   leerConfig, guardarConfig,
   esperaQuitada,   // el recorte del 75 %: también lo usa el portal (Mis horas)
-  calcular, cargar, congelar, descongelar, mesesCongelados, paraETT, finiquito, extras, mesesDeExtras,
+  calcular, cargar, congelar, descongelar, mesesCongelados, huella, paraETT, finiquito, extras, mesesDeExtras,
   nominaBase,
   horasDelDia,
   leerCongelada: (mes, ano) => repo.leerCongelada(mes, ano),

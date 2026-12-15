@@ -559,7 +559,69 @@ async function quitarFuncion(asignacionId, motivo, { quien } = {}) {
   try { return await ficha(dueno); } catch (_) { return null; }
 }
 
+// ── Comprobar sin escribir (la IA, etapa 2, db/328) ────────────────────────
+// La IA PREPARA el cambio, se lo enseña a la persona y solo se hace cuando ella
+// lo confirma. Estas tres miran lo mismo que ponerPuesto, darFuncion y
+// quitarFuncion antes de escribir, con los mismos mensajes, sin tocar nada.
+// Al confirmarse, la de verdad lo vuelve a mirar en fila (repo.bloquear).
+
+/** Poner (o quitar, con null) el puesto. → { persona, puesto (o null), antes (el nombre del de ahora, o null) } */
+async function comprobarPuesto(usuarioId, puesto) {
+  const id = entero(usuarioId);
+  if (!id) throw new Error('Falta la persona');
+  const cod = puesto ? String(puesto) : null;
+  const { gente: todos, areas, puestos } = await cargar({ conBloqueados: true });
+  const yo = todos.find(p => p.id === id && p.estado !== 'bloqueado');
+  if (!yo) throw new Error('Esa persona no existe o está bloqueada');
+  const pz = cod ? puestos.find(x => x.codigo === cod && x.activo) : null;
+  if (cod && !pz) throw new Error(`No existe el puesto «${puesto}»`);
+  if ((yo.puesto_codigo || null) === cod) throw new Error(cod ? `Ya ocupa el puesto «${pz.nombre}»` : 'No tiene puesto');
+  const simulada = todos.map(p => (p.id === id ? {
+    ...p, puesto_codigo: cod, puesto: pz ? pz.nombre : null, puesto_area: pz ? pz.area_codigo : null,
+    puesto_reporta_a: pz ? pz.reporta_a : null, area_codigo: p.area_propia || (pz ? pz.area_codigo : null),
+  } : p));
+  const camino = circuloDesde(simulada, areas, id);
+  if (camino) {
+    const nombre = x => (simulada.find(p => p.id === x) || {}).nombre || `#${x}`;
+    throw new Error(`Así quedaría un círculo de superiores: ${camino.map(nombre).join(' → ')}`);
+  }
+  return { persona: { id: yo.id, nombre: yo.nombre }, puesto: pz ? { codigo: pz.codigo, nombre: pz.nombre } : null, antes: yo.puesto || null };
+}
+
+/** Dar una función. → { persona, funcion, pasaDe (los titulares bloqueados a los que se les anula, si es de una sola persona) } */
+async function comprobarFuncion(usuarioId, codigo, { suplente = false } = {}) {
+  const id = entero(usuarioId);
+  if (!id) throw new Error('Falta la persona');
+  const f = funcion(codigo);
+  const yo = (await repo.personas()).find(p => p.id === id);
+  if (!yo) throw new Error('Esa persona no existe o está bloqueada');
+  const vigentes = (await repo.funciones()).filter(x => x.funcion === codigo);
+  const ya = vigentes.find(x => x.usuario_id === id);
+  if (ya) throw new Error(ya.id == null ? `Ya tiene «${f.etiqueta}» por su puesto (${ya.puesto})` : `Ya tiene «${f.etiqueta}»`);
+  let pasaDe = [];
+  if (!f.varias && !suplente) {
+    const titulares = vigentes.filter(x => !x.suplente);
+    const activos = titulares.filter(x => x.estado !== 'bloqueado');
+    if (activos.length) {
+      throw new Error(`«${f.etiqueta}» es de una sola persona (${activos.map(x => x.nombre).join(', ')}): quítasela antes, o dásela como suplente`);
+    }
+    pasaDe = titulares.filter(x => x.id != null).map(x => x.nombre);
+  }
+  return { persona: { id: yo.id, nombre: yo.nombre }, funcion: { codigo: f.codigo, etiqueta: f.etiqueta }, pasaDe };
+}
+
+/** Quitar una función (por el número de la asignación). → { persona, funcion } */
+async function comprobarQuitarFuncion(asignacionId, motivo) {
+  const id = entero(asignacionId);
+  if (!id) throw new Error('Falta cuál');
+  if (String(motivo || '').trim().length < 3) throw new Error('Di por qué se le quita: queda en su historia');
+  const f = (await repo.funciones()).find(x => x.id === id);
+  if (!f) throw new Error('Esa función ya no la tiene');
+  return { persona: { id: f.usuario_id, nombre: f.nombre }, funcion: { codigo: f.funcion, etiqueta: (POR_CODIGO.get(f.funcion) || {}).etiqueta || f.funcion } };
+}
+
 module.exports = {
+  comprobarPuesto, comprobarFuncion, comprobarQuitarFuncion,
   FUNCIONES, funcion, quienes, tiene, exigir, superiorDe, superioresDe, equipo, excepcionesDeLlaves,
   organigrama, ficha, ponerArea, ponerPuesto, darFuncion, quitarFuncion,
   deArea, areasDeAvisos, etiquetaDeArea,

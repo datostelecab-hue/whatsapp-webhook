@@ -145,7 +145,13 @@ contadores.registrarFuente('km_justificados', {
   },
 });
 
+// Una J o una −J por su id, sin sus textos libres (15/12/2026, los asistentes
+// de IA: para decir qué se aprueba o se rechaza antes de hacerlo). null si no hay.
+const unaJ = id => repo.una(id);
+const unaMenosJ = id => menosJ.una(id);
+
 module.exports = {
+  unaJ, unaMenosJ,
   TIPOS_J, CASUISTICAS_MENOS_J, cola, aprobar, rechazar, rehacer, cerrar, reabrir,
   ponerMenosJ, aprobarMenosJ, rechazarMenosJ, personasMenosJ,
   ponerKm, aprobarKm, rechazarKm, apruebaKm,

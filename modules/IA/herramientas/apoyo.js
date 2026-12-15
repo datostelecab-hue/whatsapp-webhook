@@ -24,14 +24,29 @@
 //
 // LO QUE RECIBE `ejecutar`:
 //   · args  — ya validados contra `entrada` (tipos, obligatorios, enum, topes).
-//   · quien — { usuarioId, nombre, rol, accesoTotal, puede(path, metodo='GET') }.
+//   · quien — { usuarioId, nombre, rol, accesoTotal, puede(path, metodo='GET'),
+//     programa, conexionId, confirmaEnElChat, base, herramientas }.
 //     La IA actúa COMO esta persona: «lo mío» es lo de `quien.usuarioId`.
 //
-// SOLO LECTURA (etapa 1). `ejecutar` corre con el contexto en soloLectura:
-// services/db.js rechaza cualquier escritura que no sea de las tablas que una
-// lectura rehace sola (ver PERMITIDAS_EN_LECTURA en services/soloLectura.js,
-// que es donde vive la guarda, la misma en los tests). Una herramienta que
-// necesite escribir no es de la etapa 1.
+// SOLO LECTURA. `ejecutar` de una herramienta de leer corre con el contexto en
+// soloLectura: services/db.js rechaza cualquier escritura que no sea de las
+// tablas que una lectura rehace sola (ver PERMITIDAS_EN_LECTURA en
+// services/soloLectura.js, que es donde vive la guarda, la misma en los tests).
+//
+// LAS QUE CAMBIAN ALGO (etapa 2, db/328): `escribe: true`, `ruta` con la
+// petición POST de su pantalla, y dos funciones en vez de una:
+//   · preparar(args, quien) — corre en soloLectura: lo comprueba TODO (lo que
+//     comprueban el controlador y el servicio de la pantalla) sin tocar nada, y
+//     devuelve { resumen, detalle?, datos }. El núcleo lo guarda como una
+//     propuesta (propuestas.service) y la IA solo recibe su número y el resumen.
+//   · ejecutar(datos, quien) — SOLO cuando la persona lo ha confirmado (en el
+//     chat de Claude Code o en /ia/cambios), FUERA del soloLectura y firmado con
+//     ella en el libro («ia · <herramienta>»). Llama a la MISMA función de
+//     servicio que la pantalla. Aquí `quien` trae además `propuestaId` (para
+//     ficheros.service.tomar). El permiso se vuelve a mirar antes de llamarla.
+//   · puedeUsar(quien) (opcional) — lo que el catálogo de llaves no expresa y
+//     el controlador sí comprueba; si dice que no, ni se ofrece.
+// El contrato entero, en la especificación de la etapa 2 y en mcp.service.js.
 //
 // LO QUE DEVUELVE: un objeto plano que se pueda pasar a JSON. Pocas filas
 // (recortar con `recortar`) y solo los campos que hacen falta: lista blanca,

@@ -433,6 +433,65 @@ async function pdf(id, quien) {
   return p;
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (etapa 2, 15/12/2026) ─
+// La IA PREPARA un cambio de un finiquito y la persona lo confirma
+// (modules/IA). Antes de confirmar tiene que saberse si se podrá hacer, y a
+// quién le llegará el correo: lo que miran `preparar`, `revisar`, `devolver`,
+// `aprobar` y `anular` antes de escribir, con las mismas reglas y los mismos
+// mensajes, sin tocar nada. Si cambia una regla de arriba, cambia aquí.
+
+/** Lo que mira `preparar` (a mano). → { persona: { conductorId, nombre, baja, tipo }, ya: { id, estado } | null } */
+async function comprobarPreparar(conductorId, { fechaBaja = null } = {}, quien = {}) {
+  await exigir(quien, CLAVE_REVISAR, 'Preparar un finiquito es de quien los revisa');
+  if (!await repo.hayTabla()) throw error('Falta aplicar la migración db/291 en Migraciones');
+  const p = await repo.bajaDe(Number(conductorId), fechaBaja);
+  if (!p) throw error('Esta persona no tiene ninguna baja que ya haya llegado: el finiquito es de quien se va');
+  const ya = await repo.deBaja(null, p.conductor_id, p.baja);
+  if (ya && !['borrador', 'revisado'].includes(ya.estado)) {
+    throw error(`Este finiquito ya está «${ESTADOS[ya.estado].etiqueta.toLowerCase()}»: no se recalcula.`, 409);
+  }
+  return { persona: { conductorId: p.conductor_id, nombre: p.nombre, baja: p.baja, tipo: p.tipo }, ya };
+}
+
+/** Lo que mira `revisar`. → el finiquito */
+async function comprobarRevisar(id, quien = {}) {
+  await exigir(quien, CLAVE_REVISAR, 'Revisar finiquitos es de quien tiene la llave «Finiquitos · revisar»');
+  const f = await cargar(null, id);
+  if (f.estado !== 'borrador') throw error(`Está «${ESTADOS[f.estado].etiqueta.toLowerCase()}»: solo se revisa el que está por revisar`, 409);
+  if (f.resumen && f.resumen.errores) throw error('Hay conceptos que no se pudieron calcular: recalcúlalo antes de darlo por revisado', 409);
+  return f;
+}
+
+/** Lo que mira `devolver`. → el finiquito */
+async function comprobarDevolver(id, { nota } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Devolver un finiquito es de quien los aprueba');
+  if (texto(nota).length < 3) throw error('Di qué hay que mirar otra vez');
+  const f = await cargar(null, id);
+  if (f.estado !== 'revisado') throw error('Solo se devuelve el que está por aprobar', 409);
+  return f;
+}
+
+/**
+ * Lo que mira `aprobar`, y adónde irá el aviso (el correo de la gestoría o el
+ * de la ETT, en Parámetros; vacío = quedará «aprobado, sin enviar»).
+ * → { finiquito, correo }
+ */
+async function comprobarAprobar(id, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aprobar finiquitos es de quien tiene la llave «Finiquitos · aprobar»');
+  const f = await cargar(null, id);
+  if (f.estado !== 'revisado') throw error('Solo se aprueba el que está revisado', 409);
+  return { finiquito: f, correo: await correoDestino(f) };
+}
+
+/** Lo que mira `anular`. → el finiquito */
+async function comprobarAnular(id, { nota } = {}, quien = {}) {
+  await exigir(quien, CLAVE_REVISAR, 'Anular un finiquito es de quien los revisa');
+  if (texto(nota).length < 3) throw error('Di por qué se anula');
+  const f = await cargar(null, id);
+  if (['firmado', 'anulado'].includes(f.estado)) throw error('Ese ya no se puede anular', 409);
+  return f;
+}
+
 // ── El firmado: un adjunto del finiquito ───────────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 adjuntos.registrarDueno(DUENO, {
@@ -461,4 +520,5 @@ contadores.registrarFuente('finiquitos', {
 module.exports = {
   preparar, alDarLaBaja, revisar, devolver, aprobar, enviar, firmado, anular, lista, ficha, deConductor, pdf, puede,
   calcularResumen, ESTADOS, DESDE, CLAVE_VER, CLAVE_REVISAR, CLAVE_APROBAR, DUENO,
+  comprobarPreparar, comprobarRevisar, comprobarDevolver, comprobarAprobar, comprobarAnular,
 };

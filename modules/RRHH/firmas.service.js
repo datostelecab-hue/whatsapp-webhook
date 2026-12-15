@@ -706,6 +706,113 @@ async function personas(quien) {
   return { personas: await repo.personas() };
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (etapa 2, 15/12/2026) ─
+// La IA PREPARA un cambio de Firmas y la persona lo confirma (modules/IA). Antes
+// de confirmar tiene que saberse si se podrá hacer, con lo que miran `crear`,
+// `aprobar` (por YouTrust o por SMS), `descartar` y `aBorrador` antes de
+// escribir: las MISMAS reglas, en el mismo orden y con los mismos mensajes, sin
+// tocar nada. Si cambia una regla de arriba, cambia aquí (las pruebas de
+// test/ia-herramientas-documentos_rrhh.test.js comparan las dos).
+
+/** Lo que mira `crear`. → { nombre, titulo } (el título que pondría). */
+async function comprobarCrear({ conductorId, tipo, titulo } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Los envíos a firma los prepara quien los aprueba');
+  if (!TIPOS[tipo]) throw error('Elige qué documento es');
+  const firmante = await repo.firmanteDe(Number(conductorId));
+  if (!firmante) throw error('No encuentro a esa persona');
+  return { nombre: firmante.nombre, titulo: texto(titulo, 200) || `${TIPOS[tipo]} de ${firmante.nombre}` };
+}
+
+/** El PDF que iría en el SMS, sin hacerlo ni leerlo: lo que mira `pdfParaSms`. → su nombre */
+async function pdfParaSmsSinLeer(f) {
+  if (f.tipo === 'comunicacion' && f.detalle && f.detalle.semana) return 'la carta de horas en PDF (la hace el ERP)';
+  const pdf = (await adjuntos.delDueno(DOC, f.id).catch(() => [])).find(a => /pdf/i.test(a.mime));
+  if (pdf) return pdf.nombre;
+  throw error(comoSe(f).plantilla
+    ? `«${comoSe(f).plantilla}» es una plantilla de YouTrust: no hay PDF que mandar por SMS. Esta sale a firma.`
+    : 'Falta el PDF que se va a mandar: súbelo en «Documento a firmar»', 409);
+}
+
+/**
+ * Lo que mira `aprobar` antes de escribir, por el canal elegido: por YouTrust,
+ * `comprobarParaAprobar`; por SMS certificado, lo de `aprobarPorSms` y lo que
+ * pide Mensatek para mandar (sms.comprobarEmisor). → { envio, pdf }
+ */
+async function comprobarAprobar(id, { canal } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aprobar envíos a firma es de quien tiene la llave «Firmas · aprobar»');
+  if (canal === 'sms') {
+    if (!await puedeSms(quien)) throw error('Mandarlo por SMS certificado es de quien tiene la llave «SMS certificado · enviar»', 403);
+    if (!await repo.hayCanal()) throw error('Falta aplicar la migración db/317 en Migraciones para mandarlo por SMS', 409);
+    const f = await cargar(null, id);
+    if (f.estado !== 'borrador') throw error('Solo se aprueba el que está por aprobar', 409);
+    const p = await repo.firmanteDe(Number(f.conductor_id));
+    if (!/^\+\d{8,15}$/.test(String((p && p.movil) || ''))) throw error(`${f.nombre}: falta su móvil en la ficha (Plantilla): el SMS certificado va a su móvil`, 409);
+    const pdf = await pdfParaSmsSinLeer(f);
+    await require('./sms.service').comprobarEmisor();
+    return { envio: f, pdf };
+  }
+  const f = await cargar(null, id);
+  await comprobarParaAprobar(null, f);
+  return { envio: f, pdf: null };
+}
+
+/** Lo que mira `descartar`. → el envío */
+async function comprobarDescartar(id, { nota } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Descartar envíos a firma es de quien los aprueba');
+  if (texto(nota).length < 3) throw error('Di por qué no se manda');
+  const f = await cargar(null, id);
+  if (!['borrador', 'aprobado', 'error'].includes(f.estado)) throw error('Ese ya se mandó: no se descarta', 409);
+  return f;
+}
+
+/** Lo que mira `aBorrador`. → el envío */
+async function comprobarABorrador(id, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR);
+  const f = await cargar(null, id);
+  if (!['aprobado', 'error'].includes(f.estado)) throw error('Solo vuelve a borrador el aprobado sin enviar o el que dio error', 409);
+  return f;
+}
+
+/**
+ * Lo que mira `personalizar`, y cómo quedaría la carta (la misma cuenta,
+ * `detallePersonalizado`, sin guardarla). → { envio, antes, debe, lineas }
+ */
+async function comprobarPersonalizar(id, { dias, motivo } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Personalizar la carta es de quien la aprueba');
+  const m = texto(motivo, 500);
+  if (m.length < 3) throw error('Di por qué se cambia (queda en el libro)');
+  const f0 = await cargar(null, id);
+  if (f0.tipo !== 'comunicacion' || !f0.detalle || !f0.detalle.semana) throw error('Solo se personaliza la carta de horas', 409);
+  if (f0.estado !== 'borrador') throw error('Solo se personaliza la que está por aprobar: si ya está aprobada, vuélvela a borrador', 409);
+  const detalle = await require('./comunicaciones.service').detallePersonalizado(f0, { pedidos: dias || {}, motivo: m, usuarioId: quien.usuarioId });
+  return { envio: f0, antes: f0.detalle.debe, debe: detalle.debe, lineas: detalle.lineas };
+}
+
+/**
+ * Lo que mira `cerrar` (firmado, no lo firmó o caducado). `conFirmado`: el PDF
+ * firmado se va a subir justo antes de cerrarlo, así que aún no hace falta
+ * tenerlo. → el envío
+ */
+async function comprobarCerrar(id, { estado } = {}, quien = {}, { conFirmado = false } = {}) {
+  await exigir(quien, CLAVE_APROBAR);
+  if (!['firmado', 'rechazado', 'caducado'].includes(estado)) throw error('Ese cierre no existe');
+  const f = await cargar(null, id);
+  if (estado === 'firmado' && !conFirmado && !f.firmados) throw error('Sube antes el PDF firmado en «Firmado»', 409);
+  if (f.estado !== 'enviado') throw error('Solo se cierra el que está enviado', 409);
+  return f;
+}
+
+/**
+ * SUBIR EL DOCUMENTO QUE SE FIRMA, como la pantalla («Documento a firmar»), o
+ * con `firmado` el PDF firmado («Firmado»): por el almacén de adjuntos, con su
+ * permiso de adjuntar (la llave de aprobar). `contenido` es un Buffer. → el adjunto
+ */
+async function adjuntarDocumento(id, { nombre, mime, contenido } = {}, quien = {}, { firmado = false } = {}) {
+  const { Readable } = require('stream');
+  return adjuntos.subir({ tipo: firmado ? FIRMADO : DOC, duenoId: String(id), nombre, mime, cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, rol: quien.rol } });
+}
+
 // ── Los PDF: el que se firma y el firmado ──────────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 adjuntos.registrarDueno(DOC, {
@@ -738,5 +845,6 @@ contadores.registrarFuente('firmas', {
 module.exports = {
   crear, desdeFiniquito, desdeSancion, desdeBajaVoluntaria, paraPlantilla, huecosBajaOficial, desdeAlta, alCancelarBaja, aprobar, aprobarVarias, comoSe, descartar, aBorrador, cerrar, lista, ficha, personas, puede, delBot,
   semanaParaPersonalizar, personalizar, cartaPdf, alCambiarSms, faltaParaAprobar,
+  comprobarCrear, comprobarAprobar, comprobarDescartar, comprobarABorrador, comprobarPersonalizar, comprobarCerrar, adjuntarDocumento,
   TIPOS, ESTADOS, CLAVE_VER, CLAVE_APROBAR, DOC, FIRMADO,
 };

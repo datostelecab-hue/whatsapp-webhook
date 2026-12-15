@@ -402,7 +402,41 @@ async function sellarPuntuacionSemanal() {
   });
 }
 
+// ── PARA PREPARAR UNA J SIN PONERLA (15/12/2026, los asistentes de IA) ──────
+// La IA dice lo que va a pasar y la persona lo confirma: esto SOLO LEE y lanza
+// los mismos errores que `justificar` y `guardarPorId` antes de escribir.
+
+/**
+ * «Justificar» comprobado: el destino, la observación, las horas (0 a 24, «7,5»
+ * vale) y que el día no esté marcado a mano como libranza. Dice además si ya
+ * tenía J (se sustituye) y si estaba aprobada (vuelve a pendiente si cambia).
+ * → { tipo, horas, antes: { horas, tipo, estado } | null }
+ */
+async function comprobarJ({ conductorId, dia, horas, observacion, tipo } = {}) {
+  tipo = String(tipo == null ? '' : tipo).trim();
+  if (tipo && !ES_TIPO.has(tipo)) throw new Error('Elige a quién se manda: Tráfico, RRHH o Taller.');
+  if (!String(observacion || '').trim()) throw new Error('La observación es obligatoria para justificar');
+  const cid = Number(conductorId);
+  if (!Number.isInteger(cid) || cid <= 0) throw new Error('Falta el conductor');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia || ''))) throw new Error('Falta la fecha (AAAA-MM-DD)');
+  let h = null;
+  if (horas != null && String(horas).trim() !== '') {
+    h = Number(String(horas).trim().replace(',', '.'));
+    if (!Number.isFinite(h) || h < 0 || h > 24) throw new Error('Horas no válidas: entre 0 y 24, por ejemplo 7,5');
+  }
+  const d = await justificantes.delDia(cid, String(dia));
+  if (d.libranzaManual) throw new Error('Ese día está marcado a mano como libranza (L). Quita la libranza antes de justificarlo.');
+  return { tipo: tipo || 'trafico', horas: h, antes: d.j };
+}
+
+/** La J viva de un día de una persona (sin la observación), o null. */
+const jDelDia = async (conductorId, dia) => (await justificantes.delDia(Number(conductorId), String(dia))).j;
+
+/** «Poner una −J» comprobado, sin base: los mismos errores que `ponerMenosJ`. → { cid, casuistica, motivo, comp, minutos } */
+const comprobarMenosJ = b => menosJ.entradaDe(b || {});
+
 module.exports = {
+  comprobarJ, jDelDia, comprobarMenosJ,
   mediaDelMes, promedioHoras, recalcularPromedios, sellarPuntuacionSemanal, claseDelDia, ausenciasEntre, diasDe,
   datos, vacaciones, vacacionesExcel, llamadasDelDia,
   justificar, anularJustificante, libranza, resellar, DESTINOS, ponerMenosJ,

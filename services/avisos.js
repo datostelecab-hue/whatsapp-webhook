@@ -211,6 +211,24 @@ async function resolver(usuarioId, avisoId, { nota } = {}) {
   return { ok: true };
 }
 
+/**
+ * PARA LOS ASISTENTES DE IA (15/12/2026, db/328): lo que comprueba `resolver`
+ * antes de escribir, sin escribir. La IA prepara el cambio y la persona lo
+ * confirma después (modules/IA/herramientas/colaboracion_cambios.js); al
+ * confirmarse se llama a `resolver`, que lo vuelve a comprobar. Mismos mensajes.
+ *   → el aviso como lo ve quien mira, con la etiqueta de su área
+ */
+async function previaResolver(usuarioId, avisoId, { nota } = {}) {
+  const { id, areas } = await alcance(usuarioId);
+  const n = texto(nota, 2000);
+  if (n.length < 3) throw error('Di en qué quedó: lo leerán los demás');
+  const aid = entero(avisoId);
+  const suyo = aid ? await repo.suyosEntre(id, areas, [aid]) : [];
+  if (!suyo.length) throw error('Ese aviso no existe, ya está resuelto o no es de los tuyos', 404);
+  const a = await repo.uno(null, aid);
+  return { ...publico(a), areaEtiqueta: a.area_codigo ? await organizacion.etiquetaDeArea(a.area_codigo) : null };
+}
+
 // ── Los números (A9) ───────────────────────────────────────────────────────
 // `avisos.sin_leer`: todos (la campana). `avisos.<módulo>`: los de cada módulo
 // (su entrada en el menú). En rojo si hay alguno urgente; si no, en azul.
@@ -310,6 +328,7 @@ tareasProgramadas.registrar({
 module.exports = {
   registrarTipo, emitir, resolverPorOrigen, avisar,
   mios, marcarLeidos, resolver,
+  previaResolver,   // para los asistentes de IA: solo lee
   sincronizar, pedir, esperar, repasoDiario,
   tipos: () => [...TIPOS.keys()],
 };

@@ -454,6 +454,16 @@ const HABLAN_FUERA = new Set([
   'modules/Combustible/combustible.auditoria',
   'modules/Operaciones/mapon.diagnostico',
 ]);
+// LA ETAPA 2 (db/328, 15/12/2026): la IA PREPARA cambios y la persona los
+// confirma. Dos pantallas mandan una orden fuera —abrir o cerrar un coche, y
+// soltar su motor— y su familia (flota_cambios.js) tiene que llamar a la MISMA
+// puerta que la pantalla, con todas sus reglas (quién, la sede, la fila de
+// órdenes por coche, MODO_PRUEBAS). Solo esas dos y solo en esa familia: las
+// llama su `ejecutar`, que corre cuando la persona lo ha confirmado; su
+// `preparar` usa las funciones de esas puertas que solo leen la base.
+const ORDENES_CONFIRMADAS = new Map([
+  ['modules/IA/herramientas/flota_cambios.js', new Set(['services/puertasOficina', 'modules/BloqueoMotor/bloqueoMotor.service'])],
+]);
 const PAQUETES_DE_FUERA = new Set(['pg', 'http', 'https', 'http2', 'net', 'tls', 'dgram', 'child_process',
   'axios', 'node-fetch', 'undici', 'ws', 'nodemailer', 'imapflow', 'googleapis', 'web-push', '@aws-sdk/client-s3']);
 
@@ -475,7 +485,8 @@ function revisarHerramienta(fichero) {
   una('habla con fuera (en la etapa 1 la IA solo lee lo que ya está en la base)', [
     // Y por el nombre, lo que no es un servicio (un .service con «Bolt» en el
     // nombre puede leer de la base lo que la ingesta ya trajo; eso vale).
-    ...imps.filter(i => i.rel && (HABLAN_FUERA.has(i.rel)
+    ...imps.filter(i => i.rel && !(ORDENES_CONFIRMADAS.get(fichero) || new Set()).has(i.rel)
+      && (HABLAN_FUERA.has(i.rel)
       || (['otro', 'adaptador'].includes(i.capa) && /mapon|bolt/i.test(i.rel)))).map(i => i.rel),
     ...imps.filter(i => i.capa === 'externo' && PAQUETES_DE_FUERA.has(i.spec.replace(/^node:/, ''))).map(i => i.spec),
     ...(/\bfetch\s*\(/.test(desnudo) ? ['fetch()'] : []),

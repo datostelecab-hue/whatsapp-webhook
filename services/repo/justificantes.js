@@ -438,7 +438,52 @@ async function cuentas({ desde, hasta } = {}) {
   };
 }
 
+// ── PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, los asistentes de IA) ───
+// Solo leen: la IA dice lo que va a pasar y la persona lo confirma.
+
+/**
+ * Cómo está un día de una persona para ponerle o quitarle la J: si lo tiene
+ * marcado a mano como libranza (guardarPorId no lo pisa) y su J viva, si la
+ * tiene. Sin la observación: es texto libre y puede llevar salud.
+ * → { libranzaManual, j: { id, horas, tipo, estado } | null }
+ */
+async function delDia(conductorId, diaIso) {
+  const r = await db.consulta(
+    `SELECT (SELECT marca = 'L' AND marca_manual FROM bitacora_dia
+              WHERE conductor_id = $1 AND dia_operativo = $2::date) AS libranza_manual,
+            j.id, j.tipo, j.horas_seg_momento, j.aprobado_at
+       FROM (SELECT 1) uno
+       LEFT JOIN justificante j ON j.conductor_id = $1 AND j.dia_operativo = $2::date AND j.anulado_at IS NULL`,
+    [Number(conductorId), diaIso]);
+  const x = r.rows[0] || {};
+  return {
+    libranzaManual: !!x.libranza_manual,
+    j: x.id ? { id: String(x.id), tipo: x.tipo, estado: x.aprobado_at ? 'aprobada' : 'pendiente',
+      horas: x.horas_seg_momento != null ? Math.round(x.horas_seg_momento / 360) / 10 : null } : null,
+  };
+}
+
+/** Una J por su id, con su estado y de quién es (sin la observación). null si no existe. */
+async function una(id) {
+  const n = Number(id);
+  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  const r = await db.consulta(
+    `SELECT j.id, j.conductor_id, j.dia_operativo::text AS dia, j.tipo, j.horas_seg_momento,
+            j.aprobado_at, j.anulado_at,
+            COALESCE(NULLIF(btrim(c.nombre_bolt), ''), btrim(c.nombre || ' ' || COALESCE(c.apellidos, ''))) AS conductor
+       FROM justificante j JOIN conductor c ON c.id = j.conductor_id
+      WHERE j.id = $1`, [n]);
+  const x = r.rows[0];
+  if (!x) return null;
+  return {
+    id: String(x.id), conductorId: String(x.conductor_id), conductor: x.conductor, dia: x.dia, tipo: x.tipo,
+    horas: x.horas_seg_momento != null ? Math.round(x.horas_seg_momento / 360) / 10 : null,
+    estado: x.anulado_at ? 'rechazada' : (x.aprobado_at ? 'aprobada' : 'pendiente'),
+  };
+}
+
 module.exports = {
   guardarPorId, anularPorId, leerPorFecha, TIPOS_J, avisarCambios,
   listar, pendientesPorTipo, aprobar, rechazar, rehacer, cerrar, reabrir, cuentas,
+  delDia, una,
 };

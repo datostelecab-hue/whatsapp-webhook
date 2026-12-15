@@ -53,6 +53,33 @@ const valorDe = x => (x && typeof x === 'object' ? x.valor : x);
  *   justificanteId la J del perjudicado de la que nace, opcional
  */
 async function poner({ conductorId, dia, casuistica, motivo, companeroId, horas, justificanteId, origen, pantalla, usuarioId }) {
+  const e = entradaDe({ conductorId, dia, casuistica, motivo, companeroId, horas });
+  const { cid, comp, minutos } = e;
+  casuistica = e.casuistica;
+  motivo = e.motivo;
+  origen = ORIGENES.has(origen) ? origen : 'bitacora';
+
+  const r = await db.transaccion(async cli => {
+    // `origen` es de dónde nace (de una J o no); la pantalla es desde dónde se puso.
+    await firmar(cli, { usuarioId, origen: pantalla || origen, accion: 'poner' });
+    return cli.query(
+      `INSERT INTO menos_j (conductor_id, dia_operativo, casuistica, motivo, companero_id,
+                            minutos, justificante_id, origen, usuario_id)
+       VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id`,
+      [cid, dia, casuistica, motivo.slice(0, 500), comp, minutos, entero(justificanteId), origen, entero(usuarioId)]);
+  });
+  cambiaron();
+  return { ok: true, id: String(r.rows[0].id) };
+}
+
+/**
+ * Lo que `poner` comprueba antes de escribir (15/12/2026: la usan `poner` y los
+ * asistentes de IA, que preparan la −J sin ponerla). Sin base: lanza el error
+ * de la pantalla o devuelve los valores ya limpios.
+ * → { cid, casuistica, motivo, comp, minutos }
+ */
+function entradaDe({ conductorId, dia, casuistica, motivo, companeroId, horas } = {}) {
   const cid = entero(conductorId);
   if (!cid) throw new Error('Falta a quién se le pone la −J');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dia || ''))) throw new Error('Falta el día (AAAA-MM-DD)');
@@ -68,20 +95,7 @@ async function poner({ conductorId, dia, casuistica, motivo, companeroId, horas,
     if (!Number.isFinite(h) || h < 0 || h > 24) throw new Error('El tiempo va de 0 a 24 h');
     minutos = Math.round(h * 60) || null;
   }
-  origen = ORIGENES.has(origen) ? origen : 'bitacora';
-
-  const r = await db.transaccion(async cli => {
-    // `origen` es de dónde nace (de una J o no); la pantalla es desde dónde se puso.
-    await firmar(cli, { usuarioId, origen: pantalla || origen, accion: 'poner' });
-    return cli.query(
-      `INSERT INTO menos_j (conductor_id, dia_operativo, casuistica, motivo, companero_id,
-                            minutos, justificante_id, origen, usuario_id)
-       VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING id`,
-      [cid, dia, casuistica, motivo.slice(0, 500), comp, minutos, entero(justificanteId), origen, entero(usuarioId)]);
-  });
-  cambiaron();
-  return { ok: true, id: String(r.rows[0].id) };
+  return { cid, casuistica, motivo, comp, minutos };
 }
 
 const NOMBRE = alias => `COALESCE(NULLIF(btrim(${alias}.nombre_bolt), ''), btrim(${alias}.nombre || ' ' || COALESCE(${alias}.apellidos, '')))`;
@@ -235,8 +249,22 @@ async function personas() {
   return r.rows.map(x => ({ id: String(x.id), nombre: x.nombre }));
 }
 
+/**
+ * Una −J por su id (15/12/2026, los asistentes de IA: para decir qué se aprueba
+ * o se rechaza antes de hacerlo). Sin el motivo, que es texto libre. null si no existe.
+ */
+async function una(id) {
+  const n = entero(id);
+  if (!n) return null;
+  const r = await db.consulta(`${SELECT} WHERE m.id = $1`, [n]);
+  if (!r.rows[0]) return null;
+  const f = fila(r.rows[0]);
+  return { id: f.id, conductorId: f.conductorId, conductor: f.conductor, dia: f.dia, casuistica: f.casuistica,
+    etiqueta: f.etiqueta, minutos: f.minutos, companero: f.companero || null, estado: f.estado };
+}
+
 module.exports = {
   CASUISTICAS, avisarCambios,
   poner, listar, cuentas, pendientes, aprobar, rechazar,
-  porConductorYDia, deJustificantes, personas,
+  porConductorYDia, deJustificantes, personas, una, entradaDe,
 };

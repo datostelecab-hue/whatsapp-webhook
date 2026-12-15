@@ -248,5 +248,8 @@ module.exports = {
   importar, guardar, cambiarEstado, descartar, eliminar,
   pasarARRHH, altaAMano,
   registrarEnvio, comprobar, excelDeTanda, excelDeElegidos,
+  // Con qué ETT se contrata si no se dice (el orden de siempre): los asistentes
+  // de IA lo dicen en el resumen antes de dar de alta (15/12/2026).
+  nombreDeLaETT: ettNombre,
   _ettNombre: ettNombre,
 };

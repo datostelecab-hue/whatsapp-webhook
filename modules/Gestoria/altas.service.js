@@ -255,6 +255,68 @@ async function reabrir(id, { nota } = {}, quien = {}) {
   });
 }
 
+// ── Comprobar sin escribir (la IA, etapa 2, db/328) ────────────────────────
+// La IA PREPARA el cambio de un alta, se lo enseña a la persona y solo se hace
+// cuando ella lo confirma. Lo que miran solicitar, confirmar, anular y reabrir
+// antes de escribir, con los mismos mensajes y sin tocar nada.
+
+const ACCIONES = {
+  solicitar: { a: 'solicitada', puede: a => a.estado === 'pendiente', no: 'Solo se marca pedida la que está sin pedir' },
+  confirmar: { a: 'confirmada', puede: a => ['pendiente', 'solicitada'].includes(a.estado), no: 'Esa alta ya está confirmada o anulada' },
+  anular: { a: 'anulada', puede: a => a.estado !== 'anulada', no: 'Ya estaba anulada', nota: 'Di por qué se anula (por ejemplo, «no se presentó: pedida la anulación el …»)' },
+  reabrir: { a: 'pendiente', puede: a => a.estado !== 'pendiente', no: 'Ya está sin pedir', nota: 'Di por qué se deshace' },
+};
+
+/**
+ * → { alta (la ficha, con sus cuentas), estado (el que tendrá) }.
+ * `traeJustificante`: confirmar con el justificante que se adjunta al hacerlo
+ * (confirmarConJustificante), así que no hace falta que ya lo tenga.
+ */
+async function comprobarAccion(accion, id, { nota, traeJustificante = false } = {}, quien = {}) {
+  const x = ACCIONES[accion];
+  if (!x) throw error('Esa acción no existe en las altas');
+  if (x.nota && texto(nota).length < 3) throw error(x.nota);
+  await exigir(quien, gestoria.CLAVE_GESTIONAR);
+  if (accion === 'confirmar' && !traeJustificante) {
+    const justificantes = await adjuntos.lista(DUENO, id, { id: quien.usuarioId, usuarioId: quien.usuarioId, rol: quien.rol }).catch(() => []);
+    if (!justificantes.length) throw error('Adjunta antes el justificante de la gestoría (el documento del alta)', 409);
+  }
+  const a = await repo.porId(null, id);
+  if (!a) throw error('Esa alta no existe', 404);
+  if (!x.puede(a)) throw error(x.no, 409);
+  return { alta: conCuentas(a, calendario.hoy(), await costeDia()), estado: x.a };
+}
+
+/**
+ * CONFIRMAR CON EL JUSTIFICANTE EN BYTES (la IA): se adjunta al alta como desde
+ * la pantalla (con el permiso de su dueño, la llave de gestionar) y después se
+ * confirma con `confirmar`, que lo vuelve a mirar todo.
+ * `fichero` = { nombre, mime, contenido: Buffer }.
+ */
+async function confirmarConJustificante(id, { nota } = {}, { nombre, mime, contenido } = {}, quien = {}) {
+  const { Readable } = require('stream');
+  await exigir(quien, gestoria.CLAVE_GESTIONAR);
+  const a = await repo.porId(null, id);
+  if (!a) throw error('Esa alta no existe', 404);
+  if (!ACCIONES.confirmar.puede(a)) throw error(ACCIONES.confirmar.no, 409);
+  await adjuntos.subir({ tipo: DUENO, duenoId: String(a.id), nombre, mime, cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, usuarioId: quien.usuarioId, rol: quien.rol } });
+  return confirmar(a.id, { nota }, quien);
+}
+
+/**
+ * La lista de la pestaña SIN ponerla al día: `lista` crea antes las altas de
+ * los contratos nuevos (escribe), y lo que lee la IA no escribe. Las nuevas
+ * entran al abrir la pestaña o con la tarea de cada hora.
+ */
+async function listaSinSincronizar(quien = {}) {
+  await exigir(quien, gestoria.CLAVE_VER);
+  if (!await repo.hayTabla()) return { filas: [], sinTabla: true };
+  const hoy = calendario.hoy();
+  const coste = await costeDia();
+  return { filas: (await repo.lista()).map(a => conCuentas(a, hoy, coste)), sinTabla: false };
+}
+
 // ── El candado del coche (fichaje.iniciar) ──────────────────────────────────
 /**
  * ¿Le falta el alta confirmada para vincular un coche? → null (puede) o
@@ -420,6 +482,7 @@ contadores.registrarFuente('gestoria_altas', {
 });
 
 module.exports = {
-  lista, ficha, solicitar, confirmar, anular, reabrir, bloqueaCoche, sinConfirmar, revisar, sincronizar,
+  lista, ficha, solicitar, confirmar, anular, reabrir, bloqueaCoche,
+  comprobarAccion, listaSinSincronizar, confirmarConJustificante, sinConfirmar, revisar, sincronizar,
   diasCotizados, situacion, inicioDelTurno, ESTADOS, DESDE, DUENO,
 };

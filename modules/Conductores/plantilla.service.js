@@ -380,18 +380,30 @@ async function revisarCapacidad(id, desde, hasta, datos) {
   return nota ? { ...datos, motivo: juntar(datos.motivo, nota) } : datos;
 }
 
-const cambiarSituacion = async (id, datos, quien) => {
+/**
+ * Las llaves y las cuentas de una ausencia antes de ponerla: la de aprobar
+ * vacaciones (y la capacidad de la flota), la de validar permisos (y lo que da
+ * el convenio) y las semanas de la paternidad o maternidad. SOLO LEE: devuelve
+ * los datos con las notas que se añaden al motivo, o lanza el error (con `pide`
+ * si falta el motivo de pasarse). `hasta` es la vuelta del tramo. Lo usan
+ * cambiarSituacion, anadirAusencia y sus comprobaciones (la IA, 14/12/2026).
+ */
+async function revisarLlavesYCuentas(id, datos, hasta, quien) {
   if (sonVacaciones((datos || {}).estado)) {
     await aprobarVac.exigir((quien || {}).usuarioId);
-    datos = await revisarCapacidad(id, datos.desde, datos.hastaPrevisto, datos);
+    datos = await revisarCapacidad(id, datos.desde, hasta, datos);
   }
   if (aprobarPer.esPermiso((datos || {}).estado)) {
     await aprobarPer.exigir((quien || {}).usuarioId);
     const nota = await permisosConvenio.revisar(Number(id), { estado: codigo(datos.estado), tipo: datos.tipoPermiso,
-      desde: datos.desde, hasta: datos.hastaPrevisto }, datos.motivoExceso);
+      desde: datos.desde, hasta }, datos.motivoExceso);
     if (nota) datos = { ...datos, motivo: juntar(datos.motivo, nota) };
   }
-  datos = await revisarNacimiento(id, datos, datos && datos.hastaPrevisto);
+  return revisarNacimiento(id, datos, hasta);
+}
+
+const cambiarSituacion = async (id, datos, quien) => {
+  datos = await revisarLlavesYCuentas(id, datos, datos && datos.hastaPrevisto, quien);
   return { vigencia: await con.cambiarSituacion(Number(id), datos, quien) };
 };
 
@@ -400,17 +412,7 @@ const cambiarSituacion = async (id, datos, quien) => {
  * y 3 en noviembre. No reemplaza nada; si pisa otro tramo, lo dice.
  */
 const anadirAusencia = async (id, datos, quien) => {
-  if (sonVacaciones((datos || {}).estado)) {
-    await aprobarVac.exigir((quien || {}).usuarioId);
-    datos = await revisarCapacidad(id, datos.desde, datos.hasta, datos);
-  }
-  if (aprobarPer.esPermiso((datos || {}).estado)) {
-    await aprobarPer.exigir((quien || {}).usuarioId);
-    const nota = await permisosConvenio.revisar(Number(id), { estado: codigo(datos.estado), tipo: datos.tipoPermiso,
-      desde: datos.desde, hasta: datos.hasta }, datos.motivoExceso);
-    if (nota) datos = { ...datos, motivo: juntar(datos.motivo, nota) };
-  }
-  datos = await revisarNacimiento(id, datos, datos && datos.hasta);
+  datos = await revisarLlavesYCuentas(id, datos, datos && datos.hasta, quien);
   return con.anadirAusencia(Number(id), datos, quien);
 };
 
@@ -814,6 +816,138 @@ const descargarDocumento = id => docs.descargar(Number(id));
 /** Lo que caduca pronto, de personas y de coches. Alimenta los avisos. */
 const documentosQueVencen = dias => docs.porVencer({ dias });
 
+// ── COMPROBAR SIN ESCRIBIR (14/12/2026, los asistentes de IA, db/328) ───────
+// La IA prepara un cambio y la persona lo confirma: antes de confirmar hay que
+// saber si se puede y qué hará, SIN TOCAR NADA (la preparación corre en solo
+// lectura). Cada una de estas es lo que su función de escribir comprueba antes
+// de hacerlo —las mismas llaves, cuentas y errores, por las mismas funciones—,
+// y devuelve lo que hace falta para contarlo. Escribir sigue siendo la función
+// de la pantalla, con los datos de siempre.
+
+/**
+ * «Cambiar situación», comprobado: las llaves y cuentas, la regla del tramo y
+ * lo que reemplazaría (lo que se cierra la víspera y lo que se quita).
+ * → { datos, etiqueta, finContrato, previsto, conSolapes, seCierran, seQuitan }
+ */
+async function comprobarSituacion(id, datos = {}, quien = {}) {
+  const d = await revisarLlavesYCuentas(id, datos, datos.hastaPrevisto, quien);
+  const r = await con.comprobarSituacion(Number(id), d);
+  const toca = r.finContrato ? { seCierran: [], seQuitan: [] } : await con.loQueReemplaza(Number(id), { desde: d.desde, hasta: r.previsto });
+  return { datos: d, etiqueta: r.cat.etiqueta, finContrato: !!r.finContrato, previsto: r.previsto || null, conSolapes: !!r.conSolapes, ...toca };
+}
+
+/**
+ * «Añadir una ausencia», comprobado: las llaves y cuentas y que quepa (o qué
+ * tramo estorba). → { datos, etiqueta, vacacionesRecortadas, fondoPartido }
+ */
+async function comprobarAusencia(id, datos = {}, quien = {}) {
+  const d = await revisarLlavesYCuentas(id, datos, datos.hasta, quien);
+  const r = await con.comprobarAusencia(Number(id), d);
+  return { datos: d, etiqueta: r.cat.etiqueta, vacacionesRecortadas: r.vacPisadas.length, fondoPartido: r.fondos.length };
+}
+
+/**
+ * «Corregir» un tramo, comprobado: las llaves (permiso, vacaciones y su «solo a
+ * futuro»), lo que cambia y que no pise otra ausencia.
+ * → { antes, cambios, sinCambios, desde, hasta }
+ */
+async function comprobarEdicionAusencia(id, filaId, datos = {}, quien = {}) {
+  datos = await revisarPermisoEditado(id, filaId, datos || {}, quien);
+  const t = await vacacionesDe(id, filaId, quien);
+  if (t) {
+    aFuturo.validarCambio(t, { desde: datos.desde, hasta: datos.hasta });
+    if (datos.libraDias !== undefined) aFuturo.validarLibra(t, dosDiasLibra(datos.libraDias));
+  }
+  const r = await con.comprobarEdicionAusencia(Number(id), Number(filaId), datos);
+  return { antes: tramoLeido(r.fila), cambios: r.cambios, sinCambios: !!r.sinCambios, desde: r.desde, hasta: r.hasta };
+}
+
+/** «Borrar» un tramo, comprobado: que sea suyo, la llave del permiso y, si son vacaciones, que no hayan empezado. → el tramo */
+async function comprobarBorradoAusencia(id, filaId, quien = {}) {
+  const p = await con.ausenciaDe(Number(id), Number(filaId));
+  if (!p) throw new Error('Esa fila del historial no existe (o no es de esta persona)');
+  if (aprobarPer.esPermiso(p.estado)) await aprobarPer.exigir((quien || {}).usuarioId);
+  const t = await vacacionesDe(id, filaId, quien);
+  if (t) aFuturo.validarBorrado(t);
+  return tramoLeido(p);
+}
+
+/**
+ * «Corregir (también si ya pasaron)» unas vacaciones, comprobado: la llave de
+ * aprobar, el motivo para el libro, el tipo nuevo (y su llave si es un
+ * permiso) y que el cambio quepa. → { antes, borrar, estado, desde, hasta }
+ */
+async function comprobarCorreccionVacaciones(id, filaId, datos = {}, quien = {}) {
+  const t = await vacacionesDe(id, filaId, quien);
+  if (!t) throw new Error('Eso no son unas vacaciones de esta persona');
+  if (String(datos.motivoCorreccion || '').trim().length < 5) throw new Error('Di por qué se corrigen: queda apuntado en el libro de auditoría.');
+  if (datos.borrar) return { antes: tramoLeido(t), borrar: true };
+  const estado = datos.estado || 'vacaciones';
+  if (!TIPOS_CORRECCION.includes(estado)) throw new Error(`No se pueden pasar a «${estado}»`);
+  if (aprobarPer.esPermiso(estado)) await aprobarPer.exigir((quien || {}).usuarioId);
+  const cambios = {};
+  if (datos.desde) cambios.desde = datos.desde;
+  if (datos.hasta) cambios.hasta = datos.hasta;
+  if (datos.motivo !== undefined) cambios.motivo = String(datos.motivo || '').trim();
+  if (estado !== t.estado) cambios.estado = estado;
+  const r = await con.comprobarEdicionAusencia(Number(id), Number(filaId), cambios);
+  if (r.sinCambios) throw new Error('No has cambiado nada');
+  return { antes: tramoLeido(t), borrar: false, estado, desde: r.desde, hasta: r.hasta };
+}
+
+/** Un tramo leído, sin su motivo (puede llevar salud) ni quién lo puso. */
+function tramoLeido(t) {
+  const dia = v => (v instanceof Date ? require('../../services/repo/vigencia').dia(v) : (v ? String(v).slice(0, 10) : null));
+  return { id: String(t.id), estado: t.estado, desde: dia(t.desde), hasta: dia(t.hasta),
+    libraDias: t.libra_dias ? t.libra_dias.map(Number) : null, ticketId: t.ticket_id ? String(t.ticket_id) : null };
+}
+
+/**
+ * «Dar de baja», comprobado: la causa, el día en que comunicó una voluntaria,
+ * que tenga un contrato abierto y qué pasará (darla ya o programarla, con su
+ * motivo obligatorio). → { modo: 'dar'|'programar'|'cancelar_alta', fecha, causa, causaTexto, motivo, contrato, programadaAntes }
+ */
+async function comprobarBaja(id, datos = {}) {
+  const d = { ...(datos || {}) };
+  d.causa = d.causa ? String(d.causa) : null;
+  if (d.causa && !CAUSAS_BAJA[d.causa]) throw new Error('Esa causa de baja no existe');
+  const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Madrid' });
+  const ultimo = esIsoBaja(d.fecha) ? d.fecha : hoy;
+  if (d.causa === 'voluntaria') {
+    if (!esIsoBaja(d.comunicada)) throw new Error('Di qué día comunicó la baja voluntaria: es la fecha de su carta');
+    if (d.comunicada > hoy) throw new Error('El día en que comunicó la baja no puede ser posterior a hoy');
+    if (d.comunicada > ultimo) throw new Error('No pudo comunicar la baja después de su último día');
+  } else d.comunicada = null;
+  if (d.causa && !String(d.motivo || '').trim()) d.motivo = CAUSAS_BAJA[d.causa];
+  const contrato = await con.contratoAbierto(Number(id));
+  if (!contrato) throw new Error('Esta persona no está de alta');
+  let modo = await con.modoDeBaja(Number(id), d.fecha || null);
+  if (modo === 'dar' && contrato.alta > ultimo) modo = 'cancelar_alta';
+  if (modo === 'programar') {
+    const m = String(d.motivo || '').trim();
+    if (!m) throw new Error('Para programar la baja hace falta el motivo: si luego se cancela, queda en su expediente.');
+    if (m.length > 255) throw new Error(`El motivo admite como mucho 255 caracteres y tiene ${m.length}: abrévialo.`);
+  }
+  return { modo, fecha: ultimo, causa: d.causa, causaTexto: d.causa ? CAUSAS_BAJA[d.causa] : null, comunicada: d.comunicada,
+    motivo: String(d.motivo || '').trim(), contrato, programadaAntes: await con.bajaProgramadaDe(Number(id)) };
+}
+
+/** «Cancelar la baja programada», comprobado: que la tenga y los dos motivos. → { fecha, motivoBaja } */
+async function comprobarCancelarBaja(id, { motivo, motivoBaja } = {}) {
+  if (!String(motivo || '').trim()) throw new Error('Di por qué se cancela la baja: queda en su expediente.');
+  const p = await con.bajaProgramadaDe(Number(id));
+  if (!p) throw new Error('No tiene ninguna baja programada');
+  const porQueBaja = String(p.motivo || '').trim() || String(motivoBaja || '').trim();
+  if (!porQueBaja) throw new Error('Di también por qué se iba a dar de baja: no se apuntó al programarla y el expediente lleva los dos motivos.');
+  return { fecha: p.fecha, motivoBaja: porQueBaja };
+}
+
+/** «Guardar el teléfono», comprobado: que lo parezca y que no sea de otro. → { limpio, actual } */
+const comprobarTelefono = (id, e164) => con.comprobarTelefono(Number(id), e164);
+
+/** Sus tramos de situación, sin motivos ni tipo de permiso (ver conductores.repo.situacionesDe). */
+const situacionesDe = (id, opciones) => con.situacionesDe(Number(id), opciones || {});
+
 module.exports = {
   paraLaPantalla, lista, mediaDelMes, ficha, hoja, catalogos, campos, buscarPersona,
   buscar, pistasEnLimpio, textoDeBusqueda, fichaDeConsulta,
@@ -827,4 +961,7 @@ module.exports = {
   excelGestoria,
   tiposDocumento, documentosDe, subirDocumento, actualizarDocumento, foto, subirFoto, fichaDeAlta,
   retirarDocumento, descargarDocumento, documentosQueVencen,
+  // Comprobar sin escribir (los asistentes de IA, 14/12/2026).
+  comprobarSituacion, comprobarAusencia, comprobarEdicionAusencia, comprobarBorradoAusencia, comprobarCorreccionVacaciones,
+  comprobarBaja, comprobarCancelarBaja, comprobarTelefono, situacionesDe,
 };

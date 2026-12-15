@@ -905,6 +905,41 @@ function crear(cfg) {
    * mirar la base (db/208), por si dos personas la apuntan a la vez.
    */
   async function anotar({ conductorId, fecha, tipo, importe, desglose, observacion, referencia, usuarioId, recibidoPor = null } = {}) {
+    const { id, colPersona, obs, dia, ref, centimos, limpio } =
+      await comprobarAnotacion({ conductorId, fecha, tipo, importe, desglose, observacion, referencia });
+
+    const valores = [id, dia, tipo, (centimos / 100).toFixed(2), limpio ? JSON.stringify(limpio) : null,
+      obs.slice(0, 255) || null, usuarioId || null];
+    let r;
+    try {
+      // La columna `referencia` solo se nombra si hay transferencia: así lo demás
+      // se sigue apuntando igual antes de aplicar db/208.
+      r = ref
+        ? await db.consulta(
+          `INSERT INTO ${TM} (${colPersona}, fecha, tipo, importe, desglose, observacion, usuario_id, referencia)
+           VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8) RETURNING id`, [...valores, ref])
+        : await db.consulta(
+          `INSERT INTO ${TM} (${colPersona}, fecha, tipo, importe, desglose, observacion, usuario_id)
+           VALUES ($1, $2::date, $3, $4, $5, $6, $7) RETURNING id`, valores);
+    } catch (e) {
+      // Dos personas apuntando la misma transferencia a la vez: la segunda la
+      // para el índice único de db/208.
+      if (e.code === '23505' && ref) throw new Error(`Esa transferencia (ID ${ref}) ya está apuntada.`);
+      throw e;
+    }
+    // QUIÉN LO RECIBIÓ (db/314): aparte, para que lo de antes de la migración se siga apuntando igual.
+    if (recibidoPor) await db.consulta(`UPDATE ${TM} SET recibido_por = $2 WHERE id = $1`, [r.rows[0].id, Number(recibidoPor)]);
+    return { id: String(r.rows[0].id), importe: +(centimos / 100).toFixed(2), fecha: dia, tipo, referencia: ref, recibidoPor: recibidoPor ? String(recibidoPor) : null };
+  }
+
+  /**
+   * TODO LO QUE `anotar` COMPRUEBA ANTES DE ESCRIBIR, sin escribir nada (la IA,
+   * etapa 2, db/328: prepara el cobro, se lo enseña a la persona y solo lo apunta
+   * cuando ella lo confirma). Las mismas reglas, en el mismo orden y con los
+   * mismos mensajes, porque `anotar` las pasa por aquí. → los valores ya
+   * normalizados: { def, id, colPersona, obs, dia, ref, centimos, limpio }.
+   */
+  async function comprobarAnotacion({ conductorId, fecha, tipo, importe, desglose, observacion, referencia } = {}) {
     const def = TIPO(tipo);
     if (!def) throw new Error('Ese tipo de movimiento no existe');
 
@@ -963,29 +998,30 @@ function crear(cfg) {
       centimos = aCentimos(importe);
     }
     if (centimos <= 0) throw new Error('El importe tiene que ser mayor que cero');
+    return { def, id, colPersona, obs, dia, ref, centimos, limpio };
+  }
 
-    const valores = [id, dia, tipo, (centimos / 100).toFixed(2), limpio ? JSON.stringify(limpio) : null,
-      obs.slice(0, 255) || null, usuarioId || null];
-    let r;
-    try {
-      // La columna `referencia` solo se nombra si hay transferencia: así lo demás
-      // se sigue apuntando igual antes de aplicar db/208.
-      r = ref
-        ? await db.consulta(
-          `INSERT INTO ${TM} (${colPersona}, fecha, tipo, importe, desglose, observacion, usuario_id, referencia)
-           VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8) RETURNING id`, [...valores, ref])
-        : await db.consulta(
-          `INSERT INTO ${TM} (${colPersona}, fecha, tipo, importe, desglose, observacion, usuario_id)
-           VALUES ($1, $2::date, $3, $4, $5, $6, $7) RETURNING id`, valores);
-    } catch (e) {
-      // Dos personas apuntando la misma transferencia a la vez: la segunda la
-      // para el índice único de db/208.
-      if (e.code === '23505' && ref) throw new Error(`Esa transferencia (ID ${ref}) ya está apuntada.`);
-      throw e;
-    }
-    // QUIÉN LO RECIBIÓ (db/314): aparte, para que lo de antes de la migración se siga apuntando igual.
-    if (recibidoPor) await db.consulta(`UPDATE ${TM} SET recibido_por = $2 WHERE id = $1`, [r.rows[0].id, Number(recibidoPor)]);
-    return { id: String(r.rows[0].id), importe: +(centimos / 100).toFixed(2), fecha: dia, tipo, referencia: ref, recibidoPor: recibidoPor ? String(recibidoPor) : null };
+  /**
+   * UN MOVIMIENTO, para enseñarlo antes de anularlo (la IA, etapa 2): qué es, de
+   * cuánto, de quién y si ya está anulado. Solo lee. → null si no existe.
+   */
+  async function movimientoPorId(movimientoId) {
+    const n = Number(movimientoId);
+    if (!Number.isSafeInteger(n) || n <= 0) return null;
+    const r = await db.consulta(
+      `SELECT m.id, to_char(m.fecha, 'YYYY-MM-DD') AS fecha, m.tipo, m.importe, m.observacion,
+              m.anulado_at IS NOT NULL AS anulado, to_jsonb(m) ->> 'referencia' AS referencia,
+              m.${SOLO_CUENTAS ? 'bolt_uuid' : 'conductor_id'}::text AS persona,
+              COALESCE(${SOLO_CUENTAS ? 'NULL::text' : `NULLIF(btrim(c.nombre_bolt), ''), trim(c.nombre || ' ' || COALESCE(c.apellidos, ''))`},
+                       e.externo_nombre) AS conductor
+         FROM ${TM} m
+         ${SOLO_CUENTAS ? '' : 'LEFT JOIN conductor c ON c.id = m.conductor_id'}
+         LEFT JOIN conductor_externo e ON e.sistema = 'bolt' AND e.externo_id = m.bolt_uuid
+        WHERE m.id = $1`, [n]);
+    const x = r.rows[0];
+    if (!x) return null;
+    return { id: String(x.id), fecha: x.fecha, tipo: x.tipo, importe: Number(x.importe), observacion: x.observacion || '',
+      anulado: !!x.anulado, referencia: x.referencia || '', persona: x.persona || null, conductor: x.conductor || null };
   }
 
   /** ¿Es el movimiento de una remesa? (db/266). Sin la tabla, o en otra sede, no. */
@@ -1905,6 +1941,7 @@ function crear(cfg) {
     candidatos,
     comprobar,
     anotar,
+    comprobarAnotacion, movimientoPorId,
     anular, esDeRemesa,
     guardarCierre,
     importarCierre,

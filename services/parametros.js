@@ -270,6 +270,17 @@ const CATALOGO = [
   // Fase 0 — Chat
   { clave: 'chat.conservacion_anios', modulo: 'Chat', item: 2, tipo: 'entero', unidad: 'anios', min: 1, max: 20, defecto: 5,
     etiqueta: 'Años que se conserva el chat' },
+
+  // LA CONSULTA SQL DE LA IA DEL DESARROLLADOR (15/12/2026, consulta_sql): el
+  // freno contra otra caída como la del 12/11. Antes de ejecutarla, PostgreSQL
+  // estima su coste (EXPLAIN, sin ejecutarla) y, si pasa de esto, no se ejecuta.
+  // Es el número del planificador, no milisegundos: una consulta por índice
+  // cuesta decenas; recorrer una tabla de millones de filas, millones.
+  { clave: 'ia.sql_coste_max', modulo: 'Asistentes de IA', tipo: 'entero', min: 1000, max: 100000000, defecto: 2000000,
+    etiqueta: 'Consulta SQL de la IA: coste estimado máximo',
+    descripcion: 'La IA del desarrollador solo ejecuta una consulta si el coste que estima PostgreSQL (EXPLAIN) no pasa de esto. '
+      + 'Además tiene 15 s como mucho, solo lectura y 500 filas.',
+    usa: 'consulta_sql (modules/IA/desarrollo.service.js)' },
 ];
 
 const POR_CLAVE = new Map(CATALOGO.map(p => [p.clave, p]));

@@ -343,6 +343,84 @@ async function acusar(persona, id, { ip, agente } = {}) {
   return repo.unoDeConductor(persona.id, id);
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (etapa 2, 15/12/2026) ─
+// La IA PREPARA un cambio de un comunicado y la persona lo confirma
+// (modules/IA). Antes de confirmar tiene que saberse si se podrá hacer y a
+// cuántos llegará: lo que miran `crear`, `pedir`, `devolver`, `aprobar` y
+// `anular` antes de escribir, con las mismas reglas y los mismos mensajes, sin
+// tocar nada. Si cambia una regla de arriba, cambia aquí.
+
+/** A cuántos iría (la foto que hará `aprobar`), sin guardarla. → { total, sinCorreo } */
+async function previa({ alcance, personas = null } = {}, quien = {}) {
+  await exigir(quien, CLAVE_VER);
+  const van = await repo.destinatariosDe(null, { alcance, personas });
+  return { total: van.length, sinCorreo: van.filter(p => !p.email).length };
+}
+
+/** Lo que mira `crear`. → { borrador: lo que guardaría, previa } */
+async function comprobarCrear(b = {}, quien = {}) {
+  await exigir(quien, CLAVE_PREPARAR, 'Preparar comunicados es de quien tiene la llave «Comunicados · preparar»');
+  const x = limpiar(b);
+  return { borrador: x, previa: await previa(x, quien) };
+}
+
+/** Lo que mira `pedir`. → { comunicado, personas, aprueban (cuántos pueden aprobarlo) } */
+async function comprobarPedir(id, quien = {}) {
+  await exigir(quien, CLAVE_PREPARAR, 'Preparar comunicados es de quien tiene la llave «Comunicados · preparar»');
+  const m = await repo.porId(null, id);
+  if (!m) throw error('Ese comunicado no existe', 404);
+  if (m.estado !== 'borrador') throw error('Ya estaba pedido o mandado', 409);
+  const van = await repo.destinatariosDe(null, { alcance: m.alcance, personas: m.personas });
+  if (!van.length) throw error('No va a nadie: no hay nadie de alta en ese grupo', 409);
+  const aprueban = (await repo.conLlave(null, CLAVE_APROBAR)).filter(u => u !== Number(quien.usuarioId));
+  return { comunicado: publico(m), personas: van.length, aprueban: aprueban.length };
+}
+
+/** Lo que mira `devolver`. → el comunicado */
+async function comprobarDevolver(id, { nota } = {}, quien = {}) {
+  const [aprueba, prepara] = await Promise.all([puede(quien, CLAVE_APROBAR), puede(quien, CLAVE_PREPARAR)]);
+  if (!aprueba && !prepara) throw error('No tienes permiso para esto', 403);
+  if (aprueba && texto(nota, 2000).length < 3) throw error('Di qué hay que cambiar');
+  const m = await repo.porId(null, id);
+  if (!m) throw error('Ese comunicado no existe', 404);
+  if (m.estado !== 'por_aprobar') throw error('Solo se devuelve uno que está por aprobar', 409);
+  return publico(m);
+}
+
+/** Lo que mira `aprobar`. → { comunicado, personas, sinCorreo, pdf } */
+async function comprobarAprobar(id, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aprobar comunicados es de quien tiene la llave «Comunicados · aprobar»');
+  const m = await repo.porId(null, id);
+  if (!m) throw error('Ese comunicado no existe', 404);
+  if (m.estado !== 'por_aprobar') throw error('Solo se aprueba uno que está por aprobar', 409);
+  if (Number(m.creado_por) === Number(quien.usuarioId)) throw error('Lo preparaste tú: lo tiene que aprobar otra persona', 409);
+  const van = await repo.destinatariosDe(null, { alcance: m.alcance, personas: m.personas });
+  if (!van.length) throw error('No va a nadie: no hay nadie de alta en ese grupo', 409);
+  return { comunicado: publico(m), personas: van.length, sinCorreo: van.filter(p => !p.email).length, pdf: await tienePdf(id) };
+}
+
+/** Lo que mira `anular`. → el comunicado */
+async function comprobarAnular(id, { nota } = {}, quien = {}) {
+  const [aprueba, prepara] = await Promise.all([puede(quien, CLAVE_APROBAR), puede(quien, CLAVE_PREPARAR)]);
+  if (!aprueba && !prepara) throw error('No tienes permiso para esto', 403);
+  if (texto(nota, 2000).length < 3) throw error('Di por qué se anula');
+  const m = await repo.porId(null, id);
+  if (!m) throw error('Ese comunicado no existe', 404);
+  if (m.estado === 'anulado') throw error('Ya estaba anulado', 409);
+  if (m.estado === 'enviado' && !aprueba) throw error('Uno ya enviado solo lo anula quien aprueba', 403);
+  return publico(m);
+}
+
+/**
+ * SUBIR EL PDF de un borrador, como la pantalla: por el almacén de adjuntos,
+ * con su permiso (preparar, y solo en borrador). `contenido` es un Buffer.
+ */
+async function adjuntarPdf(id, { nombre, mime, contenido } = {}, quien = {}) {
+  const { Readable } = require('stream');
+  return adjuntos.subir({ tipo: DUENO_PDF, duenoId: String(id), nombre, mime: mime || 'application/pdf', cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, rol: quien.rol } });
+}
+
 // ── Registro ───────────────────────────────────────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 adjuntos.registrarDueno(DUENO_PDF, {
@@ -386,4 +464,5 @@ module.exports = {
   lista, ficha, personas, crear, editar, pedir, devolver, aprobar, anular, mandarCorreos, recordar,
   delConductor, abrirEnPortal, documentoEnPortal, acusar, sinLeer, tienePdf, puede, correoDe, DUENO_PDF,
   ALCANCES, ESTADOS, CLAVE_VER, CLAVE_PREPARAR, CLAVE_APROBAR,
+  previa, comprobarCrear, comprobarPedir, comprobarDevolver, comprobarAprobar, comprobarAnular, adjuntarPdf,
 };

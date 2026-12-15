@@ -40,6 +40,35 @@ const middleware = (req, res, next) =>
  * la petición. Para los cambios que se hacen por una razón que hay que poder
  * leer después: corregir unas vacaciones que ya pasaron.
  */
-const conMotivo = (motivo, fn) => correr({ ...(actual() || {}), motivo: String(motivo || '').slice(0, 2000) }, fn);
+const conMotivo = (motivo, fn) => {
+  const c = actual() || {};
+  const suyo = String(motivo || '').slice(0, 2000);
+  // Dentro de un cambio confirmado a la IA (db/328), el porqué de la IA no se
+  // pierde: va detrás del de la pantalla (ver firmaDeLaIA).
+  return correr({ ...c, motivo: c.iaCambio && c.iaMotivo ? `${suyo} · ${c.iaMotivo}`.slice(0, 2000) : suyo }, fn);
+};
 
-module.exports = { correr, actual, poner, middleware, conMotivo };
+/**
+ * LO QUE HACE LA IA, EN EL LIBRO (15/12/2026, db/328). Un cambio que la persona
+ * le confirmó a su asistente de IA corre con `iaCambio` en el contexto, su
+ * origen ('ia · <herramienta>') y su motivo, también en `iaMotivo` ('Pedido a
+ * la IA (…) y confirmado por la persona (…) · propuesta N'), que pone
+ * modules/IA/propuestas.service.js. Pero muchas funciones de servicio firman su
+ * transacción a mano (libro.conFirma, la firma de las J) con el origen de SU
+ * pantalla, y esa firma manda sobre la del contexto: el libro diría «tablero»
+ * y se perdería que lo pidió la IA.
+ *
+ * Las que firman a mano pasan su origen y su motivo por aquí. Dentro de un
+ * cambio de la IA, el origen es el de la IA y el motivo lleva los dos (el de la
+ * pantalla primero, si lo hay); la persona y la acción siguen siendo las que
+ * firmó la pantalla. Fuera de un cambio de la IA, devuelve lo mismo que recibe.
+ */
+function firmaDeLaIA({ origen, motivo } = {}) {
+  const c = actual();
+  if (!c || !c.iaCambio) return { origen, motivo };
+  const deLaIA = c.iaMotivo || c.motivo || '';
+  const suyo = String(motivo == null ? '' : motivo).trim();
+  return { origen: c.origen, motivo: suyo ? `${suyo} · ${deLaIA}`.slice(0, 2000) : deLaIA };
+}
+
+module.exports = { correr, actual, poner, middleware, conMotivo, firmaDeLaIA };

@@ -184,15 +184,33 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
    * transferencia, obligatorio y escrito a mano.
    */
   async function anotar(b, usuario, usuarioId) {
+    return repo.anotar(await paraAnotar(b, usuario, usuarioId));
+  }
+
+  /**
+   * Lo que comprueba `anotar` (el permiso de la nómina, el receptor y todo lo
+   * del repositorio), SIN ESCRIBIR: lo usa la IA (etapa 2, db/328) para enseñar
+   * el cobro antes de apuntarlo. → { tipo, etiqueta, importe, fecha, referencia,
+   * desglose, recibidoPor }. Lanza con el mismo mensaje que daría `anotar`.
+   */
+  async function comprobarAnotacion(b, usuario, usuarioId) {
+    const d = await paraAnotar(b, usuario, usuarioId);
+    const c = await repo.comprobarAnotacion(d);
+    return { tipo: d.tipo, etiqueta: c.def.etiqueta, importe: +(c.centimos / 100).toFixed(2), fecha: c.dia,
+      referencia: c.ref, desglose: c.limpio, recibidoPor: d.recibidoPor ? String(d.recibidoPor) : null };
+  }
+
+  /** Las reglas de la puerta de `anotar`, las mismas para comprobar y para apuntar. */
+  async function paraAnotar(b, usuario, usuarioId) {
     if (b.tipo === 'nomina' && !(await puedeNomina(usuario, usuarioId))) {
       throw new Error('Los descuentos de nómina los apunta RRHH; tú puedes apuntar lo que se cobra en mano.');
     }
     // UN COBRO EN MANO, CON SU RECEPTOR (ítem 12): «no se puede registrar un cobro sin conductor ni receptor».
     const recibidoPor = b.tipo === 'presencial' && await conReceptor() ? await laCaja().validarReceptor(b.recibidoPor) : null;
-    return repo.anotar({
+    return {
       conductorId: b.conductorId, fecha: b.fecha, tipo: b.tipo, importe: b.importe,
       desglose: b.desglose, observacion: b.observacion, referencia: b.referencia, usuarioId, recibidoPor,
-    });
+    };
   }
 
   /** Anular un movimiento. Queda anulado con su motivo, no se borra. */
@@ -204,6 +222,24 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
     }
     return repo.anular(id, { usuarioId, motivo });
   };
+
+  /** Un movimiento (qué, cuánto, de quién, si está anulado), o null. Solo lee. */
+  const movimiento = id => repo.movimientoPorId(id);
+
+  /**
+   * Lo que comprueba `anular` antes de escribir, SIN escribir (la IA, etapa 2):
+   * el motivo, que exista y siga vivo, y que no sea el de una remesa. → el
+   * movimiento. Mismos mensajes que `anular`.
+   */
+  async function comprobarAnulacion(id, motivo) {
+    if (repo.esDeRemesa && await repo.esDeRemesa(id)) {
+      throw new Error('Ese descuento lo puso una remesa: se cambia o se anula en Recaudación › Remesas.');
+    }
+    if (!String(motivo || '').trim()) throw new Error('Hace falta decir por qué se anula: es dinero.');
+    const m = await repo.movimientoPorId(id);
+    if (!m || m.anulado) throw new Error('Ese movimiento no existe o ya estaba anulado');
+    return m;
+  }
 
   // ── El cierre de BOLT ──────────────────────────────────────────────────────
 
@@ -278,6 +314,15 @@ function crear({ repo, claveNomina = '/recaudacion/nomina', caja = false }) {
     loQueDiceBolt,
     anotar,
     anular,
+    // Para la IA (etapa 2): lo mismo que anotar y anular comprueban, sin escribir.
+    comprobarAnotacion,
+    comprobarAnulacion,
+    movimiento,
+    // Lo que hay en la caja y sus últimas salidas, sin el cuadro entero (que
+    // recorre a todos los conductores): la IA los lee para enseñar una salida o
+    // para encontrar la que hay que anular.
+    cuadre: () => repo.cuadre(),
+    salidas: opciones => repo.salidas(opciones),
     recalcular,
     recalcularReciente,
     ajustarCierre,

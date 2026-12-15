@@ -92,13 +92,19 @@
   </div>
 
   <!-- Asistentes de IA (MCP, db/327): los programas que entran al ERP con TU
-       usuario. Solo a quien puede conectarlos (llave /ia o acceso total). -->
+       usuario. Solo a quien puede conectarlos (llave /ia o acceso total). Desde
+       db/328 preparan cambios, que se confirman en /ia/cambios o en el chat. -->
   <% if (typeof veAsistentes !== 'undefined' && veAsistentes) { %>
   <div class="bg-telecab-card border border-telecab-border rounded-2xl p-5" id="card-asistentes">
     <h2 class="text-sm font-semibold text-telecab-text mb-1 flex items-center gap-2"><i class="fa-solid fa-robot text-telecab-gold" aria-hidden="true"></i> Asistentes de IA</h2>
     <p class="text-xs text-telecab-muted mb-4">
-      Claude Code o Codex conectados con tu usuario. Ven lo mismo que tú en el ERP, con tus permisos, y por ahora no pueden cambiar nada. La conexión dura hasta que la desconectes.
+      Claude Code o Codex conectados con tu usuario. Ven lo mismo que tú en el ERP, con tus permisos, y pueden preparar cambios que tú puedas hacer;
+      ninguno se hace sin que lo confirmes. La conexión dura hasta que la desconectes.
     </p>
+    <a href="/ia/cambios" class="tc-boton tc-boton--chico mb-4">
+      <i class="fa-solid fa-list-check" aria-hidden="true"></i> Ver los cambios de la IA
+      <span class="tc-contador" data-contador="ia.pendientes" hidden></span>
+    </a>
     <div id="a-lista" class="space-y-2"><p class="text-xs text-telecab-muted">Cargando…</p></div>
     <div id="a-como" class="mt-4 hidden"></div>
     <span id="a-msg" class="text-xs hidden mt-3 block" role="status"></span>

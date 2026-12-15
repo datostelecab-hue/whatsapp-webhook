@@ -30,9 +30,15 @@ const ACCIONES = {
  */
 async function firmar(cli, { usuarioId, origen, accion } = {}) {
   const n = Number(usuarioId);
+  // Una J que la persona le confirmó a su asistente de IA (db/328) dice que
+  // vino de ella aunque la pantalla firme con su origen: la transacción ya
+  // empezó firmada con el contexto ('ia · <herramienta>', services/db.js), y ese
+  // origen se conserva. Fuera de un cambio de la IA, el de la pantalla, como
+  // siempre (ver contexto.firmaDeLaIA, que hace lo mismo en el libro general).
   await cli.query(
     `SELECT set_config('telecab.usuario_id', $1, true),
-            set_config('telecab.origen', $2, true),
+            set_config('telecab.origen', CASE WHEN current_setting('telecab.origen', true) LIKE 'ia · %'
+                                              THEN current_setting('telecab.origen', true) ELSE $2 END, true),
             set_config('telecab.accion', $3, true)`,
     [Number.isInteger(n) && n > 0 ? String(n) : '', String(origen || '').slice(0, 40), accion && ACCIONES[accion] ? accion : '']);
 }

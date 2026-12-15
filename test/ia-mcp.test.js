@@ -161,8 +161,8 @@ const llamada = (name, args, id = 7) => ({ jsonrpc: '2.0', id, method: 'tools/ca
 test('conectar: initialize con las instrucciones (lo esencial en los primeros 512) y tools/list de solo lectura', () => conBase(async h => {
   mcpService._ajustar(null);
   // Un nombre de 60 caracteres con los apellidos: el tope que se mete en las instrucciones.
-  const nombre = 'Nombrelarguísimo Con Varios Nombres Y Más Cosas';
-  assert.equal(`${nombre} De Prueba`.length, 57);
+  const nombre = 'Nombrelarguísimo Con Varios Nombres Y Más Cosas Y';
+  assert.equal(`${nombre} De Prueba`.length, 59);
   const { pase } = await conectada(h, { rol: 'desarrollador', nombre });
   const c = await cliente(pase);
   try {
@@ -170,10 +170,16 @@ test('conectar: initialize con las instrucciones (lo esencial en los primeros 51
     const ins = c.getInstructions();
     const corto = ins.slice(0, 512);
     assert.ok(ins.indexOf('\n\n') <= 512, 'lo esencial entero cabe en 512');
-    for (const trozo of ['ERP Telecab', 'VTC', 'Madrid y Barcelona', `${nombre} De Prueba`, 'SOLO LECTURA',
+    // Etapa 2 (db/328): ya no es «solo lectura», pero lo esencial dice que
+    // ningún cambio se hace sin la persona y que no se da por hecho antes.
+    for (const trozo of ['ERP Telecab', 'VTC', 'Madrid y Barcelona', `${nombre} De Prueba`, 'solo preparas cambios que puede hacer',
+      'NINGUNO se hace sin que lo confirme', 'confirmar_cambio', 'estado_cambio', '«hecha»',
       'datos personales', 'dd/mm/aaaa', 'AAAA-MM-DD', 'buscar_persona', 'No inventes cifras']) {
       assert.ok(corto.includes(trozo), `«${trozo}» tiene que ir en los primeros 512 caracteres`);
     }
+    assert.ok(!/SOLO LECTURA/.test(ins), 'ya no dice que no puede cambiar nada');
+    // Este programa no es Claude Code: se le dice que se confirma en el ERP.
+    assert.match(ins.slice(ins.indexOf('\n\n')), /la persona lo confirma en el ERP/);
     const lista = await c.listTools();
     const eco = lista.tools.find(t => t.name === 'eco_libre');
     assert.equal(eco.title, 'Eco');
@@ -211,7 +217,8 @@ test('quien_soy: nombre, rol, programa y sus herramientas con título; ni correo
     assert.equal(yo.nombre, 'Pruebina De Prueba');
     assert.equal(yo.programa, 'Programa de prueba');
     assert.equal(yo.accesoTotal, false);
-    assert.equal(yo.soloLectura, true);
+    // Sin ninguna herramienta que prepare cambios (etapa 2), solo consulta.
+    assert.match(yo.cambios, /no puedes preparar ningún cambio: solo consultar/);
     assert.ok(yo.rol && yo.rol !== '');
     assert.deepEqual(yo.herramientas.find(x => x.nombre === 'ver_plantilla_prueba'), { nombre: 'ver_plantilla_prueba', titulo: 'Plantilla de prueba' });
     assert.ok(!yo.herramientas.some(x => x.nombre === 'ver_inicio_prueba'), 'lo que no puede usar no sale');

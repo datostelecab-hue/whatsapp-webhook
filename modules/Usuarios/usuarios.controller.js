@@ -3,7 +3,6 @@ const router = express.Router();
 const usuarios = require('./usuarios.service');
 const permisos = require('../../services/permisos');
 const sesion = require('../../services/sesion');
-const { enviarCorreo } = require('../../services/correo');
 
 // ============================================================
 // USUARIOS Y PERMISOS — el módulo del DESARROLLADOR
@@ -85,10 +84,8 @@ router.post('/crear', async (req, res) => {
       email: b.email, nombre: b.nombre, apellidos: b.apellidos, telefono: b.telefono, rol: b.rol,
       creado_por: req.usuario.email,
     }, firma(req));
-    const r = await enviarCorreo({
-      to: usuario.email, subject: 'Acceso a la plataforma Telecab',
-      text: `Hola ${usuario.nombre},\n\nSe ha creado tu acceso a la plataforma Telecab.\n\nUsuario: ${usuario.email}\nContraseña provisional: ${passwordProvisional}\n\nEntra y el sistema te pedirá crear tu propia contraseña.`
-    });
+    // El texto vive en el servicio: la IA (etapa 2) manda el mismo.
+    const r = await usuarios.mandarAcceso('alta', { email: usuario.email, nombre: usuario.nombre, provisional: passwordProvisional });
     console.log(`👤 [Usuarios] ${usuario.email} creado (${b.rol}) por ${req.usuario.email}`);
     res.json({ status: 'ok', email: usuario.email, correoEnviado: !!r.enviado, passwordProvisional });
   } catch (e) { res.status(400).json({ status: 'error', msg: e.message }); }
@@ -176,10 +173,7 @@ router.post('/reset', async (req, res) => {
     await noEsDelDesarrollador(req, { email });
     const prov = usuarios.generarPasswordProvisional();
     await usuarios.actualizarUsuario(email, { hash: usuarios.hashPassword(prov), debe_cambiar: 'si' }, firma(req));
-    const r = await enviarCorreo({
-      to: email, subject: 'Nueva contraseña provisional — Telecab',
-      text: `Se ha restablecido el acceso de ${email}.\n\nContraseña provisional: ${prov}\n\nEntra y el sistema te pedirá crear una nueva.`
-    });
+    const r = await usuarios.mandarAcceso('reset', { email, provisional: prov });
     if (u.id) { await usuarios.cortarSesiones(u.id, firma(req)); usuarios.olvidarCorte(u.id); }
     console.log(`🔑 [Usuarios] Reset de ${email} — por ${req.usuario.email}`);
     res.json({ status: 'ok', correoEnviado: !!r.enviado, passwordProvisional: prov });

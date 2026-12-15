@@ -197,21 +197,32 @@ async function abrir(id, { hechos } = {}, quien = {}) {
 }
 
 // ── Aprobar ────────────────────────────────────────────────────────────────
+/**
+ * LA DECISIÓN, dentro de la horquilla del convenio: que esté por aprobar, que la
+ * medida exista y quepa en su gravedad, y los días de la suspensión. La usan
+ * `aprobar` y, sin escribir, `comprobarAprobar` (los asistentes de IA). Lanza el
+ * error que se enseña. → los días (null si es una amonestación)
+ */
+function decision(s, { medida, dias } = {}) {
+  if (s.estado !== 'abierta') throw error('Solo se aprueba la que está por aprobar', 409);
+  const g = GRAVEDAD[s.gravedad];
+  if (!MEDIDAS[medida]) throw error('Elige la sanción');
+  if (medida === 'amonestacion' && !g.amonestacion) throw error(`Una falta ${g.etiqueta.toLowerCase()} no se queda en amonestación: ${horquilla(s.gravedad)}`);
+  let d = null;
+  if (medida === 'suspension') {
+    d = Number(dias);
+    if (!Number.isInteger(d) || d < g.min || d > g.max) throw error(`Para una falta ${g.etiqueta.toLowerCase()}, la suspensión va de ${g.min} a ${g.max} días`);
+  }
+  return d;
+}
+
 /** APROBAR: la sanción, dentro de la horquilla del convenio. Desde ahí corre el plazo para comunicarla. */
 async function aprobar(id, { medida, dias, nota } = {}, quien = {}) {
   await exigir(quien, CLAVE_APROBAR, 'Aprobar sanciones es de quien tiene la llave «Sanciones · aprobar»');
   const plazo = Number(await parametros.valor('sanciones.plazo_dias_habiles')) || 5;
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'sanciones', accion: 'cambio', motivo: `Sanción aprobada${texto(nota) ? `: ${texto(nota)}` : ''}` }, async cli => {
     const s = await cargar(cli, id);
-    if (s.estado !== 'abierta') throw error('Solo se aprueba la que está por aprobar', 409);
-    const g = GRAVEDAD[s.gravedad];
-    if (!MEDIDAS[medida]) throw error('Elige la sanción');
-    if (medida === 'amonestacion' && !g.amonestacion) throw error(`Una falta ${g.etiqueta.toLowerCase()} no se queda en amonestación: ${horquilla(s.gravedad)}`);
-    let d = null;
-    if (medida === 'suspension') {
-      d = Number(dias);
-      if (!Number.isInteger(d) || d < g.min || d > g.max) throw error(`Para una falta ${g.etiqueta.toLowerCase()}, la suspensión va de ${g.min} a ${g.max} días`);
-    }
+    const d = decision(s, { medida, dias });
     const cal = await calendario.de('madrid');
     const antes = cal.sumarDiasHabiles(calendario.hoy(), plazo);
     await repo.cambiar(cli, s.id, { estado: 'aprobada', medida, dias: d, decision_nota: texto(nota) || null, aprobada_at: 'now', aprobada_por: quien.usuarioId, comunicar_antes: antes });
@@ -463,6 +474,81 @@ async function catalogo(quien) {
   return { reglas: reglas.map(r => ({ ...r, falta: FALTAS[r.codigo] || r.nota, horquilla: horquilla(r.gravedad) })), personas, gravedades: GRAVEDAD };
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (etapa 2, 15/12/2026) ─
+// La IA PREPARA un cambio de una sanción y la persona lo confirma (modules/IA).
+// Antes de confirmar tiene que saberse si se podrá hacer: lo que miran `crear`,
+// `abrir`, `aprobar` (la misma `decision`), `descartar` y `mandarAFirma` antes
+// de escribir, con las mismas reglas y los mismos mensajes, sin tocar nada.
+
+/** Lo que mira `crear`. → { persona: { id, nombre }, falta: { regla, gravedad, articulo, falta }, horquilla } */
+async function comprobarCrear({ conductorId, regla, gravedad, falta, fechaHechos, hechos } = {}, quien = {}) {
+  await exigir(quien, CLAVE_ABRIR, 'Abrir una sanción es de quien tiene la llave «Sanciones · abrir»');
+  if (!esIso(fechaHechos) || fechaHechos > calendario.hoy()) throw error('Di el día de los hechos (hoy o antes)');
+  if (texto(hechos).length < 10) throw error('Cuenta qué pasó: es lo que dirá la carta');
+  const f = await laFalta({ regla, gravedad, falta });
+  const persona = (await repo.personas()).find(p => p.id === String(conductorId));
+  if (!persona) throw error('No encuentro a esa persona');
+  return { persona: { id: persona.id, nombre: persona.nombre }, falta: f, horquilla: horquilla(f.gravedad) };
+}
+
+/** Lo que mira `abrir` (la propuesta del ERP). → la sanción */
+async function comprobarAbrir(id, { hechos } = {}, quien = {}) {
+  await exigir(quien, CLAVE_ABRIR, 'Abrir una sanción es de quien tiene la llave «Sanciones · abrir»');
+  const s = await cargar(null, id);
+  if (s.estado !== 'propuesta') throw error('Solo se abre la que está propuesta', 409);
+  const h = texto(hechos) || s.hechos;
+  if (!h || h.length < 10) throw error('Cuenta qué pasó: es lo que dirá la carta');
+  return s;
+}
+
+/** Lo que mira `aprobar`, y hasta cuándo habría que comunicarla. → { sancion, dias, comunicarAntes } */
+async function comprobarAprobar(id, { medida, dias } = {}, quien = {}) {
+  await exigir(quien, CLAVE_APROBAR, 'Aprobar sanciones es de quien tiene la llave «Sanciones · aprobar»');
+  const plazo = Number(await parametros.valor('sanciones.plazo_dias_habiles')) || 5;
+  const s = await cargar(null, id);
+  const d = decision(s, { medida, dias });
+  const cal = await calendario.de('madrid');
+  return { sancion: s, dias: d, comunicarAntes: cal.sumarDiasHabiles(calendario.hoy(), plazo) };
+}
+
+/** Lo que mira `descartar`. → la sanción */
+async function comprobarDescartar(id, { nota } = {}, quien = {}) {
+  if (texto(nota, 2000).length < 3) throw error('Di por qué se descarta');
+  const s = await cargar(null, id);
+  await exigir(quien, s.estado === 'propuesta' ? CLAVE_ABRIR : CLAVE_APROBAR,
+    s.estado === 'propuesta' ? 'Descartar una propuesta es de quien abre sanciones' : 'Descartar una sanción abierta es de quien las aprueba');
+  if (!['propuesta', 'abierta', 'aprobada'].includes(s.estado)) throw error('Esa ya tiene la carta en firma o comunicada: no se descarta', 409);
+  return s;
+}
+
+/**
+ * Lo que mira `mandarAFirma`, y lo que pasará después: si quien la manda puede
+ * aprobar en Firmas, queda aprobada allí a la vez. → { sancion, aprobaraEnFirmas, avisoNomina }
+ */
+async function comprobarCarta(id, { desde, hasta } = {}, quien = {}) {
+  await exigir(quien, CLAVE_CARTA, 'La carta la prepara quien tiene la llave «Sanciones · carta»');
+  const s = await cargar(null, id);
+  if (s.estado !== 'aprobada') throw error('Solo se manda la carta de una sanción aprobada', 409);
+  if (s.medida === 'suspension') {
+    if (!esIso(desde) || !esIso(hasta)) throw error('Di desde qué día y hasta qué día es la suspensión');
+    if (hasta < desde) throw error('La suspensión no puede acabar antes de empezar');
+    if (desde < calendario.hoy()) throw error('La suspensión tiene que empezar hoy o después: antes hay que comunicarla');
+  }
+  const firmas = require('./firmas.service');
+  return {
+    sancion: s,
+    aprobaraEnFirmas: await firmas.puede(quien, firmas.CLAVE_APROBAR),
+    avisoNomina: s.medida === 'suspension' ? await avisoNomina(desde) : null,
+  };
+}
+
+/** SUBIR UNA PRUEBA (una foto, una captura, el parte), como la pantalla: con su permiso (abrir). */
+async function adjuntarPrueba(id, { nombre, mime, contenido } = {}, quien = {}) {
+  const { Readable } = require('stream');
+  return adjuntos.subir({ tipo: PRUEBAS, duenoId: String(id), nombre, mime, cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, rol: quien.rol } });
+}
+
 // ── Las pruebas (fotos, capturas, el parte…) ───────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 adjuntos.registrarDueno(PRUEBAS, {
@@ -492,4 +578,5 @@ contadores.registrarFuente('disciplina', {
 module.exports = {
   crear, abrir, aprobar, descartar, mandarAFirma, alCerrarFirma, alDescartarFirma, proponer, lista, ficha, catalogo, puede,
   textosCarta, horquilla, avisoNomina, ESTADOS, GRAVEDAD, MEDIDAS, FALTAS, CLAVE_VER, CLAVE_ABRIR, CLAVE_APROBAR, CLAVE_CARTA,
+  comprobarCrear, comprobarAbrir, comprobarAprobar, comprobarDescartar, comprobarCarta, adjuntarPrueba,
 };

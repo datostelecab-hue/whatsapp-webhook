@@ -150,6 +150,24 @@ async function repasar() {
   return { planificadas, cumplidas, errores };
 }
 
+/**
+ * LAS RESERVAS ABIERTAS, POR PLAZA (15/12/2026, asistentes de IA): para
+ * preparar un cambio del cuadrante y decir, antes de hacerlo, si la plaza está
+ * reservada y para quién. Solo lee. Map(plazaId → { id, conductorId, nombre,
+ * llega, planificadaDesde }); vacío sin db/277.
+ */
+async function abiertasPorPlaza() {
+  const m = new Map();
+  for (const r of await repo.abiertas()) {
+    m.set(String(r.plaza_id), {
+      id: Number(r.id), conductorId: r.conductor_id == null ? null : Number(r.conductor_id),
+      nombre: r.conductor_id == null ? null : (r.nombre || null), llega: r.llega || null,
+      planificadaDesde: r.planificada_desde || null,
+    });
+  }
+  return m;
+}
+
 tareasProgramadas.registrar({
   clave: 'planificador.reservas',
   descripcion: 'Plazas reservadas: planifica a quien ya tiene fecha de alta y cierra las que ya se cumplieron',
@@ -158,4 +176,4 @@ tareasProgramadas.registrar({
   hacer: () => repasar(),
 });
 
-module.exports = { candidatos, reservar, quitar, alDarDeAlta, repasar };
+module.exports = { candidatos, reservar, quitar, alDarDeAlta, repasar, abiertasPorPlaza };

@@ -145,13 +145,24 @@ async function rellenarHuecos(conductorId, datos, quien) {
   const actual = await repo.personaCruda(conductorId);
   if (!actual) return {};
 
+  const huecos = huecosDe(actual, datos);
+  if (Object.keys(huecos).length) await conductores.actualizar(conductorId, huecos, quien);
+  return huecos;
+}
+
+/**
+ * Qué campos de `datos` irían a la ficha `actual` (los que tiene vacíos). Pura:
+ * la usan `rellenarHuecos`, que los escribe, y `huecosQueRellena`, que solo lo
+ * dice (los asistentes de IA, antes de abrir un proceso sobre una ficha que ya
+ * existe). Una sola regla para los dos.
+ */
+function huecosDe(actual, datos) {
   const huecos = {};
   for (const [k, v] of Object.entries({ ...datos, ...despiezar(datos) })) {
     if (!conductores.CAMPOS[k] || v === '' || v === null || v === undefined) continue;
     const tiene = actual[k];
     if (tiene === null || tiene === undefined || String(tiene).trim() === '') huecos[k] = v;
   }
-  if (Object.keys(huecos).length) await conductores.actualizar(conductorId, huecos, quien);
   return huecos;
 }
 
@@ -641,30 +652,67 @@ async function lectores(sede = MADRID) {
 }
 
 /**
- * UNA FILA de la tabla de la ETT (o un «Alta a mano», que es una fila escrita a
- * mano): ya trabaja aquí, ya tiene proceso, ya se importó esa cita, vuelve, o es
- * nueva. Lo que pasa lo apunta `anota(f, que, nota)`.
+ * QUÉ PASARÍA CON UNA FILA, SIN TOCAR NADA (15/12/2026). Es la decisión de
+ * `procesarFila` separada de lo que hace: así los asistentes de IA pueden decir
+ * ANTES de importar una tabla o de un «Alta a mano» quién es nuevo, quién vuelve,
+ * quién ya estaba y quién ya trabaja aquí, con la MISMA regla que luego se
+ * aplica. Solo lee.
+ *
+ * → { que, porque?, otraSede?, situacion, candidatura, porElDni, conocida }
+ *     que: 'ya_trabaja' (otraSede: la sede de su plantilla, si es de la otra)
+ *        | 'ya_estaba'  (porque: 'proceso' = tiene uno vivo; 'entrevista' = esa cita ya se importó)
+ *        | 'vuelve'     (le conocemos, sin proceso abierto)
+ *        | 'creada'     (no le conocemos)
  */
-async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede = MADRID }) {
+async function decidirFila(f, sede = MADRID) {
   const { situacion, candidatura } = await porTelefono(f.telefono, sede);
   // ¿Conocemos a esta persona? Por el DNI, aunque venga con otro número.
   const porElDni = situacion.ficha ? null : await repo.personaPorDni(f.dni);
   const conocida = situacion.ficha || porElDni;
+  const base = { situacion, candidatura, porElDni, conocida };
 
   // ── Es de la plantilla de la otra sede (db/319) ──
   // No se le abre un proceso aquí: se avisa como «ya trabaja», con el porqué.
   const suya = situacion.caso === 'otra_sede'
     ? ((situacion.ficha && situacion.ficha.sede) || (sede === MADRID ? 'barcelona' : MADRID))
     : porElDni && (porElDni.sede || MADRID) !== sede ? (porElDni.sede || MADRID) : null;
-  if (conocida && suya) {
-    anota(f, 'ya_trabaja', `${conocida.quien} es de la plantilla de ${nombreSede(suya)}: no se le abre un proceso de ${nombreSede(sede)}`);
+  if (conocida && suya) return { ...base, que: 'ya_trabaja', otraSede: suya };
+
+  // ── Ya trabaja aquí ──
+  if (conocida && (conocida.empleoVigente || conocida.empleo_vigente)) return { ...base, que: 'ya_trabaja', otraSede: null };
+
+  // ── Ya tiene un proceso vivo ──
+  if (candidatura) return { ...base, que: 'ya_estaba', porque: 'proceso' };
+
+  // ── Esta misma cita ya se importó ── (el porqué, en `procesarFila`)
+  if (situacion.ficha && await repo.yaImportada(situacion.ficha.id, f.entrevista)) {
+    return { ...base, que: 'ya_estaba', porque: 'entrevista' };
+  }
+
+  // ── Le conocemos sin proceso abierto, o es nueva ──
+  return { ...base, que: conocida ? 'vuelve' : 'creada' };
+}
+
+/**
+ * UNA FILA de la tabla de la ETT (o un «Alta a mano», que es una fila escrita a
+ * mano): ya trabaja aquí, ya tiene proceso, ya se importó esa cita, vuelve, o es
+ * nueva. Lo decide `decidirFila`; aquí se hace. Lo que pasa lo apunta
+ * `anota(f, que, nota)`.
+ */
+async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede = MADRID }) {
+  const decision = await decidirFila(f, sede);
+  const { situacion, candidatura, porElDni, conocida } = decision;
+
+  // ── Es de la plantilla de la otra sede (db/319) ──
+  if (decision.que === 'ya_trabaja' && decision.otraSede) {
+    anota(f, 'ya_trabaja', `${conocida.quien} es de la plantilla de ${nombreSede(decision.otraSede)}: no se le abre un proceso de ${nombreSede(sede)}`);
     return;
   }
 
   // ── Ya trabaja aquí ──
   // Es el aviso que importa. La agencia lo manda como candidato nuevo y
   // resulta que es alguien de la plantilla. No se abre nada.
-  if (conocida && (conocida.empleoVigente || conocida.empleo_vigente)) {
+  if (decision.que === 'ya_trabaja') {
     anota(f, 'ya_trabaja',
       `${conocida.quien} ya tiene contrato abierto con nosotros` +
       (porElDni ? ` (le hemos reconocido por el DNI; su número aquí es ${porElDni.telefono || 'otro'})` : ''));
@@ -675,7 +723,7 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede 
   // No se abre otro, pero se aprovecha la fila: la agencia manda una versión
   // más completa a la semana siguiente, y repegar la tabla tiene que servir
   // para algo más que decir "ya estaba".
-  if (candidatura) {
+  if (decision.que === 'ya_estaba' && decision.porque === 'proceso') {
     // Aunque ya estuviera, se le ata a esta solicitud si no tenía ninguna:
     // así una tabla reenviada no deja filas huérfanas.
     await repo.atarASolicitud(candidatura.id, solicitud);
@@ -694,20 +742,18 @@ async function procesarFila(f, { solicitud, quien, turnoDe, zonaDe, anota, sede 
   // Se compara por la CITA: si vuelve a presentarse dentro de unos meses la
   // fecha será otra, y entonces sí son dos procesos distintos y las dos son
   // historia legítima. Sin cita no se puede distinguir, y ante la duda no se
-  // duplica.
-  if (situacion.ficha) {
-    if (await repo.yaImportada(situacion.ficha.id, f.entrevista)) {
-      const puestos = await rellenarHuecos(situacion.ficha.id, dePersona(f), quien);
-      const n = Object.keys(puestos).length;
-      anota(f, 'ya_estaba', 'Esta entrevista ya se importó' +
-        (n ? `. Se han rellenado ${n} dato(s) que faltaban.` : '.'));
-      return;
-    }
+  // duplica. (`decidirFila` ya lo miró con `yaImportada`.)
+  if (decision.que === 'ya_estaba') {
+    const puestos = await rellenarHuecos(situacion.ficha.id, dePersona(f), quien);
+    const n = Object.keys(puestos).length;
+    anota(f, 'ya_estaba', 'Esta entrevista ya se importó' +
+      (n ? `. Se han rellenado ${n} dato(s) que faltaban.` : '.'));
+    return;
   }
 
   // ── Le conocemos, pero no está en ningún proceso ──
   // Ya pasó por aquí antes. Se le abre uno nuevo sobre SU ficha, no otra.
-  const vuelve = Boolean(conocida);
+  const vuelve = decision.que === 'vuelve';
 
   const r = await abrir(porElDni ? porElDni.telefono || f.telefono : f.telefono, {
     nombre: f.nombre,
@@ -808,7 +854,14 @@ async function importarMatriz(texto, quien = {}, { solicitudId, referencia, reci
 // ¿Es un DNI o NIE de verdad (con su letra de control)? Vive en services/dni.js (01/12/2026: lo usa también el SMS).
 const { dniValido } = require('../../services/dni');
 
-async function altaAMano(datos = {}, quien = {}, sede = MADRID) {
+/**
+ * Lo que el «Alta a mano» exige, comprobado SIN TOCAR NADA (15/12/2026: lo usan
+ * `altaAMano` y los asistentes de IA, que lo comprueban antes de proponerlo).
+ * Pura. → la fila, como la leería de la tabla del correo; lanza con el texto de
+ * siempre si algo no vale.
+ */
+function comprobarAltaAMano(datos = {}) {
+  datos = datos || {};
   const t = k => String(datos[k] == null ? '' : datos[k]).trim();
   const falta = [];
   const nombre = t('nombre'), apellidos = t('apellidos');
@@ -835,8 +888,13 @@ async function altaAMano(datos = {}, quien = {}, sede = MADRID) {
   const anio = Number(nacimiento.slice(0, 4)), esteAnio = new Date().getFullYear();
   if (esteAnio - anio < 18 || esteAnio - anio > 80) throw new Error('Esa fecha de nacimiento no puede ser: revisa el año.');
 
-  const f = { nombre, apellidos, dni, telefono, correo, direccion: t('direccion'), cp, nacimiento,
+  return { nombre, apellidos, dni, telefono, correo, direccion: t('direccion'), cp, nacimiento,
     entrevista: null, jornada_ett: null, turno_ett: null, jornada: null, turno: null, zona: null, alta: null, noSePresento: false };
+}
+
+async function altaAMano(datos = {}, quien = {}, sede = MADRID) {
+  const f = comprobarAltaAMano(datos);
+  const { nombre, apellidos } = f;
   const { turnoDe, zonaDe } = await lectores(sede);
   const solicitud = await repo.abrirSolicitud(null, 'Alta a mano', quien.usuarioId, sede);
   let resultado = null;
@@ -890,9 +948,77 @@ async function conLibranza(datos) {
   return dias.length ? { ...datos, libranza: repo.diasDeLibranza(dias) } : datos;
 }
 
+// ── PARA LOS ASISTENTES DE IA (14/12/2026) ─────────────────────────────────
+// La IA PREPARA cada cambio sin tocar nada y solo lo hace cuando la persona lo
+// confirma (modules/IA, db/328). Para prepararlo bien tiene que poder mirar lo
+// mismo que miran `abrir` y `eliminar` antes de escribir. Aquí, solo lecturas.
+
+const isoLocal = v => (v instanceof Date
+  ? `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`
+  : String(v == null ? '' : v).trim());
+
+/**
+ * Lo que haría `abrir` con los datos de una persona que YA tiene ficha: qué
+ * campos rellenaría (los que tiene vacíos) y cuáles NO, porque la ficha ya dice
+ * otra cosa (no se pisan). Solo los NOMBRES de los campos: ningún valor sale de
+ * aquí. Y si ya tiene una cuenta bancaria guardada. Null si no existe la ficha.
+ */
+async function huecosQueRellena(conductorId, datos = {}) {
+  const actual = await repo.personaCruda(Number(conductorId));
+  if (!actual) return null;
+  const huecos = huecosDe(actual, datos || {});
+  const todo = { ...(datos || {}), ...despiezar(datos || {}) };
+  const distintos = Object.entries(todo)
+    .filter(([k, v]) => conductores.CAMPOS[k] && !(k in huecos) && v !== '' && v != null
+      && isoLocal(actual[k]).toLowerCase() !== String(v).trim().toLowerCase())
+    .map(([k]) => k);
+  return { huecos: Object.keys(huecos), distintos, tieneIban: !!actual.iban_cifrado };
+}
+
+/**
+ * Lo que `guardar` diría del CONTRATO antes de escribir nada: si la edición
+ * cambia el tipo de contrato que se deduce de la candidatura (canal o tipo de
+ * contrato) y la ficha tiene abierto uno del otro tipo. Es `contratoCoherente`
+ * con `corregir` en false, que nunca escribe: así lo que se avisa es lo que
+ * `guardar` pararía. → null si no choca, o { mensaje, contrato, alta, nuevo, puedeCorregir }.
+ */
+async function contratoQueChoca(id, datos = {}) {
+  const c = await repo.conductorDe(id);
+  if (!c) throw new Error('No existe esa candidatura');
+  const d = datos || {};
+  const deProceso = {};
+  if (d.canal !== undefined) deProceso.canal = d.canal;
+  if (d.tipo_contrato !== undefined) deProceso.tipo_contrato = d.tipo_contrato;
+  try {
+    await contratoCoherente(Number(id), c.conductor_id, deProceso, false, {}, c.sede);
+    return null;
+  } catch (e) {
+    if (!e.conflicto) throw e;
+    return { mensaje: e.message, ...e.conflicto };
+  }
+}
+
+/**
+ * De estas claves, las que son de la ficha de la persona y este rol NO puede
+ * escribir (Tráfico, solo lo operativo: la regla de Conductores, `camposDe`).
+ * `crearPersona` se las saltaría en silencio y `actualizar` lanzaría: quien
+ * prepara un cambio lo dice antes. Pura.
+ */
+function camposQueNoPuede(rol, claves = []) {
+  const puede = new Set(conductores.camposDe(rol));
+  return (claves || []).filter(k => conductores.CAMPOS[k] && !puede.has(k));
+}
+
 module.exports = {
   // Lo que coordina con Conductores y Documentos: vive aquí.
   catalogos, ficha, abrir, abrirContratada, guardar, pasarARRHH, importarMatriz, altaAMano, tramitarAlta, dniValido,
+  // Los asistentes de IA: lo que se mira antes de abrir o borrar, sin escribir.
+  huecosQueRellena, contratoQueChoca, camposQueNoPuede, decidirFila, comprobarAltaAMano,
+  sedeDeSolicitud: (...a) => repo.sedeDeSolicitud(...a),
+  personaPorDni: (...a) => repo.personaPorDni(...a),
+  vivaDeFicha: (...a) => repo.vivaDeFicha(...a),
+  paraEliminar: (...a) => repo.paraEliminar(...a),
+  exigeSede: (...a) => repo.exigeDb320(...a),
   porTelefono, contratadaEnOtraSede,
   sedeDe: (...a) => repo.sedeDe(...a),
   sedeDeDocumento: (...a) => repo.sedeDeDocumento(...a),

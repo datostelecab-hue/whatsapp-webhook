@@ -372,7 +372,48 @@ async function sincronizarDesdeBolt() {
   return { ...r, otrasSedes: sinEmpresa ? 0 : ajenas };
 }
 
+/**
+ * TODAS las cuentas de BOLT de Madrid, enlazadas o no, con su estado y su
+ * última actividad (15/12/2026, la IA del desarrollador: cuentas_bolt). De
+ * Madrid = de una empresa de Madrid, o sin empresa (vistas antes de db/174, que
+ * eran todas de Madrid). La última actividad es el último cambio de estado que
+ * trajo la ingesta (bolt_state_log, por su índice driver_uuid+ocurrido_at).
+ * Filtros: `estado` (el de BOLT: active, deactivated…), `enlazada` (true/false)
+ * y `buscar` (un trozo del nombre en BOLT). Sin uuid, teléfono ni correo.
+ * → { resumen: [{ estado, n }], cuentas: [...], total, padron }
+ */
+async function cuentasBolt({ estado = null, enlazada = null, buscar = null, limite = 50 } = {}) {
+  const [resumen, lista] = await Promise.all([
+    db.consulta(
+      `SELECT ce.estado_externo AS estado, count(*)::int AS n,
+              to_char(max(ce.visto_at) AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS padron
+         FROM conductor_externo ce
+         LEFT JOIN flota f ON f.company_id = ce.bolt_company_id
+        WHERE ce.sistema = 'bolt' AND COALESCE(f.sede, 'madrid') = 'madrid'
+        GROUP BY 1 ORDER BY 2 DESC`),
+    db.consulta(
+      `SELECT ce.id AS cuenta_id, ce.externo_nombre AS nombre_bolt, ce.estado_externo AS estado,
+              ce.conductor_id, NULLIF(btrim(COALESCE(k.nombre, '') || ' ' || COALESCE(k.apellidos, '')), '') AS ficha_nombre,
+              to_char(u.ultimo AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS ultima_actividad,
+              to_char(ce.visto_at AT TIME ZONE 'Europe/Madrid', 'YYYY-MM-DD HH24:MI') AS visto,
+              count(*) OVER ()::int AS total
+         FROM conductor_externo ce
+         LEFT JOIN flota f ON f.company_id = ce.bolt_company_id
+         LEFT JOIN conductor k ON k.id = ce.conductor_id
+         LEFT JOIN LATERAL (SELECT max(b.ocurrido_at) AS ultimo FROM bolt_state_log b WHERE b.driver_uuid = ce.externo_id) u ON true
+        WHERE ce.sistema = 'bolt' AND COALESCE(f.sede, 'madrid') = 'madrid'
+          AND ($1::text IS NULL OR ce.estado_externo = $1)
+          AND ($2::boolean IS NULL OR (ce.conductor_id IS NOT NULL) = $2)
+          AND ($3::text IS NULL OR unaccent(lower(ce.externo_nombre)) LIKE '%' || unaccent(lower($3)) || '%')
+        ORDER BY u.ultimo DESC NULLS LAST, ce.externo_nombre
+        LIMIT $4`,
+      [estado, enlazada, buscar ? String(buscar).trim() : null, limite]),
+  ]);
+  return { resumen: resumen.rows, cuentas: lista.rows, total: lista.rows.length ? lista.rows[0].total : 0 };
+}
+
 module.exports = {
   sincronizar, sincronizarDesdeBolt, libres, pendientes, sugerencias, autoEnlazar, altaEnBolt,
   enlazar, desenlazar, estado,
+  cuentasBolt,
 };

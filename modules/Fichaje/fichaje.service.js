@@ -377,7 +377,25 @@ async function quienAprueba() {
  *
  * El id de la persona sale SIEMPRE de la sesión: cada uno corrige lo suyo.
  */
-async function pedirCorreccion(usuarioId, { fichajeId, entrada, salida, motivo } = {}) {
+async function pedirCorreccion(usuarioId, datos = {}) {
+  const { u, f, pEntrada, pSalida, m, cerrarAhora } = await comprobarCorreccion(usuarioId, datos);
+  const r = await repo.pedirCorreccion({
+    usuarioId, fichajeId: f ? f.id : null, nueva: !f,
+    entrada: pEntrada, salida: pSalida, motivo: m, cerrarAhora,
+  });
+  console.log(`✏️  [FICHAJE] ${u.email} pide ${f ? 'corregir la jornada ' + f.id : 'una jornada el ' + r.dia}` +
+    `${cerrarAhora ? ' (se cierra ya la que estaba abierta)' : ''}: ${m.slice(0, 80)}`);
+  return { correccion: { ...r, id: Number(r.id) }, cerrada: cerrarAhora };
+}
+
+/**
+ * LO QUE `pedirCorreccion` COMPRUEBA ANTES DE ESCRIBIR, SOLO LEYENDO (15/12/2026,
+ * los asistentes de IA: la IA prepara la petición y la persona la confirma). Es
+ * la MISMA comprobación —pedirCorreccion la llama—, no una copia: los mismos
+ * errores, en el mismo orden. → { u, f, pEntrada, pSalida, m, cerrarAhora }
+ * (`f` es la jornada que se corrige, o null si se pide una que no se fichó).
+ */
+async function comprobarCorreccion(usuarioId, { fichajeId, entrada, salida, motivo } = {}) {
   const u = await usuarios.buscarUsuarioPorId(usuarioId);
   if (!u || !u.fichaObligatorio) throw new Error('Tu cuenta no tiene el fichaje activado');
 
@@ -426,14 +444,7 @@ async function pedirCorreccion(usuarioId, { fichajeId, entrada, salida, motivo }
     throw new Error('Se pisa con tu jornada de ' + horaDe(pisa.entrada) + ' a ' +
       (pisa.salida ? horaDe(pisa.salida) : 'ahora') + ' del ' + diaCorto(diaDe(pisa.entrada)));
   }
-
-  const r = await repo.pedirCorreccion({
-    usuarioId, fichajeId: f ? f.id : null, nueva: !f,
-    entrada: pEntrada, salida: pSalida, motivo: m, cerrarAhora,
-  });
-  console.log(`✏️  [FICHAJE] ${u.email} pide ${f ? 'corregir la jornada ' + f.id : 'una jornada el ' + r.dia}` +
-    `${cerrarAhora ? ' (se cierra ya la que estaba abierta)' : ''}: ${m.slice(0, 80)}`);
-  return { correccion: { ...r, id: Number(r.id) }, cerrada: cerrarAhora };
+  return { u, f, pEntrada, pSalida, m, cerrarAhora };
 }
 
 /** Retira una petición propia que nadie ha resuelto. */
@@ -502,7 +513,23 @@ contadores.registrarFuente('fichaje', {
   },
 });
 
+// ── PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, los asistentes de IA) ───
+// La IA enseña lo que va a pasar antes de que la persona lo confirme. Solo leen.
+
+/** Una corrección que espera, con su jornada de ahora (la de correccionesPendientes), o null. */
+async function correccionPendiente(id) {
+  const n = Number(id);
+  if (!Number.isSafeInteger(n) || n <= 0) return null;
+  return (await correccionesPendientes()).filas.find(c => c.id === n) || null;
+}
+
+/** Las correcciones que ha pedido una persona y aún esperan, con su día y lo que pidió. */
+async function misCorreccionesPendientes(usuarioId) {
+  return (await correccionesPendientes()).filas.filter(c => c.usuarioId === Number(usuarioId));
+}
+
 module.exports = {
+  comprobarCorreccion, correccionPendiente, misCorreccionesPendientes,
   estado, entrar, salir, miSemana, parteDelDia, corregir, sinCerrar, losQueFichan,
   pendientes, aprobar, semanaDeTodos, comoTexto, hoyMadrid,
   tieneLlave, quienAprueba,

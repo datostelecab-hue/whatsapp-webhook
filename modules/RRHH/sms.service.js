@@ -282,23 +282,40 @@ async function desdeComunicado(comunicadoId, quien) {
 
 // ── Mandarlo ───────────────────────────────────────────────────────────────
 /**
- * MANDAR: se hace la foto de a quién va y sale, una petición por persona, en
- * segundo plano (`esperar` para las pruebas). Quien no tiene móvil queda con su
- * motivo y no gasta.
+ * LO QUE MENSATEK PIDE EN CADA ENVÍO: el servidor configurado y el teléfono, el
+ * CIF y el remitente de la empresa en Parámetros. Solo lee; lanza el error que
+ * se enseña. Lo usan `enviar` y, antes de escribir nada, los asistentes de IA
+ * (14/12/2026), para decir que no saldrá ANTES de que la persona lo confirme.
+ * → el emisor
  */
-async function enviar(id, quien = {}, { esperar = false } = {}) {
-  await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
+async function comprobarEmisor() {
   const enPruebas = require('../../services/modoPruebas').ACTIVO;
   if (!mensatek.configurado() && !enPruebas) throw error('Mensatek no está configurado en el servidor (faltan el usuario y el token de la API)', 409);
   const em = await emisor();
   // El remitente también (27/11/2026): vacío, Mensatek lo rechaza aunque la cuenta tenga uno por defecto.
   const faltan = [!em.telContacto ? 'el teléfono' : '', !em.cif ? 'el CIF' : '', em.remitente.length < 4 ? 'el remitente' : ''].filter(Boolean);
   if (faltan.length) throw error(`Falta ${faltan.join(' y ')} de la empresa en Parámetros (Mensatek lo pide en cada envío)`, 409);
-  // El documento, solo en PDF y uno solo: si no, no sale (antes salía el texto sin él, en silencio).
+  return em;
+}
+
+/** El documento del envío: solo en PDF y uno solo; si no, no sale (antes salía el texto sin él, en silencio). → los adjuntos */
+async function comprobarPdfs(id) {
   const docs = await adjuntos.delDueno(DUENO_PDF, id).catch(() => []);
   const noPdf = docs.filter(a => !esPdf(a));
   if (noPdf.length) throw error(`«${noPdf[0].nombre}» no es un PDF: quítalo y adjunta el documento en PDF. Solo se mandan PDF.`, 409);
   if (docs.length > 1) throw error(`Hay ${docs.length} PDF adjuntos y en el SMS va uno solo: deja solo el que tiene que llegar.`, 409);
+  return docs;
+}
+
+/**
+ * MANDAR: se hace la foto de a quién va y sale, una petición por persona, en
+ * segundo plano (`esperar` para las pruebas). Quien no tiene móvil queda con su
+ * motivo y no gasta.
+ */
+async function enviar(id, quien = {}, { esperar = false } = {}) {
+  await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
+  const em = await comprobarEmisor();
+  await comprobarPdfs(id);
   const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'sms', accion: 'cambio', motivo: 'SMS certificado enviado' }, async cli => {
     const e = await repo.porId(cli, id);
     if (!e) throw error('Ese envío no existe', 404);
@@ -471,6 +488,120 @@ async function expediente(conductorId) {
   return repo.expediente(conductorId);
 }
 
+// ── Para los asistentes de IA: comprobar sin escribir (14/12/2026) ─────────
+// La IA PREPARA un SMS y la persona lo confirma (modules/IA, etapa 2). Antes de
+// confirmar tiene que saber a quién va, cuántos no lo recibirán y si saldrá:
+// esto es lo que miran `crear` y `enviar` antes de escribir, con las MISMAS
+// reglas (limpiar, comprobarEmisor, comprobarPdfs, sinHuecos), sin tocar nada.
+
+/** El borrador tal como lo guardaría `crear` (lanza lo mismo si falta algo). */
+const validarBorrador = b => limpiar(b);
+
+/**
+ * A QUIÉN IRÍA: la misma foto que hace `enviar` (destinatariosDe), sin
+ * guardarla. → { total, sinMovil, sinDni, personas: [{ id, nombre, movil, dni }], noEstan }
+ * `movil` y `dni` son booleanos (si lo tiene): el número y el documento no salen.
+ */
+async function previa({ alcance, personas = null, mensaje = '' } = {}, quien = {}) {
+  await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
+  const van = await repo.destinatariosDe(null, { alcance, personas });
+  const estan = new Set(van.map(p => String(p.id)));
+  return {
+    total: van.length,
+    sinMovil: van.filter(p => !mensatek.movilDe(p.movil)).length,
+    sinDni: van.filter(p => !dniValido(p.dni)).length,
+    personas: van.map(p => ({ id: Number(p.id), nombre: p.nombre, movil: !!mensatek.movilDe(p.movil), dni: !!dniValido(p.dni) })),
+    noEstan: alcance === 'personas' ? [].concat(personas || []).map(String).filter(x => !estan.has(x)).map(Number) : [],
+    ejemplo: van[0] ? rellenar(mensaje, van[0]) : null,
+  };
+}
+
+/**
+ * ¿SALDRÍA ESTE BORRADOR? Lo que comprueba `enviar` antes y dentro de su
+ * transacción, sin escribir: la llave, Mensatek y la empresa, el PDF, que siga
+ * en borrador, sin huecos y que vaya a alguien. → { envio, previa, pdf }
+ */
+async function comprobarParaMandar(id, quien = {}) {
+  await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
+  await comprobarEmisor();
+  const docs = await comprobarPdfs(id);
+  const e = await repo.porId(null, id);
+  if (!e) throw error('Ese envío no existe', 404);
+  if (e.estado !== 'borrador') throw error('Ya se mandó (o está anulado)', 409);
+  sinHuecos(e.mensaje, 409);
+  const p = await previa({ alcance: e.alcance, personas: e.personas, mensaje: e.mensaje }, quien);
+  if (!p.total) throw error('No va a nadie', 409);
+  return { envio: publico(e), previa: p, pdf: docs[0] ? docs[0].nombre : null };
+}
+
+/** Lo que mira `anular` (15/12/2026). → el envío */
+async function comprobarAnular(id, quien = {}) {
+  await exigir(quien, CLAVE_ENVIAR);
+  const e = await repo.porId(null, id);
+  if (!e) throw error('Ese envío no existe', 404);
+  if (e.estado !== 'borrador') throw error('Solo se anula un borrador: uno mandado ya ha salido', 409);
+  return publico(e);
+}
+
+/**
+ * EL REQUERIMIENTO, RELLENO (15/12/2026): lo que hace la pantalla con «para
+ * qué» y «antes del» (public/assets/js/vistas/RRHH/sms.js, paraQue), para quien
+ * lo prepara sin ella (los asistentes de IA). `motivo` es la clave de uno de
+ * PLANTILLAS.requerimiento.motivos, u 'otro' con `otro` escrito; `fecha`,
+ * AAAA-MM-DD, hoy o después. Mismas reglas y mismos textos. → { asunto, mensaje }
+ */
+function requerimiento({ motivo, otro, fecha } = {}) {
+  const base = PLANTILLAS.requerimiento;
+  const escrito = String(otro || '').trim().replace(/[.\s]+$/, '');
+  if (motivo === 'otro' && escrito.length < 5) throw error('Con «Otro», escribe para qué se le requiere.');
+  const m = base.motivos.find(x => x.clave === motivo);
+  if (!m && motivo !== 'otro') throw error('Elige para qué se le requiere');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(fecha || ''))) throw error('Pon la fecha límite.');
+  if (fecha < calendario.hoy()) throw error('La fecha límite ya ha pasado.');
+  const frase = m ? m.frase : escrito;
+  return {
+    mensaje: base.texto.replace('[para qué]', frase).replace('[fecha límite]', fecha.split('-').reverse().join('/')),
+    asunto: `Requerimiento: ${m ? m.etiqueta.toLowerCase() : escrito}`.slice(0, 160),
+  };
+}
+
+/**
+ * Lo que mira `borradorDesde` (una sanción, un finiquito o un comunicado), sin
+ * crear nada. → { ya: id del borrador que ya hay o null, personas: a cuántos iría,
+ * conductorId y nombre (sanción y finiquito), titulo (comunicado), plantilla }
+ */
+async function comprobarDesde({ origen, origenId, plantilla } = {}, quien = {}) {
+  await exigir(quien, CLAVE_ENVIAR, 'Mandar SMS certificados es de quien tiene la llave «SMS certificado · enviar»');
+  if (origen === 'comunicado') {
+    if (!/^\d+$/.test(String(origenId || ''))) throw error('No sé de qué comunicado es');
+    const m = await repo.comunicadoDe(origenId);
+    if (!m) throw error('Ese comunicado no existe', 404);
+    if (m.estado !== 'enviado') throw error('El comunicado aún no se ha mandado', 409);
+    const ya = await repo.borradorDe('comunicado', origenId);
+    if (ya) return { ya, personas: null, titulo: m.titulo, plantilla: 'comunicado' };
+    const faltan = await require('./comunicados.service').sinLeer(origenId);
+    if (!faltan.length) throw error('Ya lo han leído todos', 409);
+    return { ya: null, personas: faltan.length, titulo: m.titulo, plantilla: 'comunicado' };
+  }
+  if (!['sancion', 'finiquito'].includes(origen) || !/^\d+$/.test(String(origenId || ''))) throw error('No sé de qué es');
+  const c = await repo.conductorDe(origen, origenId);
+  if (!c) throw error('No existe', 404);
+  const ya = await repo.borradorDe(origen, origenId);
+  const p = PLANTILLAS[plantilla] && plantilla !== 'libre' ? plantilla : (origen === 'finiquito' ? 'finiquito' : 'sancion');
+  return { ya, personas: ya ? null : 1, conductorId: c.id, nombre: c.nombre, plantilla: p };
+}
+
+/**
+ * SUBIR EL PDF de un borrador, como la pantalla: por el almacén de adjuntos, con
+ * su permiso (la llave de enviar, solo en borrador) y su regla de solo PDF.
+ * `contenido` es un Buffer. → el adjunto
+ */
+async function adjuntarPdf(id, { nombre, mime, contenido } = {}, quien = {}) {
+  const { Readable } = require('stream');
+  return adjuntos.subir({ tipo: DUENO_PDF, duenoId: String(id), nombre, mime: mime || 'application/pdf', cuerpo: Readable.from(contenido),
+    quien: { id: quien.usuarioId, rol: quien.rol } });
+}
+
 // ── Registro ───────────────────────────────────────────────────────────────
 const quienDe = q => ({ usuarioId: q && (q.usuarioId || q.id), rol: q && q.rol });
 // SOLO PDF (01/12/2026, Camilo: «que sea obligatorio enviar solo PDFs»): Mensatek solo mete un PDF en el SMS, y un
@@ -524,4 +655,6 @@ module.exports = {
   _huecosDe: huecosDe,
   lista, ficha, personas, crear, editar, anular, enviar, borradorDesde, creditos, recibirReport, comprobar, receptorValido, expediente,
   rellenar, puede, PLANTILLAS, ESTADOS, CLAVE_VER, CLAVE_ENVIAR, DUENO_PDF, DUENO_CERT, _mandarYa: mandarYa,
+  comprobarEmisor, validarBorrador, previa, comprobarParaMandar, ALCANCES,
+  comprobarAnular, requerimiento, comprobarDesde, adjuntarPdf,
 };

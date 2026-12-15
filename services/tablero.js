@@ -843,6 +843,104 @@ async function gifABorrador(usuarioId, { gifId, borrador } = {}) {
   return { adjunto };
 }
 
+// ── PARA LOS ASISTENTES DE IA: comprobar sin escribir (15/12/2026, db/328) ──
+// La IA PREPARA un cambio del tablero y la persona lo confirma después
+// (modules/IA/herramientas/colaboracion_cambios.js). Al preparar, la base está
+// en solo lectura, así que no se puede «probar» la acción. Aquí se comprueba lo
+// MISMO que cada acción antes de escribir —la persona, el plazo, el motivo,
+// quién puede—, en el mismo orden y con los mismos mensajes, sin tocar nada. Al
+// confirmarse, la herramienta llama a la acción de siempre (crear, asignar,
+// mover…), que lo vuelve a comprobar todo dentro de su transacción: si algo
+// cambió entre medias, falla con su error. Las acciones no se tocan.
+const ACCIONES_PREVIA = ['crear', 'asignar', 'reasignar', 'plazo', 'mover', 'cerrar', 'anular', 'comentar', 'colaborador'];
+const MOTIVO_FALTA = {
+  reasignar: 'Di por qué se reasigna: queda en su historia',
+  plazo: 'Di por qué cambia el plazo: queda en su historia',
+  anular: 'Di por qué se anula: queda en su historia',
+};
+
+/**
+ * Lo que comprobaría `accion` (una de ACCIONES_PREVIA) sobre la tarjeta `id`
+ * con ese cuerpo (el mismo que recibe la acción), sin escribir. Lanza el mismo
+ * error que la acción. Si pasa:
+ *   → { tarjeta (como la ve quien mira; null al crear), titulo?, responsable?: { id, nombre },
+ *       plazo?: { plazoDias, venceEl }, persona?: { id, nombre }, vencida?, cierraEnSuOrigen?,
+ *       nada? (no cambiaría nada: moverla al estado que ya tiene, un colaborador que ya estaba o no estaba) }
+ */
+async function previa(usuarioId, accion, id = null, cuerpo = {}) {
+  if (!ACCIONES_PREVIA.includes(accion)) throw new Error(`previa: acción desconocida «${accion}»`);
+  const ctx = await contexto(usuarioId);
+  const b = cuerpo || {};
+  const persona = p => ({ id: Number(p.id), nombre: p.nombre });
+
+  if (accion === 'crear') {
+    const tit = texto(b.titulo, 200);
+    if (!tit) throw error('Ponle un título a la tarea');
+    const resp = await exigirPersona(b.responsableId);
+    const plazo = await plazoDe({ plazoDias: b.plazoDias, venceEl: b.venceEl });
+    return { tarjeta: null, titulo: tit, responsable: persona(resp), plazo,
+      conAprobacion: tipoDe('manual').aprobacion && !ctx.aprueba && resp.id !== ctx.id };
+  }
+
+  // Lo que cada acción mira ANTES de coger la tarjeta, en su orden.
+  const salida = {};
+  const m = texto(b.motivo, 2000);
+  if (MOTIVO_FALTA[accion] && m.length < 3) throw error(MOTIVO_FALTA[accion]);
+  if (accion === 'asignar') {
+    salida.responsable = persona(await exigirPersona(b.responsableId));
+    salida.plazo = await plazoDe({ plazoDias: b.plazoDias, venceEl: b.venceEl });
+  } else if (accion === 'reasignar') {
+    salida.responsable = persona(await exigirPersona(b.responsableId));
+  } else if (accion === 'plazo') {
+    salida.plazo = await plazoDe({ plazoDias: b.plazoDias, venceEl: b.venceEl });
+  } else if (accion === 'mover') {
+    if (!TRABAJANDO.includes(b.estado)) throw error('Se mueve a «Por hacer», «En curso» o «Bloqueada». Para acabarla, «Cerrar»');
+    if (b.estado === 'bloqueada' && m.length < 3) throw error('Di qué la bloquea: así quien reparte puede desbloquearla');
+  } else if (accion === 'comentar') {
+    if (!texto(b.texto, 4000)) throw error('Escribe el comentario o adjunta algo');
+  } else if (accion === 'colaborador') {
+    salida.persona = persona(await exigirPersona(b.usuarioId));
+  }
+
+  const t = entero(id) ? await repo.una(null, entero(id)) : null;
+  if (!t || !puedeVer(ctx, t)) throw error('Esa tarjeta no existe o no es de las que puedes ver', 404);
+  const p = permisos(ctx, t);
+  const tipo = tipoDe(t.tipo);
+  const estadoEn = () => ETIQUETA_ESTADO[t.estado].toLowerCase();
+
+  if (accion === 'asignar' && !p.asignar) {
+    throw error(t.estado === 'por_asignar' ? 'Solo quien reparte las tarjetas puede asignarla' : `Ya no está por asignar: está ${estadoEn()}`, 403);
+  }
+  if (accion === 'reasignar') {
+    if (!p.reasignar) throw error('Solo quien reparte las tarjetas puede reasignarla', 403);
+    if (t.responsable_id === salida.responsable.id) throw error('Ya la lleva esa persona');
+  }
+  if (accion === 'plazo' && !p.cambiarPlazo) throw error('Solo quien reparte las tarjetas puede cambiar el plazo', 403);
+  if (accion === 'mover') {
+    if (!p.mover) throw error('Solo quien la lleva, o quien reparte las tarjetas, puede moverla', 403);
+    if (t.estado === b.estado) salida.nada = true;
+  }
+  if (accion === 'cerrar') {
+    if (!tipo.cierreManual) throw error(`Una tarjeta de «${tipo.etiqueta}» no se cierra desde el tablero: se cierra sola al resolverla en su pantalla`, 409);
+    if (!p.cerrar) throw error('Solo quien la lleva, o quien reparte las tarjetas, puede cerrarla', 403);
+    if (texto(b.nota, 4000).length < 3) throw error('Di en qué quedó: queda en su historia');
+    const vencida = !!(t.vence_el && calendario.hoy() > t.vence_el);
+    if (vencida && texto(b.motivoDemora, 2000).length < 3) throw error(`Venció el ${t.vence_el}: di por qué se cierra tarde (motivo de demora)`);
+    salida.vencida = vencida;
+    salida.cierraEnSuOrigen = !!tipo.alCerrar;
+  }
+  if (accion === 'anular' && !p.anular) {
+    throw error('Solo quien reparte las tarjetas (o quien la pidió, mientras espera aprobación) puede anularla', 403);
+  }
+  if (accion === 'colaborador') {
+    if (!p.colaboradores) throw error('Solo quien la lleva, o quien reparte las tarjetas, decide quién colabora', 403);
+    const ya = (t.colaboradores || []).map(Number).includes(salida.persona.id);
+    if (ya === !b.quitar) salida.nada = true;
+  }
+  const cal = await calendario.de('madrid');
+  return { tarjeta: publica(ctx, t, await semaforoDe(t, cal, calendario.hoy())), ...salida };
+}
+
 module.exports = {
   grupoDe, GRUPOS,
   TRABAJANDO, ABIERTAS, FINALES, ETIQUETA_ESTADO,
@@ -850,6 +948,8 @@ module.exports = {
   cerrar, cerrarPorOrigen, asignarPorOrigen, anular, comentar, anularComentario, colaborador, avisar,
   buscarGifs, gifABorrador,
   personas: () => repo.personas(), quienSoy, carga,
+  // Para los asistentes de IA (solo lee: ver «PARA LOS ASISTENTES DE IA», arriba).
+  previa,
   // Para las pruebas:
   plazoDe, avisarVencidas, contexto, permisos,
 };

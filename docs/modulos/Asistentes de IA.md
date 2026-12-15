@@ -10,8 +10,8 @@ fecha: 2026-12-14
 
 Camilo, 14/12/2026: en la oficina varios van a empezar a usar Claude Code y Codex, y Telecab quiere su propio MCP *«para que la IA les ayude, por ejemplo, a crear fichas de nuevos empleados»*. Es un servidor MCP **dentro del propio ERP** (`POST /mcp`): cada persona conecta su programa con **su usuario del ERP**, y su IA puede **lo mismo que esa persona en pantalla, con sus llaves de /usuarios, y nada más**.
 
-> [!important] Etapa 1: solo lectura
-> En esta etapa la IA no puede cambiar nada. Lo que viene después lo decidió Camilo el 14/12/2026: *«que permita todas esas cosas si el usuario tiene los permisos, pero siempre preguntando antes de hacerlo»*. Nada queda prohibido por ser IA (bajas, despidos, aprobar, cerrar nóminas, Mapon…), pero **toda escritura** exigirá el permiso de su pantalla **y** una confirmación humana que el modelo no pueda dar por sí solo. Ver [[#La etapa 2]].
+> [!important] La IA hace cambios, pero solo los que la persona confirma (etapa 2, 15/12/2026, db/328)
+> Camilo: *«que permita todas esas cosas si el usuario tiene los permisos, pero siempre preguntando antes de hacerlo»* y *«todos los usuarios pueden hacer algo»*. Nada queda prohibido por ser IA: si la persona puede hacerlo en su pantalla, su IA puede **prepararlo**, y se hace cuando la persona lo **confirma**. Ver [[#Cómo cambia cosas la IA]].
 
 ## Cómo se conecta
 
@@ -44,7 +44,7 @@ Solo los de la **lista blanca** de `oauth.service.js` (`CLIENTES`): **Claude Cod
 
 La app de Claude (escritorio y web) y ChatGPT se conectan desde la nube: entrarán en la lista cuando se quiera, con la dirección pública de producción.
 
-## Las herramientas (etapa 1)
+## Las herramientas de leer (etapa 1)
 
 Cada herramienta lleva la **ruta de su pantalla**: la llave que exige es la que `permisos.claveDeRuta` da a esa ruta, con la misma regla que `controlAcceso` (salvo `/inicio`, que aquí no está siempre abierto). Una herramienta que la persona no puede usar **ni se le ofrece** al programa. Todas leen por el `.service` de su módulo, con una lista blanca de campos.
 
@@ -92,13 +92,40 @@ El detalle de cada familia (qué devuelve y qué no, sus avisos y su coste) est�
 - **Configuración** (`routes/configuracion.js`, `vistas/configuracion/asistentes.js`): la tarjeta «Asistentes de IA», solo para quien tiene `/ia` o acceso total. Cada uno ve y desconecta lo suyo; desconectar no pide la llave (a quien se la quitan, tiene que poder cerrar lo que dejó).
 - **Pruebas**: `test/ia-*.test.js` (oauth, mcp, solo-lectura, configuracion y una por familia de herramientas).
 
-## La etapa 2
+## Cómo cambia cosas la IA
 
-Escribir, con dos candados a la vez:
-1. **El permiso de escribir de su pantalla**: `claveDeRuta(ruta, 'POST')`, con la hija de escritura en los módulos partidos en mirar y tocar.
-2. **Una confirmación humana que el modelo no pueda dar**: la herramienta prepara la operación y devuelve un resumen, y se ejecuta solo cuando la persona lo confirma fuera del modelo (en el ERP, o con la elicitation del cliente cuando el servidor tenga sesión). Además, `_meta["anthropic/requiresUserInteraction"]: true` hace que Claude Code pregunte en cada llamada, también en modo automático; en Codex, `approval_mode = "prompt"` por herramienta.
-3. Dentro de la ejecución confirmada se levanta el `soloLectura`, y lo escrito va al libro firmado con la persona y el origen `ia · <herramienta>`.
+Toda herramienta que cambia algo va en **dos pasos** y nunca de un golpe:
 
+1. **Preparar.** La IA llama a la acción (`poner_vacaciones`, `crear_tarea`, `planificar_conductor`…). El ERP lo comprueba TODO con las reglas de su pantalla **sin tocar nada** (corre en solo lectura) y lo guarda en `ia_propuesta` con un **resumen** de una frase: «Poner de vacaciones a … del … al …: gasta 5 días y le quedan 7,3». Caduca a los 15 minutos.
+2. **Confirmar.** La persona dice que sí:
+   - **En Claude Code**, aprobando la llamada a `confirmar_cambio` con ese resumen exacto. La herramienta lleva `_meta["anthropic/requiresUserInteraction"]: true`: Claude Code pregunta SIEMPRE, también en modo automático o con todas las herramientas permitidas (comprobado el 15/12 con Claude Code de verdad: sin nadie que aprobara, «requires permission» y el cambio siguió pendiente). Si el resumen no es idéntico al guardado, no se hace.
+   - **En cualquier programa** (y es la única vía para Codex, porque en él no podemos garantizar que pregunte): pulsando «Confirmar» en **/ia/cambios** (entrada «Cambios de la IA» del menú, con su contador; aviso al móvil sin datos personales).
+
+Al confirmar se vuelve a mirar el permiso (se lo pueden haber quitado), se toma la propuesta de forma atómica (no se confirma dos veces) y se llama a la **misma función de servicio** que usa la pantalla. Queda en el libro de auditoría **firmado con la persona**, con el origen `ia · <herramienta>` y el motivo «Pedido a la IA (<programa>) y confirmado por la persona (chat|erp) · propuesta N», también cuando la pantalla firma a mano (`contexto.firmaDeLaIA`). Lo que hacía falta para ejecutarlo (`datos`) se borra al acabar.
+
+**Ficheros** (el DNI de un candidato, un parte, una factura): la IA no puede meter un fichero en la conversación, así que pide un **enlace de subida** de un solo uso (`pedir_enlace_subida`) y el programa lo sube desde el disco con `curl` (`PUT /ia/subida/<enlace>`, 15 MB, solo PDF y fotos comprobados por sus bytes). Se queda en `ia_fichero` hasta que un cambio confirmado lo usa; caduca a las 24 h.
+
+### Qué puede preparar (147 acciones, 15/12/2026)
+
+Cada familia explica en la cabecera de su fichero (`modules/IA/herramientas/*_cambios.js`) qué comprueba cada acción y qué efectos tiene fuera del ERP.
+
+| Familia | Acciones |
+|---|---|
+| Planificador (12) | planificar, quitar de una plaza, cubrir una ausencia, fijar el descanso, libranza excepcional, cambiar de coche, reservar y quitar reservas, quitar un relevo; Barcelona: planificar y libranza |
+| Selección (10) | crear candidato (Madrid y Barcelona) y guardar sus datos, subir sus documentos, generar la ficha de alta, dar de alta, cambiar de etapa, descartar, eliminar, alta a mano y tabla de la ETT |
+| RR. HH. de personas (27) | ausencias y situaciones, baja en la empresa y cancelarla, vacaciones de conductores (poner, cambiar, corregir, solapes, tickets, validar), J y −J (poner, anular, resolver), correcciones de fichaje (pedir, retirar, resolver), vacaciones y permisos de la oficina (pedir, retirar, resolver), teléfono, contacto y documentos del conductor |
+| RR. HH. documental (33) | firmas (aprobar, descartar, devolver, enviar, cerrar), carta de horas, SMS certificado, comunicados, sanciones, finiquitos, descuentos, Ticketera |
+| Flota (16) | puertas (abrir y cerrar), **soltar** el motor (nunca bloquearlo), cerrar un turno de coche, estado del coche, mantenimientos, revisión, odómetro, citas del taller, inventario, multas |
+| Colaboración (20) | tablero (crear, asignar, plazo, mover, comentar, cerrar, anular, colaboradores), chat interno, avisos, Control (No saldrá, llamadas, traza por Slack), WhatsApp (contestar en la ventana de 24 h; plantillas avisando de que las cobra Meta) |
+| Administración (29) | caja y recaudación (Madrid y Barcelona), remesas, conteo de caja, cierre de la nómina, variables, altas de la gestoría, usuarios y permisos (solo el gestor; nunca la cuenta del desarrollador), parámetros, puestos y funciones |
+
+Y de leer, para el desarrollador (`herramientas/desarrollo.js`, solo rol desarrollador): `estado_migraciones`, `libro_auditoria`, `cuentas_bolt` y **`consulta_sql`**: una sola sentencia SELECT/WITH, sin funciones peligrosas, en una transacción READ ONLY que se deshace siempre, con EXPLAIN previo y un coste máximo (`ia.sql_coste_max`, 2.000.000), 15 s de tope, una a la vez, 500 filas y las columnas de secretos ocultas.
+
+### Lo que hay que saber
+
+- Un usuario con **acceso total** ve también las acciones que su pantalla solo da con la fila de la llave (aprobar firmas, puertas, multas, contar la caja…): `preparar` las rechaza con el mensaje de la pantalla. Esconderlas pide un `quien.tieneLlave` con las filas reales.
+- El catálogo es grande: un desarrollador ve 209 herramientas (unos 60.000 tokens de descripciones). Claude Code las aplaza con su búsqueda de herramientas (las del núcleo llevan `anthropic/alwaysLoad`); Codex puede cargarlas todas.
+- `services/drive` no se frena con MODO_PRUEBAS: las pruebas que suben papeles lo sustituyen.
 ## Lo que queda
 
 - **Antes de producción**: saber qué plan usará la oficina (Claude Team o Enterprise, ChatGPT Business o Enterprise, o cuentas personales). Con cuentas personales los datos de los trabajadores no deberían salir.

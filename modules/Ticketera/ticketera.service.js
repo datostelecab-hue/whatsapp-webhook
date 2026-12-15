@@ -337,6 +337,19 @@ async function asignarA(id, { responsableId, nombre }, quien = {}) {
 async function cambiarEstado(id, { estado, resolucion }, quien = {}) {
   const antes = await repo.una(id);
   if (!antes) throw new Error('No existe ese ticket');
+  const e = await reglasDelEstado(antes, { estado, resolucion }, quien);
+  await repo.cambiarEstado(id, { estado, resolucion, cierra: e.cierra });
+  await repo.apuntar(id, { antes: antes.estado, despues: estado,
+    nota: resolucion || null, usuarioId: quien.usuarioId, quien: quien.nombre || '' });
+  return repo.una(id);
+}
+
+/**
+ * LO QUE TIENE QUE CUMPLIR UN CAMBIO DE ESTADO, antes de escribir nada. Lo usan
+ * `cambiarEstado` y, sin escribir, `comprobarEstado` (los asistentes de IA,
+ * 15/12/2026): las mismas reglas con los mismos mensajes. → el estado del catálogo
+ */
+async function reglasDelEstado(antes, { estado, resolucion }, quien = {}) {
   const { estados } = await repo.catalogos();
   const e = estados.find(x => x.codigo === estado);
   if (!e) throw new Error(`Estado desconocido: ${estado}`);
@@ -358,10 +371,7 @@ async function cambiarEstado(id, { estado, resolucion }, quien = {}) {
   if (e.cierra && !String(resolucion || '').trim() && !String(antes.resolucion || '').trim()) {
     throw new Error(`Para dejarlo en «${e.etiqueta}» hace falta decir en qué quedó`);
   }
-  await repo.cambiarEstado(id, { estado, resolucion, cierra: e.cierra });
-  await repo.apuntar(id, { antes: antes.estado, despues: estado,
-    nota: resolucion || null, usuarioId: quien.usuarioId, quien: quien.nombre || '' });
-  return repo.una(id);
+  return e;
 }
 
 async function observaciones(id, texto, quien = {}) {
@@ -526,6 +536,37 @@ async function anotarCambioDeVacaciones(ticketId, { nota, resolucion }, quien = 
 /** Si quien mira aprueba vacaciones, y quién lo hace: para la bandeja. */
 const vacacionesParaLaPantalla = usuarioId => aprobarVac.paraLaPantalla(usuarioId);
 
+// LOS DATOS DE SALUD Y DE NÓMINA (26/11/2026, plan de RR. HH., fase 0): los
+// tipos de ticket que solo ve y toca quien tiene su llave. Lo aplica
+// ticketera.controller (`ocultosDe`) en la bandeja, la ficha y cada acción, y los
+// asistentes de IA, con la misma lista. Aquí para que sea UNA.
+const SENSIBLES = Object.freeze([
+  Object.freeze({ clave: '/ticketera/salud', subtipos: Object.freeze(['BAJA_AUSENCIA']) }),
+  Object.freeze({ clave: '/ticketera/nomina', subtipos: Object.freeze(['INCIDENCIA_NOMINA', 'CAMBIO_CUENTA']) }),
+]);
+
+// ── Para los asistentes de IA (etapa 2, 15/12/2026) ────────────────────────
+// La IA cambia un ticket por su CÓDIGO (RH-…), que es lo que la gente lee en la
+// bandeja, y antes de confirmar tiene que saberse si se podrá: `comprobarEstado`
+// es lo que mira `cambiarEstado` (las mismas `reglasDelEstado`), sin escribir.
+/** Un ticket por su código, como lo da la ficha, o null. */
+async function porCodigo(codigo) {
+  const c = String(codigo || '').trim().toUpperCase().slice(0, 40);
+  return c ? repo.porCodigo(c) : null;
+}
+
+/** Lo que mira `cambiarEstado` antes de escribir. → { ticket, estado: { codigo, etiqueta, cierra } } */
+async function comprobarEstado(id, { estado, resolucion } = {}, quien = {}) {
+  const antes = await repo.una(id);
+  if (!antes) throw new Error('No existe ese ticket');
+  return { ticket: antes, estado: await reglasDelEstado(antes, { estado, resolucion }, quien) };
+}
+
+/** Los estados que puede tener un ticket (el catálogo de la bandeja). */
+async function estadosDelTicket() {
+  return (await repo.catalogos()).estados;
+}
+
 // LOS CONTADORES (A9): lo que cambia lo que está pendiente avisa, y las
 // pantallas vuelven a pedir sus números al momento (los cuadros de la barra y,
 // los de IT, la campana del desarrollador). Envuelto aquí, en lo que se
@@ -576,6 +617,7 @@ module.exports = {
   aplicar: avisaTras(aplicar, 'tickets', () => true, trasCambiarTicket),
   diagnostico,
   abiertosPorArea: repo.abiertosPorArea, pendientes, desdeCuando,
+  porCodigo, comprobarEstado, estadosDelTicket, SENSIBLES,
 };
 
 // El tipo de tarjeta «ticket» del tablero se registra al cargar la ticketera:

@@ -67,6 +67,8 @@ const PARES = [
   ['modules/Seleccion/vistas/seleccion.ejs', 'modules/Seleccion/seleccion.controller.js', '/seleccion'],
   ['modules/Seleccion/vistas/ett.ejs', 'modules/Seleccion/ett.controller.js', '/ett'],
   ['modules/IA/vistas/autorizar.ejs', 'modules/IA/autorizar.controller.js', '/ia'],
+  // Los cambios que prepara la IA (db/328): las URL van en el script de la pantalla.
+  ['public/assets/js/vistas/IA/cambios.js', 'modules/IA/cambios.controller.js', '/ia'],
 ];
 
 let fallos = 0;

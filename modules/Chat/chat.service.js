@@ -1030,6 +1030,128 @@ contadores.registrarFuente('chat', {
   },
 });
 
+// ── PARA LA IA: MIRAR Y COMPROBAR SIN ESCRIBIR (14/12/2026, db/328) ─────────
+// Los asistentes de IA (modules/IA, herramientas/colaboracion_cambios.js)
+// PREPARAN un mensaje y la persona lo confirma después. Al preparar, la base
+// está en solo lectura, y `contexto()` escribe: la primera vez mete a quien
+// llega en los canales públicos (asegurarPublicos, un INSERT). Por eso aquí se
+// comprueba lo MISMO que `enviar` y `directo` por un camino que solo lee. Al
+// confirmarse, la herramienta llama a `directo` y `enviar` de siempre, que lo
+// vuelven a comprobar todo: si algo cambió entre medias, falla con su error.
+
+/** Quien mira, si es de la oficina: lo que exige `contexto`, sin meterle en ningún canal. */
+async function deLaOficina(usuarioId) {
+  const id = entero(usuarioId);
+  if (!id) throw error('Sesión requerida', 401);
+  if (!await repo.esDeLaOficina(id)) throw error('El chat es de la oficina', 403);
+  return { id };
+}
+
+/** Sus canales y directos con lo que tienen sin leer, como `canales` pero sin escribir nada. */
+async function canalesParaLeer(usuarioId) {
+  const ctx = await deLaOficina(usuarioId);
+  const filas = await repo.canalesDe(ctx.id);
+  return filas.map(c => ({
+    id: Number(c.id), tipo: c.tipo, nombre: c.nombre, titulo: tituloDe(c, c.otros),
+    sinLeer: c.sin_leer, menciones: c.menciones, miembros: c.miembros, ultimoAt: c.ultimo_mensaje_at,
+  }));
+}
+
+/**
+ * Un mensaje comprobado SIN mandarlo: lo que `enviar` (y, para un directo,
+ * `directo`) exigiría. A dónde, una de tres:
+ *   · `canalId`, o `canalNombre` (como se escribe en Slack: «9-rrhh», con o sin #);
+ *   · `usuarios`: el directo con esas personas (el que ya hay, o uno nuevo);
+ *   · solo `padreId`: en el hilo de ese mensaje, en su canal.
+ * → { canal: { id, tipo, nombre, titulo } | null (directo nuevo), directoCon: [{ id, nombre }],
+ *     padre: { id, autor } | null, texto, menciones: { usuarios: [{ id, nombre }], todos } }
+ */
+async function prepararMensaje(usuarioId, { canalId = null, canalNombre = null, usuarios = null, padreId = null, texto: txt } = {}) {
+  const ctx = await deLaOficina(usuarioId);
+  const t = limpiarTexto(txt);
+  if (!t) throw error('Escribe el mensaje');
+  if (t.length > MAX_TEXTO) throw error(`Un mensaje no puede pasar de ${MAX_TEXTO} caracteres`);
+
+  let c = null;
+  let gente = null;   // quién estará dentro (para las menciones de un privado o un directo)
+  let directoCon = [];
+  if (usuarios && [].concat(usuarios).length) {
+    // Las reglas de `directo`.
+    const ids = [...new Set([ctx.id, ...[].concat(usuarios).map(entero).filter(Boolean)])].sort((a, b) => a - b);
+    if (ids.length < 2) throw error('Elige con quién');
+    if (ids.length > MAX_DIRECTO) throw error(`Un mensaje directo es de hasta ${MAX_DIRECTO} personas: para más, un canal`);
+    for (const u of ids) if (!await repo.esDeLaOficina(u)) throw error('Alguien de los elegidos no es de la oficina o está bloqueado');
+    directoCon = await Promise.all(ids.filter(u => u !== ctx.id).map(async u => ({ id: u, nombre: await nombre(u) })));
+    const ya = await repo.directoPorClave(null, ids.join(','));
+    if (ya) c = await repo.canal(null, Number(ya.id));
+    else gente = new Set(ids);
+  } else if (canalId || canalNombre) {
+    if (canalId) c = entero(canalId) ? await repo.canal(null, entero(canalId)) : null;
+    else {
+      const n = nombreDeCanal(canalNombre);
+      const ya = n ? await repo.canalPorNombre(null, n) : null;
+      c = ya ? await repo.canal(null, Number(ya.id)) : null;
+    }
+    if (!c) throw error(NO_ESTA, 404);
+  } else if (padreId) {
+    const p = entero(padreId) ? await repo.mensaje(null, entero(padreId)) : null;
+    if (!p) throw error('Ese mensaje no existe', 404);
+    c = await repo.canal(null, Number(p.canal_id));
+  } else {
+    throw error('Di dónde: un canal, las personas del mensaje directo o el mensaje al que se responde');
+  }
+
+  let padre = null;
+  if (c) {
+    const { canal, dentro } = await acceso(ctx, c.id);
+    c = canal;
+    if (cerrado(c)) throw error('Ese canal está cerrado: ya no se escribe en él', 409);
+    gente = new Set(await repo.idsMiembros(null, c.id));
+    // Escribir en un público del que salió le vuelve a meter (lo hace `enviar`).
+    if (!dentro) gente.add(ctx.id);
+    if (padreId) {
+      const p = entero(padreId) ? await repo.mensaje(null, entero(padreId)) : null;
+      if (!p || Number(p.canal_id) !== Number(c.id)) throw error('Ese hilo no es de este canal', 404);
+      const raiz = p.padre_id ? await repo.mensaje(null, Number(p.padre_id)) : p;
+      padre = { id: Number(raiz.id), autor: raiz.autor || nombreCorto(raiz.autor_externo) || 'Telecab' };
+    }
+  }
+  // Las menciones que contarán: las mismas que `mencionadosDe` (en un privado o un
+  // directo, solo quien está dentro), con su nombre para decírselo a la persona.
+  const men = await mencionadosDe(t, c || { tipo: 'directo' }, ctx.id, gente || new Set());
+  const conNombre = await Promise.all(men.usuarios.map(async u => ({ id: u, nombre: await nombre(u) })));
+  return {
+    canal: c ? { id: Number(c.id), tipo: c.tipo, nombre: c.nombre, titulo: tituloDe(c, directoCon.length ? directoCon : null) } : null,
+    directoCon, padre, texto: t, menciones: { usuarios: conNombre, todos: men.todos },
+  };
+}
+
+/** Un texto del chat para leerlo una persona: las menciones con su nombre (@Laura B., @canal). */
+async function textoLegible(texto) {
+  let t = String(texto || '');
+  const ids = [...new Set([...t.matchAll(/<@(\d{1,9})>/g)].map(m => Number(m[1])))];
+  for (const id of ids) t = t.split(`<@${id}>`).join(`@${await nombre(id)}`);
+  return t.replace(/<!canal>/g, '@canal');
+}
+
+/**
+ * Un mensaje que se va a CONVERTIR EN TAREA, comprobado sin escribir: lo que
+ * mira `convertirEnTarea` antes de crearla (que se ve, que no está anulado y que
+ * no es ya una tarea). El responsable y el plazo los comprueba el tablero
+ * (tablero.previa). → { id, canalId, donde, autor, texto (con los nombres) }
+ */
+async function prepararTarea(usuarioId, mensajeId) {
+  const ctx = await deLaOficina(usuarioId);
+  const m = entero(mensajeId) ? await repo.mensajeCrudo(null, entero(mensajeId)) : null;
+  if (!m) throw error('Ese mensaje no existe', 404);
+  const { canal: c } = await acceso(ctx, m.canal_id);
+  if (m.anulado_at) throw error('Ese mensaje está anulado', 409);
+  const ya = (await repo.tareasDe([Number(m.id)])).get(Number(m.id));
+  if (ya && ya.estado !== 'anulada') throw error('Ese mensaje ya es una tarea', 409);
+  const autor = m.autor_id ? await nombre(Number(m.autor_id)) : (nombreCorto(m.autor_externo) || 'Telecab');
+  return { id: Number(m.id), canalId: Number(c.id), donde: dondeDe(c), autor, texto: await textoLegible(m.texto) };
+}
+
 // ── Para las pruebas ───────────────────────────────────────────────────────
 /** Olvidar a quién ya se metió en los públicos. */
 const olvidar = () => asegurados.clear();
@@ -1045,4 +1167,6 @@ module.exports = {
   editar, anular, reaccionar, fijar, fijados, guardar, guardados, convertirEnTarea,
   nombreDeCanal, primerEnlace, EMOJIS, olvidar, usarVistaPrevia, esperarPendientes,
   avisoDelSistema, respuestaDelSistema, CANAL_AVISOS,
+  // Para los asistentes de IA (solo leen: ver «PARA LA IA», arriba).
+  canalesParaLeer, prepararMensaje, prepararTarea, textoLegible, MAX_TEXTO,
 };

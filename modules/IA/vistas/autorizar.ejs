@@ -3,7 +3,8 @@
   tarjeta de layout-auth, como el login, y funciona SIN JavaScript: es un
   formulario normal con dos botones. Lo que dice, en este orden, es lo que
   hace falta para decidir: qué programa pide entrar, con qué usuario, qué podrá
-  hacer, adónde vuelve y cómo se desconecta. Los datos van siempre escapados.
+  hacer (desde db/328, preparar cambios que solo se hacen si la persona los
+  confirma), adónde vuelve y cómo se desconecta. Los datos van siempre escapados.
 
   Los campos ocultos son los parámetros que trajo el programa, tal cual, y la
   firma (csrf) de esta pantalla para esta persona y esta sesión: el servidor
@@ -17,7 +18,7 @@
     <i class="fa-solid fa-plug" aria-hidden="true"></i>Conectar un asistente de IA
   </p>
   <h1><%= programa %> quiere entrar al ERP con tu usuario</h1>
-  <p class="bajada">Si lo permites, consultará el ERP en tu nombre. Revisa que todo cuadra.</p>
+  <p class="bajada">Si lo permites, consultará el ERP en tu nombre y podrá prepararte cambios. Revisa que todo cuadra.</p>
 
   <div class="flex items-center gap-3 mb-4 px-3 py-2.5 rounded-xl border border-telecab-border bg-telecab-card2/60">
     <span class="tc-avatar" aria-hidden="true"><%= persona.iniciales %></span>
@@ -33,8 +34,8 @@
       <span>Ver lo que tú ves en el ERP, con tus permisos.</span>
     </li>
     <li class="flex items-start gap-3">
-      <i class="fa-solid fa-lock w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
-      <span>En esta etapa no puede cambiar nada.</span>
+      <i class="fa-solid fa-user-check w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
+      <span>Puede preparar cambios que tú puedas hacer; ninguno se hace sin que lo confirmes.</span>
     </li>
     <li class="flex items-start gap-3">
       <i class="fa-solid <%= destino.local ? 'fa-laptop' : 'fa-globe' %> w-4 mt-0.5 shrink-0 text-center text-telecab-gold" aria-hidden="true"></i>
@@ -64,5 +65,5 @@
     <button type="submit" name="decision" value="permitir" class="btn-entrar">Permitir</button>
   </div>
 
-  <p class="nota">Cada consulta que haga queda apuntada a tu nombre.</p>
+  <p class="nota">Cada consulta y cada cambio que confirmes quedan apuntados a tu nombre.</p>
 </form>

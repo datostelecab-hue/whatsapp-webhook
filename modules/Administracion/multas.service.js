@@ -375,7 +375,31 @@ contadores.registrarFuente('multas', {
   },
 });
 
+// ── LO QUE HARÍA «SUBIR», SIN SUBIR NADA (15/12/2026) ───────────────────────
+// El asistente de IA (modules/IA/herramientas/flota_cambios.js) enseña la multa
+// ANTES de que la persona confirme subirla: si será urgente, hasta cuándo hay
+// para identificarla, si ya estaba subida y a quién propone el ERP. Las mismas
+// comprobaciones y los mismos cálculos que `crear`, sin escribir; al subirla,
+// `crear` los vuelve a hacer.
+async function previaAlta(datos = {}, quien = {}) {
+  await exigir(quien, CLAVE_GESTIONAR, 'Subir multas es de quien tiene la llave «Multas · gestionar»');
+  const d = leerDatos(datos);
+  const [p, cal, veh, ya] = await Promise.all([parametrosDe(), calendario.de('madrid'), repo.vehiculoDe(d.matricula),
+    repo.yaExiste(null, d.organismo, d.expediente)]);
+  if (ya) throw error('Esa multa ya está subida (mismo organismo y expediente)', 409);
+  const ahora = new Date();
+  const pl = plazos({ cal, hoy: calendario.hoy(ahora), ahora, limite: d.limite, p });
+  const sug = await sugerencia.sugerir(d.matricula, d.infraccionAt, { ventanaMin: p.cambioTurno });
+  return {
+    datos: d, urgente: pl.urgente, identificarAntes: pl.identificarAntes,
+    responderAntes: pl.responderAntes ? pl.responderAntes.toISOString() : null,
+    sinCoche: !veh, deBaja: !!(veh && veh.de_baja),
+    propuesto: sug.propuesto ? sug.propuesto.nombre : null, dudosa: !!sug.dudosa, motivo: sug.motivo || null,
+  };
+}
+
 module.exports = {
+  previaAlta,
   crear, atribuir, escalar, descarte, anular, recalcular, avisarPlazos, lista, ficha, personas, deConductor, puede,
   plazos, enPlazo, leerDatos, ESTADOS, RESULTADOS, CLAVE_VER, CLAVE_GESTIONAR, CLAVE_ESCALADO, T_IDENTIFICAR, T_ESCALADA, eur,
 };

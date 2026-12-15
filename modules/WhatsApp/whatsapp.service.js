@@ -404,7 +404,69 @@ async function telefonoDeConductor(conductorId) {
   try { return await chat.telefonoDeConductor(id); } catch (_) { return null; }
 }
 
+// ── PARA LOS ASISTENTES DE IA (14/12/2026, db/328) ──────────────────────────
+// La IA PREPARA un mensaje y la persona lo confirma después
+// (modules/IA/herramientas/colaboracion_cambios.js). Al preparar, la base está
+// en solo lectura: no se puede usar `abrir`, que da la conversación por leída.
+// Aquí se mira lo mismo que comprueban `enviar` y `enviarPlantilla`, sin
+// escribir ni mandar nada. Al confirmarse, la herramienta llama a `enviar` o a
+// `enviarPlantilla` de siempre, que lo vuelven a comprobar todo.
+
+/** Un error que la pantalla enseñaría tal cual (400). */
+const deNegocio = msg => Object.assign(new Error(msg), { status: 400 });
+
+/**
+ * El teléfono de una conversación: el que se da (con o sin el 34) o el vigente
+ * de la ficha del conductor. → dígitos con el prefijo, o lanza (400).
+ */
+async function telefonoPara({ telefono, conductorId } = {}) {
+  let tel = W.soloDigitos(telefono);
+  if (!tel && conductorId) tel = await telefonoDeConductor(conductorId);
+  if (!tel) throw deNegocio(conductorId ? 'Esa ficha no tiene ningún teléfono vigente.' : 'Falta el teléfono.');
+  return tel.length === 9 ? '34' + tel : tel;
+}
+
+/**
+ * UNA CONVERSACIÓN SIN ABRIRLA: la cabecera que pinta la pantalla (quién es, la
+ * ventana de 24 h, la pausa del bot, quién la lleva) y cuándo fue el último
+ * mensaje y de quién, sin darla por leída. Vale también para alguien que nunca
+ * ha escrito si se sabe quién es (para una plantilla).
+ */
+function conversacion({ telefono, conductorId } = {}) {
+  return conTablas(async () => {
+    const tel = await telefonoPara({ telefono, conductorId });
+    const c = await chat.chat(tel);
+    if (!c || (!c.existe && !c.nombre)) throw deNegocio('No hay ninguna conversación con ese teléfono.');
+    return cabecera(c);
+  });
+}
+
+/** El texto de la oficina, comprobado como al mandarlo: limpio, o lanza (400). */
+function comprobarTexto(texto) {
+  try { return W.textoDeOficina(texto); } catch (e) { throw deNegocio(e.message); }
+}
+
+/**
+ * UNA PLANTILLA COMPROBADA SIN MANDARLA: la misma busca y las mismas reglas que
+ * `enviarPlantilla` (que exista en Meta, que se pueda mandar desde aquí, que
+ * cada variable tenga su valor y que el texto quepa). → { nombre, idioma,
+ * categoria, valores, texto } con el texto tal como le llegará.
+ */
+async function comprobarPlantilla({ telefono, nombre, idioma, valores } = {}) {
+  const tel = W.soloDigitos(telefono);
+  const c = tel ? await chat.chat(tel) : null;
+  if (!c || (!c.existe && !c.nombre)) throw deNegocio('No hay ninguna conversación con ese teléfono.');
+  const p = (await plantillasDeMeta()).find(x => x.nombre === nombre && (!idioma || x.idioma === idioma));
+  if (!p) throw deNegocio('Esa plantilla no está en WhatsApp: elige una de la lista.');
+  if (!p.usable) throw deNegocio(`Esa plantilla no se puede mandar desde aquí: ${p.motivo}.`);
+  let v;
+  try { v = W.validarValores(p, valores || {}); } catch (e) { throw deNegocio(e.message); }
+  return { nombre: p.nombre, idioma: p.idioma, categoria: p.categoria, delSistema: p.delSistema || null,
+    valores: v, texto: W.rellenarPlantilla(p.cuerpo, v) };
+}
+
 module.exports = {
+  conversacion, telefonoPara, comprobarTexto, comprobarPlantilla,
   conversaciones, abrir, enviar, enviarVideo, bot, cabecera,
   bajarAdjunto, adjunto,
   plantillas, enviarPlantilla,

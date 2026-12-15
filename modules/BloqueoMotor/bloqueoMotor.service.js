@@ -308,4 +308,81 @@ async function cerrarTurno({ matricula, dia, hora, motivo } = {}, quien = {}) {
   return fichaje.cerrarDesdeOficina({ matricula: normMat(matricula), fin, motivo }, quien);
 }
 
-module.exports = { lista, ficha, soltar, cerrarTurno, instanteMadrid, ESTADOS, lineaDeTiempo, porQueFuera };
+// ── LO QUE SE MIRA ANTES DE TOCAR NADA (15/12/2026) ─────────────────────────
+// El asistente de IA (modules/IA/herramientas/flota_cambios.js) prepara «soltar»
+// y «cerrar el turno» y se los enseña a la persona ANTES de que los confirme.
+// Para eso hace falta comprobar lo mismo que `soltar` y `cerrarTurno` sin
+// escribir y SIN PREGUNTAR A MAPON: estas tres solo leen la base (el libro del
+// ciclo y los turnos). Lo que solo sabe Mapon —el relé de ahora, si tiene equipo—
+// lo comprueba `fichaje` al hacerlo, como siempre.
+
+const enSegundos = v => (v ? Math.floor(Number(v)) : 0);
+
+/**
+ * El ciclo de un coche según el LIBRO, sin Mapon: quién lo tiene en turno ahora,
+ * la última orden de motor y lo último que ha pasado. → { matricula, ajena,
+ * turno: { id, nombre, tipo, inicio, relevo } | null, ultimaOrden, historia }
+ */
+async function cicloGuardado(matricula) {
+  const m = normMat(matricula);
+  if (!m) throw new Error('Falta la matrícula');
+  const [ajena, abiertos, h] = await Promise.all([
+    otraSede.sedeAjena({ matricula: m }), repo.abiertos(), repo.historiaDelCoche(m, 10),
+  ]);
+  const t = abiertos.find(x => normMat(x.matricula) === m) || null;
+  const o = (h.ordenes || [])[0] || null;
+  return {
+    matricula: m,
+    ajena: ajena || null,
+    turno: t ? { id: t.id, nombre: t.nombre, tipo: t.tipo, inicio: iso(t.inicio), relevo: t.relevo ? iso(t.relevo) : null } : null,
+    turnosAbiertos: abiertos.filter(x => normMat(x.matricula) === m).length,
+    ultimaOrden: o ? {
+      accion: o.accion, hecho: !!o.hecho, cuando: o.cuando,
+      quien: o.deTrafico ? (o.usuario || 'Tráfico') : 'el conductor', motivo: o.motivo || '',
+    } : null,
+    historia: lineaDeTiempo(h).slice(0, 5),
+  };
+}
+
+/** Lo que `soltar` exige antes de llamar a Mapon: el motivo, quién y que el coche no sea de otra sede. */
+async function comprobarSoltar({ matricula, motivo } = {}, quien = {}) {
+  if (!normMat(matricula)) throw new Error('Falta la matrícula');
+  if (!String(motivo || '').trim()) throw new Error('Di por qué se suelta el motor: queda escrito');
+  if (!quien.usuarioId) throw new Error('No sé quién eres: vuelve a entrar en el ERP y repite');
+  const c = await cicloGuardado(matricula);
+  if (c.ajena) throw new Error(`El ${c.matricula} es de ${otraSede.nombreSede(c.ajena)}: su motor no se toca desde aquí. Si hace falta, desde Mapon.`);
+  return c;
+}
+
+/**
+ * Lo que `cerrarTurno` (fichaje.cerrarDesdeOficina) exige, comprobado sin
+ * cerrar nada: el motivo, quién, UN turno abierto en ese coche y una hora de
+ * entrega que no sea futura, ni antes de que empezara, ni antes de su «Entregar
+ * coche». Las mismas reglas y los mismos textos; al hacerlo se vuelven a mirar.
+ * → { turno: { id, nombre, tipo, inicio, relevo }, fin (ISO), matricula }
+ */
+async function comprobarCierre({ matricula, dia, hora, motivo } = {}, quien = {}) {
+  if (!normMat(matricula)) throw new Error('Falta la matrícula');
+  const fin = instanteMadrid(dia, hora);
+  if (fin == null) throw new Error('Pon el día y la hora de la entrega (por ejemplo 05:24)');
+  if (!String(motivo || '').trim()) throw new Error('Di por qué se cierra: queda escrito');
+  if (!quien.usuarioId) throw new Error('No sé quién eres: vuelve a entrar en el ERP y repite');
+  const m = normMat(matricula);
+  const abiertos = (await repo.abiertos()).filter(x => normMat(x.matricula) === m);
+  if (!abiertos.length) throw new Error(`Nadie tiene un turno abierto en el ${m}`);
+  if (abiertos.length > 1) throw new Error(`Hay ${abiertos.length} turnos abiertos en el ${m} (${abiertos.map(x => x.nombre).join(', ')}): avisa a desarrollo`);
+  const t = abiertos[0];
+  if (fin > Math.floor(Date.now() / 1000) + 60) throw new Error('La hora de la entrega no puede ser en el futuro');
+  if (fin <= enSegundos(t.inicio)) throw new Error(`Su turno empezó el ${fichaje.horaES(t.inicio)}: la entrega tiene que ser después`);
+  if (t.relevo && fin < enSegundos(t.relevo)) throw new Error(`Pulsó «Entregar coche» el ${fichaje.horaES(t.relevo)}: la entrega no puede ser antes`);
+  return {
+    matricula: t.matricula || m,
+    turno: { id: t.id, nombre: t.nombre, tipo: t.tipo, inicio: iso(t.inicio), relevo: t.relevo ? iso(t.relevo) : null },
+    fin: iso(fin),
+  };
+}
+
+module.exports = {
+  lista, ficha, soltar, cerrarTurno, instanteMadrid, ESTADOS, lineaDeTiempo, porQueFuera,
+  cicloGuardado, comprobarSoltar, comprobarCierre,
+};

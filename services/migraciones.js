@@ -52,10 +52,21 @@ async function asegurarRegistro() {
     )`);
 }
 
-/** Qué hay aplicado y qué falta, sin tocar nada. */
-async function estado() {
+/**
+ * Qué hay aplicado y qué falta, sin tocar nada.
+ *
+ * `soloLeer` (15/12/2026, la IA del desarrollador: estado_migraciones): sin el
+ * CREATE TABLE IF NOT EXISTS del registro, que la guarda de solo lectura
+ * (services/soloLectura.js) no deja pasar. Si el registro no existe, todo está
+ * pendiente (`sinRegistro`). Sin la opción, como siempre.
+ */
+async function estado({ soloLeer = false } = {}) {
   if (!db.HAY_BD) return { configurada: false, pendientes: [], aplicadas: [] };
-  await asegurarRegistro();
+  if (!soloLeer) await asegurarRegistro();
+  else if (!(await db.consulta(`SELECT to_regclass('_migracion') IS NOT NULL AS hay`)).rows[0].hay) {
+    const pendientes = ficheros().map(f => ({ fichero: f, huella: huella(fs.readFileSync(path.join(DIR, f), 'utf8')) }));
+    return { configurada: true, sinRegistro: true, aplicadas: [], pendientes, modificadas: [] };
+  }
   const previas = new Map((await db.consulta('SELECT * FROM _migracion')).rows.map(r => [r.fichero, r]));
   const aplicadas = [], pendientes = [], modificadas = [];
 

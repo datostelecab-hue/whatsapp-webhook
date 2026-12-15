@@ -12,7 +12,8 @@
 //      (Claude Code no lo arranca sin un 401). Los pases malos cuentan por IP;
 //   4. un Server y un transporte del SDK NUEVOS para esta petición (sin sesión y
 //      contestando en JSON), con el `quien` de la persona dentro. Lo demás
-//      —qué herramientas, permisos, ritmo, solo lectura— lo decide mcp.service.
+//      —qué herramientas, permisos, ritmo, solo lectura, los cambios que se
+//      preparan y se confirman— lo deciden mcp.service y propuestas.service.
 //
 // VA EN app.js ANTES DE cargarSesion, junto al de OAuth: /mcp se autentica SOLO
 // con el pase. Con la cookie detrás, un POST desde un navegador con la sesión
@@ -99,7 +100,9 @@ async function atenderMcp(req, res) {
     extra: { usuarioId: pase.usuario.id, conexionId: pase.conexion.id },
   };
 
-  const quien = await mcpService.quienDe(pase);
+  // Con la dirección del ERP: los cambios que prepare la IA llevan el enlace de
+  // /ia/cambios donde la persona los confirma.
+  const quien = await mcpService.quienDe(pase, { base });
   const servidor = mcpService.crearServidor(quien, pase.conexion);
   const transporte = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on('close', () => {

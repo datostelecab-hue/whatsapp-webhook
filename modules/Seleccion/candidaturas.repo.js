@@ -1063,10 +1063,12 @@ function mapearParaETT(filas) {
  * ni otra candidatura. Si la ficha ya existia antes (una restauracion), se
  * queda: no la creo este proceso y no le toca a este proceso borrarla.
  */
-async function eliminar(id, { usuarioId } = {}) {
-  return db.transaccion(async cli => {
-    const k = (await cli.query(
-      `SELECT k.conductor_id, k.estado,
+// Lo que hay que saber ANTES de borrar: si ha trabajado aquí y si le quedan
+// otras candidaturas. Una sola consulta para `eliminar` (dentro de su
+// transacción) y para `paraEliminar` (los asistentes de IA, que lo comprueban
+// antes de proponer el borrado): si fueran dos textos, un día dirían cosas
+// distintas.
+const SQL_PARA_ELIMINAR = `SELECT k.conductor_id, k.estado,
               btrim(COALESCE(c.apellidos || ', ', '') || c.nombre) AS quien,
               -- Solo cuenta como "ha trabajado aquí" un empleo que YA EMPEZÓ. Un alta
               -- FUTURA (una prueba que se quedó ahí, sin arrancar) no cuenta: se puede
@@ -1080,7 +1082,16 @@ async function eliminar(id, { usuarioId } = {}) {
               (SELECT count(*)::int FROM candidatura o
                 WHERE o.conductor_id = k.conductor_id AND o.id <> k.id) AS otras
          FROM candidatura k JOIN conductor c ON c.id = k.conductor_id
-        WHERE k.id = $1`, [Number(id)])).rows[0];
+        WHERE k.id = $1`;
+
+/** Solo lee: lo que `eliminar` miraría (quién, si ha trabajado aquí, si tiene otras). Nada si no existe. */
+async function paraEliminar(id) {
+  return (await db.consulta(SQL_PARA_ELIMINAR, [Number(id)])).rows[0] || null;
+}
+
+async function eliminar(id, { usuarioId } = {}) {
+  return db.transaccion(async cli => {
+    const k = (await cli.query(SQL_PARA_ELIMINAR, [Number(id)])).rows[0];
     if (!k) throw new Error('No existe esa candidatura');
 
     if (k.empleos) {
@@ -1266,4 +1277,6 @@ module.exports = { diasDeLibranza,
   paraContratar, pactado, marcarDadoDeAlta, situacionBolt,
   personaPorDni, abrirSolicitud, atarASolicitud, yaImportada, completarDeMatriz,
   paraTramitar, tramitar,
+  // Los asistentes de IA (14/12/2026): lo que comprueba `eliminar`, sin borrar.
+  paraEliminar,
 };

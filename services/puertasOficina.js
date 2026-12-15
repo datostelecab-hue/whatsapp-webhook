@@ -31,10 +31,14 @@ async function puede(usuario) {
 }
 
 /**
- * LA ORDEN: abrir (`abrir: true`) o cerrar un coche por su matrícula.
- * → { ok, titulo, texto, lleva }
+ * LO QUE SE MIRA ANTES DE MANDAR NADA (15/12/2026): quién la pide, la matrícula,
+ * el coche y quién lo lleva vinculado ahora. Es el principio de `orden`, sacado
+ * aparte para que el asistente de IA (modules/IA/herramientas/flota_cambios.js)
+ * pueda enseñar la orden ANTES de que la persona la confirme. Solo lee la base:
+ * no habla con Mapon. Los mismos errores, en el mismo orden.
+ * → { vehiculo: { id, matricula }, lleva: turno | null, maponDisponible }
  */
-async function orden({ matricula, abrir } = {}, usuario = {}) {
+async function comprobar({ matricula, abrir } = {}, usuario = {}) {
   if (!await puede(usuario)) throw error('Abrir y cerrar coches es de quien tiene el permiso de puertas', 403);
   const m = norm(matricula);
   if (m.length < 5) throw error('Falta la matrícula');
@@ -43,7 +47,17 @@ async function orden({ matricula, abrir } = {}, usuario = {}) {
     `SELECT id, matricula FROM vehiculo WHERE matricula_norm = $1 AND baja_at IS NULL LIMIT 1`, [m])).rows[0];
   if (!v) throw error(`El ${m} no está en Vehículos (o está de baja)`, 404);
   // Quién lo lleva ahora mismo, para decirlo.
-  const lleva = await require('./fichaje').abiertoDeCoche(v.matricula, null).catch(() => null);
+  const fichaje = require('./fichaje');
+  const lleva = await fichaje.abiertoDeCoche(v.matricula, null).catch(() => null);
+  return { vehiculo: v, lleva, maponDisponible: fichaje.maponDisponible() };
+}
+
+/**
+ * LA ORDEN: abrir (`abrir: true`) o cerrar un coche por su matrícula.
+ * → { ok, titulo, texto, lleva }
+ */
+async function orden({ matricula, abrir } = {}, usuario = {}) {
+  const { vehiculo: v, lleva } = await comprobar({ matricula, abrir }, usuario);
   const nombre = [usuario.nombre, usuario.apellidos].filter(Boolean).join(' ').trim() || `Usuario ${usuario.id}`;
   const r = await puertas.ejecutar({
     telefono: `erp:${usuario.id}`, conductorId: null, nombre: `ERP · ${nombre}`.slice(0, 120),
@@ -60,4 +74,4 @@ async function orden({ matricula, abrir } = {}, usuario = {}) {
     texto: `${v.matricula}: ${puertas.textoFallo(r, abrir)}${quien}` };
 }
 
-module.exports = { orden, puede };
+module.exports = { orden, comprobar, puede };

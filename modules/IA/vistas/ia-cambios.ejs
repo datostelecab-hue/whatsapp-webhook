@@ -1,0 +1,35 @@
+<%#
+  LOS CAMBIOS DE LA IA (/ia/cambios, db/328). Lo que el asistente de IA de
+  quien mira (Claude Code, Codex…) ha PREPARADO con su usuario: arriba, lo que
+  espera su «sí» (Confirmar / Rechazar); abajo, cómo acabaron los últimos.
+  Nada se hace hasta que la persona lo confirma. Con /ia/cambios/<id> se abre
+  con ese cambio destacado (el enlace que da la IA y el del aviso al móvil).
+  El JavaScript, en /assets/js/vistas/IA/cambios.js.
+%>
+
+<div class="tc-pantalla max-w-4xl mx-auto space-y-5">
+  <div>
+    <h1 class="text-2xl font-bold text-telecab-text flex items-center gap-2">
+      <i class="fa-solid fa-robot text-telecab-gold" aria-hidden="true"></i> Cambios de la IA
+    </h1>
+    <p class="text-sm text-telecab-muted mt-1">
+      Lo que tu asistente de IA ha preparado con tu usuario. No se hace nada hasta que lo confirmas: aquí, o aprobándolo en el chat de Claude Code.
+      Cada cambio caduca a los <span id="ic-caduca">15</span> minutos y queda apuntado a tu nombre.
+    </p>
+  </div>
+
+  <section aria-labelledby="ic-t-pendientes" class="space-y-3">
+    <h2 id="ic-t-pendientes" class="text-sm font-semibold text-telecab-text flex items-center gap-2">
+      Por confirmar <span class="tc-contador" data-contador="ia.pendientes" hidden></span>
+    </h2>
+    <div id="ic-pendientes" aria-live="polite"><p class="text-xs text-telecab-muted">Cargando…</p></div>
+  </section>
+
+  <section aria-labelledby="ic-t-ultimos" class="space-y-3">
+    <h2 id="ic-t-ultimos" class="text-sm font-semibold text-telecab-text">Los últimos 30 días</h2>
+    <div id="ic-ultimos"></div>
+  </section>
+</div>
+
+<script type="application/json" id="datos-servidor"><%- json({ destacado: destacado || null }) %></script>
+<script src="<%= est('/assets/js/vistas/IA/cambios.js') %>"></script>

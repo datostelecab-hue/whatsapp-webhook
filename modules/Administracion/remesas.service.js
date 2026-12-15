@@ -487,8 +487,85 @@ async function importar({ base64, confirmar = false } = {}, ctx) {
   return { resumen, hecho: true };
 }
 
+// ── Comprobar sin escribir, y apuntar con el comprobante en bytes ──────────
+// (la IA, etapa 2, db/328). La IA PREPARA el cambio, se lo enseña a la persona y
+// solo se hace cuando ella lo confirma. Estas miran lo mismo que `crear`,
+// `cambiarEstado` y `anular` antes de escribir, con los mismos mensajes y sin
+// tocar nada; al confirmarse, la de verdad lo vuelve a mirar todo en fila.
+
+/** Una remesa como la enseña la lista (con el IBAN enmascarado), o 404. */
+async function una(id, ctx) {
+  const r = await repo.porId(null, id);
+  if (!r || r.anulado_at) throw error('Esa remesa no existe', 404);
+  const [aprueba, pendiente] = await Promise.all([puedeAprobar(ctx), pendientes()]);
+  return publica(r, { aprueba, pendiente });
+}
+
+/**
+ * Lo que `crear` exige, menos el comprobante (que se sube al confirmar). →
+ * { estado, etiqueta, importe (€), conductor (nombre), pendiente (lo que tiene
+ * por entregar), datos (normalizados, para `crearConComprobante`) }.
+ */
+async function comprobarAlta(d = {}, ctx) {
+  const aprueba = await puedeAprobar(ctx);
+  const pend = await pendientes();
+  let estado = 'pendiente_aprobacion';
+  if (aprueba) {
+    if (ESTADOS.some(e => e.codigo === d.estado)) estado = d.estado;
+    else estado = (pend.get(Number(d.conductorId)) || 0) > 0.005 ? 'efectivo_bolt' : 'pendiente_pago';
+  }
+  const o = await leerDatos(null, d);
+  const c = (await repo.conductores()).find(x => x.id === o.conductorId);
+  if (!c) throw error('Ese conductor no está en la plantilla', 404);
+  await exigirCuenta(null, estado, o.ibanCifrado, o.conductorId);
+  return { estado, etiqueta: ETIQUETA[estado], importe: o.importeCent / 100, conductor: c.nombre, pendiente: pend.get(o.conductorId) || 0, fecha: o.fecha, concepto: o.concepto };
+}
+
+/**
+ * APUNTAR CON EL COMPROBANTE EN BYTES: lo sube a un borrador de quien la apunta
+ * (como la pantalla, con el permiso de su dueño) y la apunta con él con `crear`.
+ * `fichero` = { nombre, mime, contenido: Buffer }.
+ */
+async function crearConComprobante(d = {}, { nombre, mime, contenido } = {}, ctx) {
+  const { Readable } = require('stream');
+  const borrador = `${Number(ctx.usuarioId)}-${crypto.randomBytes(8).toString('hex')}`;
+  await adjuntos.subir({ tipo: 'remesa_borrador', duenoId: borrador, nombre, mime, cuerpo: Readable.from(contenido),
+    quien: { id: ctx.usuarioId, usuarioId: ctx.usuarioId, rol: (ctx.usuario || {}).rol } });
+  return crear({ ...d, borrador }, ctx);
+}
+
+/** Lo que mira `cambiarEstado`. → { remesa (pública), antes, estado, dinero: 'baja' | 'vuelve' | null } */
+async function comprobarEstado(id, { estado } = {}, ctx) {
+  if (!ESTADOS.some(e => e.codigo === estado)) throw error('Ese estado no existe');
+  const aprueba = await puedeAprobar(ctx);
+  const r = await repo.porId(null, id);
+  if (!r || r.anulado_at) throw error('Esa remesa no existe', 404);
+  if (r.estado === estado) throw error(`Ya está «${ETIQUETA[estado]}»`, 409);
+  if (!r.comprobantes) throw error(`${SIN_COMPROBANTE}: en su ficha, «Comprobante de pago»`);
+  if ((r.estado === 'pendiente_aprobacion' || estado === 'pendiente_aprobacion') && !aprueba) {
+    throw error('Aprobar una remesa (o volverla a pendiente de aprobación) es de quien aprueba las remesas', 403);
+  }
+  if (estado === 'efectivo_bolt' && !r.conductor_id) throw error('Para pagarla con su efectivo, primero dile de qué conductor es');
+  await exigirCuenta(null, estado, r.iban_cifrado, r.conductor_id);
+  const dinero = estado === 'efectivo_bolt' ? 'baja' : r.movimiento_id ? 'vuelve' : null;
+  return { remesa: publica(r, { aprueba, pendiente: await pendientes() }), antes: r.estado, estado, dinero };
+}
+
+/** Lo que mira `anular`. → { remesa (pública), conMovimiento } */
+async function comprobarAnulacion(id, { motivo } = {}, ctx) {
+  const porque = txt(motivo, 500);
+  if (!porque || porque.length < 3) throw error('Di por qué se anula');
+  const aprueba = await puedeAprobar(ctx);
+  const r = await repo.porId(null, id);
+  if (!r || r.anulado_at) throw error('Esa remesa no existe o ya está anulada', 404);
+  const suya = r.creado_por === ctx.usuarioId && r.estado === 'pendiente_aprobacion';
+  if (!aprueba && !suya) throw error('La anula quien aprueba las remesas (o quien la apuntó, mientras espera aprobación)', 403);
+  return { remesa: publica(r, { aprueba, pendiente: await pendientes() }), conMovimiento: !!r.movimiento_id };
+}
+
 module.exports = {
   lista, conductores, iban, crear, editar, cambiarEstado, anular, importar, puedeAprobar, ESTADOS, CLAVE_APROBAR,
+  una, comprobarAlta, crearConComprobante, comprobarEstado, comprobarAnulacion,
   // Para las pruebas:
   _casarConductor: casarConductor, _estadoDelExcel: estadoDelExcel, _aCentimos: aCentimos, _ibanLimpio: ibanLimpio,
 };

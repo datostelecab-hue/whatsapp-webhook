@@ -21,9 +21,26 @@ const FAMILIAS = [
   'vehiculos',     // quién tenía el coche, la ficha de un coche
   'firmas_tablero', // envíos a firma, mis tareas
   'seleccion',     // candidatos y el embudo
+  // ── LAS QUE CAMBIAN COSAS (etapa 2, db/328). Cada cambio se PREPARA y solo se
+  // hace cuando la persona lo confirma (mcp.service + propuestas.service).
+  'cambios',                  // confirmar_cambio, cancelar_cambio, estado_cambio (el núcleo)
+  'subidas',                  // enlace para subir un fichero desde el disco
+  'desarrollo',               // migraciones, libro de auditoría, SQL de solo lectura (desarrollador)
+  'planificador_cambios',     // el cuadrante de Madrid y Barcelona, eventos, reservas
+  'seleccion_cambios',        // candidatos, etapas, entrevistas, ETT, documentos, ficha de alta
+  'rrhh_cambios',             // situaciones y ausencias, vacaciones, J y −J, fichaje, datos de contacto
+  'documentos_rrhh_cambios',  // firmas, comunicados, SMS, sanciones, finiquitos, descuentos, Ticketera
+  'flota_cambios',            // coches, taller, citas, inventario, multas, combustible, puertas y motor
+  'colaboracion_cambios',     // tablero, chat interno, avisos, Control, WhatsApp
+  'administracion_cambios',   // caja, recaudación, nóminas, gestoría, usuarios, parámetros
 ];
 
+// Las de LEER traen ejecutar(args, quien). Las que CAMBIAN algo (escribe: true)
+// traen preparar(args, quien), que lo comprueba todo sin tocar nada y devuelve
+// { resumen, detalle, datos }, y ejecutar(datos, quien), que lo hace cuando la
+// persona lo ha confirmado. Ver apoyo.js.
 const CAMPOS = ['nombre', 'titulo', 'descripcion', 'ruta', 'entrada', 'ejecutar'];
+const FAMILIAS_PROPIAS = ['cambios', 'subidas'];
 
 function cargar() {
   const todas = [];
@@ -45,6 +62,12 @@ function cargar() {
       }
       if (!h.entrada || h.entrada.type !== 'object') throw new Error(`La entrada de ${h.nombre} tiene que ser un objeto JSON Schema`);
       if (typeof h.ejecutar !== 'function') throw new Error(`La herramienta ${h.nombre} no tiene ejecutar()`);
+      if (h.escribe && typeof h.preparar !== 'function') throw new Error(`La herramienta ${h.nombre} cambia algo y no tiene preparar()`);
+      if (!h.escribe && h.preparar) throw new Error(`La herramienta ${h.nombre} tiene preparar() sin escribe: true`);
+      if (h.puedeUsar && typeof h.puedeUsar !== 'function') throw new Error(`puedeUsar de ${h.nombre} tiene que ser una función`);
+      // `propia`: la herramienta escribe SOLO en las tablas de la IA (propuestas,
+      // ficheros de subida) y por eso corre fuera del soloLectura. Solo el núcleo.
+      if (h.propia && !FAMILIAS_PROPIAS.includes(f)) throw new Error(`${h.nombre}: solo las familias del núcleo pueden ser «propia»`);
       vistos.add(h.nombre);
       todas.push({ coste: 'bajo', familia: f, ...h });
     }

@@ -502,7 +502,56 @@ const alContratarEnOtraSede = (conductorId, { alta } = {}, quien = {}) =>
  */
 const faltaPara = (conductorId, via) => require('./exigencia.repo').faltaPara(conductorId, via);
 
+// ── PARA LOS ASISTENTES DE IA (14/12/2026) ─────────────────────────────────
+// La IA prepara cada cambio de Selección sin tocar nada y solo lo hace cuando
+// la persona lo confirma (modules/IA/herramientas/seleccion_cambios.js, db/328).
+// Para comprobarlo TODO antes, como hacen `abrir`, `guardar`, `pasarARRHH` y
+// `eliminar` al escribir, necesita estas lecturas. Ninguna escribe; ninguna
+// cambia lo que hace la pantalla. Las reglas son las de siempre, por su puerta.
+
+/** ¿Conocemos a alguien con este DNI/NIE? (la misma consulta que la tabla de la ETT). */
+const personaPorDni = dni => cand.personaPorDni(dni);
+/** La candidatura viva de una ficha, si la tiene (solo puede haber una: uq_cand_viva). */
+const vivaDeFicha = conductorId => cand.vivaDeFicha(conductorId);
+/** Lo que `eliminar` miraría: quién es, si ha trabajado aquí y si tiene otras candidaturas. */
+const paraEliminar = id => cand.paraEliminar(id);
+/** Lo que `abrir` rellenaría de una ficha que ya existe (solo nombres de campos). */
+const huecosQueRellena = (conductorId, datos) => cand.huecosQueRellena(conductorId, datos);
+/** Barcelona necesita db/320: lo dice igual que lo diría al abrir. */
+const comprobarSede = sede => cand.exigeSede(sede);
+/** La jornada como la entiende Contratar («40x5», «40x4», «32»…) → { horas, dias }. Lanza si no vale. */
+const leerJornada = valor => require('../Conductores/jornada').parseJornada(valor);
+/** El DNI/NIE con su letra de control, normalizado; null si no lo es. */
+const dniValido = v => cand.dniValido(v);
+/** Si el servidor puede guardar un IBAN (va cifrado: sin clave, `guardar` se niega). */
+const cifradoListo = () => require('../../services/cripto').configurada();
+/** Las filas que se leerían de la tabla del correo de la ETT (puro: no abre nada). */
+const parsearMatriz = texto => cand.parsearMatriz(texto);
+/** Qué pasaría con una fila de la ETT (nueva, vuelve, ya estaba, ya trabaja), sin tocar nada. */
+const queSeHariaConLaFila = (f, sede = 'madrid') => cand.decidirFila(f, sede);
+/** Lo que exige el «Alta a mano», comprobado sin escribir (puro). → la fila. */
+const comprobarAltaAMano = datos => cand.comprobarAltaAMano(datos);
+/** Si guardar estos datos chocaría con el contrato abierto de la ficha (null si no). */
+const contratoQueChoca = (id, datos) => cand.contratoQueChoca(Number(id), datos || {});
+/** Los campos de la persona que este rol no puede escribir (Tráfico: solo lo operativo). */
+const camposQueNoPuede = (rol, claves) => cand.camposQueNoPuede(rol, claves);
+/** De qué sede es una tanda de la agencia (null si no existe). */
+const sedeDeSolicitud = id => cand.sedeDeSolicitud(id);
+
+/**
+ * No pasa, y por qué (lo que hace «No pasa» en la ETT, por la puerta de
+ * Selección): el MOTIVO del catálogo decide el estado —no presentarse no es no
+ * superar la entrevista— y se guarda su código para contarlo. Es la misma
+ * función que usa la pantalla de la ETT (`ett.descartar`).
+ */
+const descartar = (id, { motivoCodigo, detalle } = {}, quien = {}) =>
+  cand.descartar(Number(id), { motivoCodigo, detalle, ...quien });
+
 module.exports = {
+  // Los asistentes de IA: lecturas para comprobar un cambio antes de hacerlo.
+  personaPorDni, vivaDeFicha, paraEliminar, huecosQueRellena, comprobarSede, leerJornada, dniValido,
+  cifradoListo, parsearMatriz, queSeHariaConLaFila, comprobarAltaAMano, contratoQueChoca, camposQueNoPuede,
+  sedeDeSolicitud, descartar,
   DOCUMENTOS, faltaPara, faltaParaLaFicha, faltaParaFichaDeConductor, faltaParaFichaDeCandidatura,
   // Si un papel del catálogo es opcional en una sede (el de delitos sexuales en
   // Barcelona). La regla vive en exigencia.repo; se ofrece por aquí para que quien

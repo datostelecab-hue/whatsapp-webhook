@@ -333,4 +333,47 @@ async function lienzo({ periodo, base64, nombre } = {}, quien) {
   };
 }
 
-module.exports = { ORIGENES_CONCEPTO, ORIGENES_LINEA, catalogo, guardarConcepto, calcularDelErp, preparar, apuntar, anular, lista, ficha, personas, excel, lienzo };
+// ── Comprobar sin escribir (la IA, etapa 2, db/328) ────────────────────────
+// La IA PREPARA la línea, se la enseña a la persona y solo se apunta cuando ella
+// lo confirma. Lo que miran `apuntar` y `anular` antes de escribir, con los
+// mismos mensajes y sin tocar nada (el mes abierto incluido); al confirmarse, la
+// de verdad lo vuelve a mirar dentro de su transacción.
+
+/** Una línea a mano. → { periodo, mes, conductorId, persona, concepto: { codigo, nombre, tipo }, importe, motivo } */
+async function comprobarLinea(b = {}, quien) {
+  await exigir(quien, CLAVE_GESTIONAR);
+  await exigirTabla();
+  const periodo = String(b.periodo || '');
+  if (!esPeriodo(periodo)) throw error('Elige el mes');
+  const conductorId = Number(b.conductorId);
+  if (!Number.isInteger(conductorId) || conductorId <= 0) throw error('Elige a la persona');
+  const concepto = (await repo.conceptos()).find(c => c.codigo === String(b.concepto || ''));
+  if (!concepto) throw error('Elige el concepto');
+  if (!concepto.activo) throw error(`El concepto ${concepto.codigo} está desactivado en el catálogo`);
+  const importe = r2(Number(String(b.importe == null ? '' : b.importe).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')));
+  if (!Number.isFinite(importe) || importe === 0) throw error('El importe no puede ser cero');
+  if (Math.abs(importe) > 100000) throw error('¿Más de 100.000 €? Revisa la cifra');
+  const motivo = String(b.motivo || '').trim();
+  if (motivo.length < 3) throw error('Di por qué: es lo que verá quien revise la nómina');
+  await exigirAbierto(null, periodo);
+  // Las de la pantalla: de alta, o que se fueron hace poco (`personas`).
+  const p = (await personas(quien)).personas.find(x => Number(x.id) === conductorId);
+  if (!p) throw error('Esa persona no está de alta ni se fue hace poco: no se le apuntan variables');
+  return { periodo, mes: mesDe(periodo), conductorId, persona: p.nombre, concepto: { codigo: concepto.codigo, nombre: concepto.nombre, tipo: concepto.tipo },
+    importe, motivo };
+}
+
+/** Anular una línea a mano. → la línea (con su mes) */
+async function comprobarAnulacion(id, b = {}, quien) {
+  await exigir(quien, CLAVE_GESTIONAR);
+  await exigirTabla();
+  const l = await repo.porId(String(id));
+  if (!l) throw error('No existe esa línea', 404);
+  if (l.origen !== 'manual') throw error('Las líneas que salen del ERP no se anulan: se rehacen con «Preparar desde el ERP»');
+  if (String(b.motivo || '').trim().length < 3) throw error('Di por qué se anula');
+  await exigirAbierto(null, l.periodo);
+  return { ...l, mes: mesDe(l.periodo) };
+}
+
+module.exports = { ORIGENES_CONCEPTO, ORIGENES_LINEA, catalogo, guardarConcepto, calcularDelErp, preparar, apuntar, anular, lista, ficha, personas, excel, lienzo,
+  comprobarLinea, comprobarAnulacion };

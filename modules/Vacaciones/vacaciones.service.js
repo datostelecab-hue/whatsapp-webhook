@@ -779,7 +779,58 @@ async function paraDecidir(id, { desde, hasta } = {}, { hoy = hoyMadrid() } = {}
   };
 }
 
+// ── PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, los asistentes de IA) ───
+// La IA enseña lo que va a pasar y la persona lo confirma: estas SOLO LEEN y
+// lanzan los mismos errores que la función de escribir, en el mismo orden.
+
+/**
+ * «Cambiar unas vacaciones ya aprobadas», comprobado: que sean vacaciones suyas,
+ * solo a futuro (`validarCambio`), los dos días que libra, que cambie algo y lo
+ * que comprueba la puerta de Plantilla (la llave de aprobar y que no pise otra
+ * ausencia). → { antes: { desde, hasta, libra, ticket }, nuevas: { desde, hasta }, libra, cambiaMotivo }
+ */
+async function comprobarCambioVacaciones(conductorId, filaId, datos = {}, quien = {}, { hoy = hoyMadrid() } = {}) {
+  const t = await repo.tramo(conductorId, filaId);
+  if (!t || t.estado !== 'vacaciones') throw new Error('Esas vacaciones no existen (o no son de esta persona)');
+  const nuevas = validarCambio(t, datos, hoy);
+  const motivo = datos.motivo === undefined ? undefined : String(datos.motivo || '').trim();
+  const cambiaMotivo = motivo !== undefined && motivo !== (t.motivo || '');
+  const libra = datos.libraDias === undefined ? null : libranzas.dosDiasLibra(datos.libraDias);
+  if (libra) aFuturo.validarLibra(t, libra, hoy);
+  const cambiaLibra = !!libra && String(libra) !== String((t.libra_dias || []).map(Number).sort((a, b) => a - b));
+  if (nuevas.desde === t.desde && nuevas.hasta === t.hasta && !cambiaMotivo && !cambiaLibra) {
+    throw new Error('No has cambiado nada');
+  }
+  await plantilla.comprobarEdicionAusencia(Number(conductorId), Number(filaId), {
+    desde: nuevas.desde, hasta: nuevas.hasta, ...(cambiaMotivo ? { motivo } : {}), ...(cambiaLibra ? { libraDias: libra } : {}),
+  }, quien);
+  return {
+    antes: { desde: t.desde, hasta: t.hasta, libra: (t.libra_dias || []).map(Number), ticket: t.ticket_codigo || null },
+    nuevas, libra: cambiaLibra ? libra : null, cambiaMotivo,
+  };
+}
+
+/** Un tramo de vacaciones de una persona, sin su motivo (para contarlo), o null. */
+async function tramoDeVacaciones(conductorId, filaId) {
+  const t = await repo.tramo(conductorId, filaId);
+  if (!t || t.estado !== 'vacaciones') return null;
+  return { id: t.fila, desde: t.desde, hasta: t.hasta, libra: (t.libra_dias || []).map(Number), ticket: t.ticket_codigo || null };
+}
+
+/**
+ * Los días de vacaciones que pisó una baja médica (db/292) de una persona, o
+ * uno por su id: lo justo para decidir, sin la nota ni las fechas de la baja.
+ */
+async function solapesDe({ conductorId = null, id = null } = {}) {
+  const lista = await repo.solapes({ conductorId: conductorId ? Number(conductorId) : null });
+  return lista.filter(s => !id || String(s.id) === String(id)).map(s => ({
+    id: String(s.id), conductorId: String(s.conductor_id), nombre: s.nombre, estado: s.estado,
+    desde: s.desde, hasta: s.hasta, dias: Number(s.dias), ticket: s.ticket_codigo || null,
+  }));
+}
+
 module.exports = {
+  comprobarCambioVacaciones, tramoDeVacaciones, solapesDe,
   paraDecidir, resolverSolape,
   TASA, TOPE_MES, DESDE_HISTORICO, UMBRAL_LABORADO, UMBRAL_FESTIVO, FESTIVOS_PAGADOS_HASTA, NUCLEO_DESDE, ASUNTOS_PROPIOS, AP_POR_ANIO,
   lista, ficha, sinSaldoPorque, simular, libranzasSugeridas, sellarFestivos, cambiarVacaciones, corregirVacaciones,

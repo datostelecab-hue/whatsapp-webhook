@@ -654,6 +654,22 @@ const escribir = async fn => { try { return await fn(); } catch (e) { throw trad
  * cuadrante (personaCasilla). `rol: 'ct'` es un 400 que lo dice.
  */
 async function asignar(body = {}, usuarioId) {
+  const { mat, t, uuid, d, c } = await comprobarAsignar(body);
+  const r = await escribir(() => repo.asignar({ sede: SEDE, matricula: mat, turno: t, driverUuid: uuid || null, desde: d, usuarioId }));
+  olvidarPromediosSi(d);
+  console.log(`🗓️ [BARCELONA] ${mat} ${t === 'dia' ? 'día' : 'noche'} desde ${d}: ` +
+    `${c ? c.nombre : 'libre'}${r.movidaDe ? ` (viene de ${r.movidaDe})` : ''}${r.cambio ? '' : ' (sin cambios)'}`);
+  return { ...r, tablero: await tablero({ fecha: d }) };
+}
+
+/**
+ * LO QUE asignar COMPRUEBA ANTES DE ESCRIBIR, sin escribir nada (15/12/2026):
+ * aparte para que la IA prepare el cambio con las MISMAS reglas y lo enseñe
+ * antes de que la persona lo confirme. asignar la llama primero, así que la
+ * regla sigue en un solo sitio. Lanza los mismos avisos.
+ * → { mat, t, uuid, d, c } (c: la cuenta de BOLT, o null si se deja libre)
+ */
+async function comprobarAsignar(body = {}) {
   const mat = normMat(body.matricula);
   const t = String(body.turno || '');
   const rol = body.rol ? String(body.rol) : 'fijo';
@@ -687,12 +703,7 @@ async function asignar(body = {}, usuarioId) {
     const choques = P.choques(plan, { matricula: mat, turno: t, uuid, desde: d, hasta: hastaPrevista }, apartar, tope);
     if (choques.length) throw aviso(`${c.nombre || 'Esa persona'} ya lleva ${doblesTxt(choques, d)}: no puede llevar también el ${mat} esos días.`);
   }
-
-  const r = await escribir(() => repo.asignar({ sede: SEDE, matricula: mat, turno: t, driverUuid: uuid || null, desde: d, usuarioId }));
-  olvidarPromediosSi(d);
-  console.log(`🗓️ [BARCELONA] ${mat} ${t === 'dia' ? 'día' : 'noche'} desde ${d}: ` +
-    `${c ? c.nombre : 'libre'}${r.movidaDe ? ` (viene de ${r.movidaDe})` : ''}${r.cambio ? '' : ' (sin cambios)'}`);
-  return { ...r, tablero: await tablero({ fecha: d }) };
+  return { mat, t, uuid, d, c };
 }
 
 /**
@@ -744,6 +755,19 @@ function trasDescanso(plan, { matricula, turno, dias, desde }) {
  * de la casilla no puede acabar doblando (doblanLasCasillas).
  */
 async function fijarDescanso(body = {}, usuarioId) {
+  const { mat, t, d, dias } = await comprobarDescanso(body);
+  await escribir(() => repo.ponerDescanso({ sede: SEDE, matricula: mat, turno: t, dias, desde: d, usuarioId }));
+  olvidarPromediosSi(d);
+  console.log(`🗓️ [BARCELONA] ${mat} libranza ${nombreTurno(t)} desde ${d}: ${P.letras(dias) || 'no libra'}`);
+  return { dias, tablero: await tablero({ fecha: d }) };
+}
+
+/**
+ * LO QUE fijarDescanso COMPRUEBA ANTES DE ESCRIBIR, sin escribir nada
+ * (15/12/2026): aparte para que la IA prepare el cambio con las MISMAS reglas.
+ * fijarDescanso la llama primero. Lanza los mismos avisos. → { mat, t, d, dias }
+ */
+async function comprobarDescanso(body = {}) {
   const mat = normMat(body.matricula);
   const t = body.turno == null ? '' : String(body.turno);
   if (!t) throw aviso('La libranza es de cada fijo: elige la de día (sol) o la de noche (luna). El descanso común del coche ya no existe: el correturnos es del cuadrante.');
@@ -789,10 +813,7 @@ async function fijarDescanso(body = {}, usuarioId) {
       doblanLasCasillas({ plan: nuevo.plan, cuadranteId, numero, desde: d, tope, conductores, antes: 'Con esa libranza' });
     }
   }
-  await escribir(() => repo.ponerDescanso({ sede: SEDE, matricula: mat, turno: t, dias, desde: d, usuarioId }));
-  olvidarPromediosSi(d);
-  console.log(`🗓️ [BARCELONA] ${mat} libranza ${nombreTurno(t)} desde ${d}: ${P.letras(dias) || 'no libra'}`);
-  return { dias, tablero: await tablero({ fecha: d }) };
+  return { mat, t, d, dias };
 }
 
 // ── LAS ZONAS ───────────────────────────────────────────────────────────────
@@ -1169,6 +1190,53 @@ async function reporteSemanalExcel(q = {}) {
   return { bytes, nombre: `Horas semanales Barcelona ${d(datos.lunes)} a ${d(datos.domingo)}${datos.resumen.cerrada ? '' : ' (en curso)'}.xlsx` };
 }
 
+// ── PARA PREPARAR UN CAMBIO SIN HACERLO (15/12/2026, asistentes de IA) ──────
+// La IA prepara el cambio y la persona lo confirma antes de que se haga
+// (db/328). Las reglas son las de asignar y fijarDescanso (comprobarAsignar y
+// comprobarDescanso, arriba); esto solo lee lo que hace falta para nombrarlo.
+
+/**
+ * UNA PLAZA (matrícula + turno) un día: si el coche es de la sede, quién es su
+ * fijo ese día (la cuenta y su ficha, si la tiene), qué libra la plaza y el
+ * número de su cuadrante. Con `uuid`, además las plazas de fijo que esa cuenta
+ * tiene ese día en ese turno (las que deja si se la pone aquí: asignar la mueve).
+ * → { matricula, esDeLaSede, activo, cuadrante, fijo: { uuid, nombre, fichaId,
+ *   desde, hasta } | null, libra: [1..7], suyas: ['MATRÍCULA', …] }
+ */
+async function plazaDelDia({ matricula, turno, fecha, uuid } = {}) {
+  const mat = normMat(matricula);
+  const dia = esFecha(fecha) ? fecha : hoyMadrid();
+  const [coches, conductores, plan, est, fichas] = await Promise.all([
+    repo.coches(SEDE), repo.conductores(SEDE), repo.planEntre(SEDE, dia, dia), repo.estructura(SEDE), repo.fichasDeCuentas(SEDE),
+  ]);
+  const coche = coches.find(c => c.matricula === mat) || null;
+  const a = plan.asignaciones.find(x => x.matricula === mat && x.turno === turno && (x.rol || 'fijo') === 'fijo'
+    && x.desde <= dia && (!x.hasta || x.hasta >= dia));
+  const d = plan.descansos.find(x => x.matricula === mat && x.turno === turno && x.desde <= dia && (!x.hasta || x.hasta >= dia));
+  const reglas = P.crear(plan);
+  const q = est.cuadrantes.find(c => String(c.id) === String(reglas.cuadranteDe(mat, dia)));
+  return {
+    matricula: mat, esDeLaSede: !!coche, activo: coche ? cocheActivo(coche) : false,
+    cuadrante: q ? Number(q.numero) : null,
+    fijo: a && a.uuid ? {
+      uuid: a.uuid, nombre: ((conductores.find(c => c.uuid === a.uuid) || {}).nombre) || 'Cuenta de BOLT desconocida',
+      fichaId: fichas.get(a.uuid) || null, desde: a.desde, hasta: a.hasta || null,
+    } : null,
+    libra: d ? d.dias : [],
+    suyas: uuid ? plan.asignaciones.filter(x => x.uuid === uuid && x.turno === turno && (x.rol || 'fijo') === 'fijo'
+      && x.matricula !== mat && x.desde <= dia && (!x.hasta || x.hasta >= dia)).map(x => x.matricula) : [],
+  };
+}
+
+/** Las cuentas de BOLT de la sede que son de una ficha (db/319), con su nombre y si están activas. */
+async function cuentasDeLaFicha(conductorId) {
+  const [uuids, conductores] = await Promise.all([repo.cuentasDeFicha(SEDE, conductorId), repo.conductores(SEDE)]);
+  return uuids.map(u => {
+    const c = conductores.find(x => x.uuid === u);
+    return { uuid: u, nombre: c ? c.nombre : 'Cuenta de BOLT desconocida', activa: activa(c) };
+  });
+}
+
 module.exports = {
   SEDE, tablero, asignar, fijarDescanso, ctPorCoche,
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, borrarCuadrante, cocheEnCuadrante,
@@ -1176,4 +1244,6 @@ module.exports = {
   hoyMadrid, ratos, planParaHoras, cochesPlanificados, reporte, reporteExcel, cocheActivo, reporteSemanal, reporteSemanalExcel,
   // Para los asistentes de IA (modules/IA/herramientas/turnos.js): solo leen.
   cuadranteDelDia, turnosDe,
+  // Para preparar un cambio sin hacerlo (herramientas/planificador_cambios.js): solo leen.
+  comprobarAsignar, comprobarDescanso, plazaDelDia, cuentasDeLaFicha,
 };

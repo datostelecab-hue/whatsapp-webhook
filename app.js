@@ -63,12 +63,19 @@ const jsonGlobal = express.json({ limit: '2mb', verify: (req, _res, buf) => { re
 const SUBEN_ARCHIVOS = ['/documentos', '/soporte', '/plantilla/api/documento', '/facturas/api/pdf',
   '/inspecciones/api/importar', '/taller/api/citas/importar', '/combustible/api/importar',
   '/barcelona/mantenimientos/api/citas/importar', '/bitacora/caverel/api/importar',
-  '/chat/slack/api/exportacion', '/chat/slack/api/ficheros'];
+  '/chat/slack/api/exportacion', '/chat/slack/api/ficheros',
+  // Los ficheros que sube la IA (db/328): los bytes tal cual, con su express.raw
+  // de 15 MB (modules/IA/subidas.controller.js).
+  '/ia/subida/'];
 app.use((req, res, next) => {
   if (SUBEN_ARCHIVOS.some(p => req.path.startsWith(p))) return next();
   return jsonGlobal(req, res, next);
 });
-app.use(express.urlencoded({ extended: true }));
+// El de formularios tampoco con la subida de la IA: curl sin Content-Type manda
+// «x-www-form-urlencoded», y este parser se comería el fichero (o lo cortaría a
+// los 100 KB). Las demás rutas, como siempre.
+const formularios = express.urlencoded({ extended: true });
+app.use((req, res, next) => (req.path.startsWith('/ia/subida/') ? next() : formularios(req, res, next)));
 
 // Cabeceras de seguridad en todas las respuestas (anti-clickjacking, anti MIME-sniffing…).
 app.use((req, res, next) => {
@@ -328,6 +335,10 @@ app.use(require('./modules/Portal/portal.controller').porDominio);
 // `protegido`, que a una máquina le daría un 401 sin decirle adónde ir.
 // Los metadatos OAuth, el canje de pases y la revocación:
 app.use(require('./modules/IA/oauth.controller'));
+// La subida de un fichero para un cambio de la IA (db/328): PUT /ia/subida/<enlace>,
+// con el enlace de un solo uso como llave y sin cookie (por eso aquí y no detrás
+// de cargarSesion).
+app.use(require('./modules/IA/subidas.controller'));
 // El servidor MCP (POST /mcp, solo con su pase), y al lado lo que contesta en
 // JSON-RPC a un cuerpo que no es JSON (el parser global lo corta antes):
 const mcpIA = require('./modules/IA/mcp.controller');
@@ -382,6 +393,9 @@ app.use(sesion.cargarPermisos);
 // La pantalla de «Permitir» un asistente de IA (db/327): con sesión, la llave '/ia'
 // y la contraseña ya cambiada, que es lo que dan las tres de arriba.
 app.use('/ia', require('./modules/IA/autorizar.controller'));
+// Los cambios que prepara la IA de cada uno, para confirmarlos o rechazarlos
+// (db/328): con su sesión y la misma llave '/ia'. Cada uno, solo los suyos.
+app.use('/ia', require('./modules/IA/cambios.controller'));
 // Qué cuadros de tickets pinta la barra de arriba (los de las bandejas que puede
 // abrir). Después de los permisos, que es de donde sale.
 app.use(require('./modules/Ticketera/ticketera.controller').enLaBarra);

@@ -287,6 +287,79 @@ async function cargar(cli, id) {
   return a;
 }
 
+// ── Comprobar sin escribir (la IA, etapa 2, db/328) ────────────────────────
+// La IA PREPARA el conteo o la firma, se lo enseña a la persona y solo se hace
+// cuando ella lo confirma. Para enseñarlo hay que saber si saldría bien sin
+// tocar nada: estas dos repiten, en el mismo orden y con los mismos mensajes,
+// lo que miran `contar`, `firmar`, `testigo`, `validar` y `anular` antes de
+// escribir. Al confirmarse, la de verdad lo vuelve a mirar todo dentro de su
+// transacción (otro pudo contar entre medias).
+
+/**
+ * Lo que saldría de CONTAR ahora: lo contado, lo que dice el ERP, la diferencia
+ * y si hará falta testigo. → { tipo, etiqueta, fecha, contado, atesorado,
+ * recaudado, fondo, disponible, diferencia, requiereTestigo, desglose }
+ */
+async function comprobarConteo({ tipo = 'semanal', desglose } = {}, quien = {}) {
+  if (!TIPOS[tipo]) throw error('El conteo es del lunes o el arqueo mensual');
+  await exigir(quien, CLAVE_CONTAR, 'Contar la caja es de quien tiene la llave «Caja · contar»');
+  if (tipo === 'mensual') await exigir(quien, CLAVE_FIRMAR, 'El arqueo mensual lo hace quien firma la caja');
+  const { desglose: d, centimos } = contarDesglose(desglose);
+  const hoy = calendario.hoy();
+  if (await repo.yaContado(null, tipo, hoy)) throw error(`Hoy ya hay un ${TIPOS[tipo].toLowerCase()}: anúlalo si hay que repetirlo`, 409);
+  const c = await cifras();
+  const contado = r2(centimos / 100);
+  const desdeLunes = (await repo.ultimoSemanal(null)) || new Date(Date.now() - 7 * 86400000);
+  const requiereTestigo = tipo === 'semanal' && await repo.recibieron(null, await ids('caja_firma'), desdeLunes);
+  return { tipo, etiqueta: TIPOS[tipo], fecha: hoy, contado, atesorado: c.atesorado, recaudado: c.recaudado, fondo: c.fondo,
+    disponible: c.disponible, diferencia: r2(contado - c.atesorado), requiereTestigo, desglose: d };
+}
+
+/**
+ * Lo que comprueban FIRMAR, el TESTIGO, VALIDAR y ANULAR un conteo, sin
+ * escribir. `accion`: 'firmar' | 'testigo' | 'validar' | 'anular'; `datos`:
+ * { externo, motivo } según la acción. → { arqueo, quedara } (el estado en que
+ * quedaría: 'firmado', 'contado' si aún le falta algo, o 'anulado').
+ */
+async function comprobarCierre(accion, id, { externo, motivo } = {}, quien = {}) {
+  if (accion === 'firmar') {
+    await exigir(quien, CLAVE_FIRMAR, 'Firmar la caja es de quien tiene la llave «Caja · firmar»');
+    const a = await cargar(null, id);
+    if (a.tipo !== 'semanal') throw error('El arqueo mensual no se firma aquí: se registra su validación');
+    if (a.estado !== 'contado' || a.firmado_el) throw error('Este conteo ya está firmado o anulado', 409);
+    if (Number(a.contado_por) === Number(quien.usuarioId)) throw error('El conteo lo firma otra persona, no quien lo contó');
+    return { arqueo: a, quedara: completo({ ...a, firmado_el: 'ahora' }) ? 'firmado' : 'contado' };
+  }
+  if (accion === 'testigo') {
+    const pu = await puedes(quien);
+    const ext = texto(externo, 80);
+    if (ext && !pu.contar && !pu.firmar) throw error('Apuntar la firma de un testigo sin usuario es de quien cuenta o firma la caja', 403);
+    if (!ext && !pu.testigo) throw error('Firmar como testigo es de quien tiene la función «Testigo del arqueo de caja»', 403);
+    const a = await cargar(null, id);
+    if (a.tipo !== 'semanal' || !a.requiere_testigo) throw error('Este conteo no necesita testigo');
+    if (a.estado !== 'contado' || a.testigo) throw error('Este conteo ya tiene testigo, o está anulado', 409);
+    if (!ext && Number(a.contado_por) === Number(quien.usuarioId)) throw error('El testigo no puede ser quien contó');
+    return { arqueo: a, quedara: completo({ ...a, testigo: ext || 'firmado' }) ? 'firmado' : 'contado' };
+  }
+  if (accion === 'validar') {
+    await exigir(quien, CLAVE_FIRMAR, 'La validación del arqueo mensual la apunta quien firma la caja');
+    if (texto(externo, 80).length < 2) throw error('Di quién lo validó');
+    const a = await cargar(null, id);
+    if (a.tipo !== 'mensual') throw error('Solo se valida el arqueo mensual');
+    if (a.estado !== 'contado') throw error('Este arqueo ya está validado o anulado', 409);
+    return { arqueo: a, quedara: 'firmado' };
+  }
+  if (accion === 'anular') {
+    const pu = await puedes(quien);
+    if (!pu.contar && !pu.firmar) throw error('Anular un conteo es de quien cuenta o firma la caja', 403);
+    if (texto(motivo).length < 3) throw error('Di por qué se anula');
+    const a = await cargar(null, id);
+    if (a.estado === 'anulado') throw error('Ya está anulado', 409);
+    return { arqueo: a, quedara: 'anulado' };
+  }
+  throw error('Esa acción no existe en la caja');
+}
+
 // ── Las tarjetas del lunes y del mes ───────────────────────────────────────
 /** El lunes: la tarjeta de contar; el primer lunes del mes, además la del arqueo mensual. */
 async function abrirLunes({ cli, fecha }) {
@@ -349,5 +422,6 @@ contadores.registrarFuente('caja', {
 
 module.exports = {
   receptores, validarReceptor, comprobante, cifras, contar, firmar, testigo, validar, anular, abrirLunes, lista, ficha, puede,
+  comprobarConteo, comprobarCierre,
   contarDesglose, ESTADOS, TIPOS, CLAVE_VER, CLAVE_CONTAR, CLAVE_FIRMAR, T_CONTAR, T_FIRMAR, T_TESTIGO, T_INVESTIGAR, T_MENSUAL,
 };

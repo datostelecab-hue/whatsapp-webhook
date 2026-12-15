@@ -128,6 +128,12 @@ async function una(id) {
   return r.rows.length ? aFila(r.rows[0]) : null;
 }
 
+/** Un ticket por su código (RH-…): lo que la gente lee en la bandeja (asistentes de IA, 15/12/2026). */
+async function porCodigo(codigo) {
+  const r = await db.consulta(`SELECT ${CAMPOS} ${DE} WHERE t.codigo = $1 LIMIT 1`, [String(codigo)]);
+  return r.rows.length ? aFila(r.rows[0]) : null;
+}
+
 /**
  * LAS SOLICITUDES DE VACACIONES DE UNA PERSONA (módulo 2 del plan de RR. HH.,
  * 25/11/2026): las de los últimos 120 días, de la más nueva a la más vieja.
@@ -312,7 +318,7 @@ async function catalogos() {
 }
 
 module.exports = {
-  bandeja, pendientesDesde, una, abiertosPorArea, vacacionesDe, alta, altaInterna, mios, cambiarEstado, cambiarResolucion, asignar,
+  bandeja, pendientesDesde, una, porCodigo, abiertosPorArea, vacacionesDe, alta, altaInterna, mios, cambiarEstado, cambiarResolucion, asignar,
   guardarNotas, guardarAdjuntos,
   guardarObservaciones, enlazar, reclasificar, apuntar, historia, catalogos,
 };
