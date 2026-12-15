@@ -121,8 +121,22 @@ async function pedirPantalla(url, cambios = {}) {
   return { r, html: await r.text(), verificador, q };
 }
 
-const enviar = (url, ruta, datos) => fetch(url + ruta, { method: 'POST', redirect: 'manual',
+const enviarCrudo = (url, ruta, datos) => fetch(url + ruta, { method: 'POST', redirect: 'manual',
   headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(datos) });
+
+// Tras «Permitir» o «No permitir» el ERP ya no contesta con un 302 al programa,
+// sino con la página que vuelve sola (cabecera Refresh) y su enlace (15/12/2026,
+// el PC de William). Para las pruebas de siempre, esa respuesta se lee como el
+// 302 de antes: estado 302 y «location» = la dirección de la vuelta. La página
+// en sí la mira su propia prueba («la vuelta al programa…»).
+async function enviar(url, ruta, datos) {
+  const r = await enviarCrudo(url, ruta, datos);
+  const refresco = r.status === 200 ? r.headers.get('refresh') : null;
+  if (!refresco) return r;
+  const destino = refresco.replace(/^\s*\d+\s*;\s*url=/i, '');
+  return { status: 302, headers: { get: k => (String(k).toLowerCase() === 'location' ? destino : r.headers.get(k)) },
+    text: () => r.text(), json: () => r.json(), crudo: r };
+}
 
 async function canjear(url, datos) {
   const r = await enviar(url, '/oauth/token', datos);
@@ -667,5 +681,34 @@ test('el canje: programa desconocido → 401 invalid_client; grant_type raro →
     assert.equal(frenado.json.error, 'temporarily_unavailable');
     assert.ok(Number(frenado.r.headers.get('retry-after')) > 0);
     olvidarFallos();
+  });
+}));
+
+// ── La vuelta al programa (15/12/2026) ──────────────────────────────────────
+
+test('la vuelta al programa tras «Permitir» es una página que salta sola, con su enlace, y solo deja ir a ese programa', () => conBase(async ({ consulta, fabrica }) => {
+  olvidarFallos();
+  const u = await persona(fabrica, consulta);
+  entrarComo(u);
+  await conServidor(async url => {
+    const p = await pedirPantalla(url, { client_id: CODEX, redirect_uri: 'http://127.0.0.1:46719/callback' });
+    assert.equal(p.r.status, 200);
+    const r = await enviarCrudo(url, '/ia/autorizar', { ...ocultos(p.html), decision: 'permitir' });
+    assert.equal(r.status, 200, 'ya no es un 302 desde el formulario');
+    const refresco = r.headers.get('refresh');
+    assert.match(refresco, /^1; url=http:\/\/127\.0\.0\.1:46719\/callback\?code=tcia_cod_/);
+    const html = await r.text();
+    assert.match(html, /Volver a Codex/);
+    assert.ok(html.includes('href="http://127.0.0.1:46719/callback?code='), 'el enlace para pulsarlo');
+    assert.match(r.headers.get('content-security-policy'), /form-action 'self' http:\/\/127\.0\.0\.1:46719/);
+    assert.match(r.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.equal(r.headers.get('cache-control'), 'no-store');
+    assert.equal(r.headers.get('referrer-policy'), 'no-referrer');
+
+    const p2 = await pedirPantalla(url, { client_id: CODEX, redirect_uri: 'http://127.0.0.1:46719/callback' });
+    const no = await enviarCrudo(url, '/ia/autorizar', { ...ocultos(p2.html), decision: 'denegar' });
+    assert.equal(no.status, 200);
+    assert.match(no.headers.get('refresh'), /error=access_denied/);
+    assert.match(await no.text(), /No se ha conectado nada/);
   });
 }));

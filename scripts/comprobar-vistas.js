@@ -222,7 +222,7 @@ function clavesLeidas(codigo) {
 const VIEWS = path.join(__dirname, '..', 'views');
 // Y la de «Permitir» un asistente de IA con su error (db/327): sin JavaScript de la casa.
 const DEL_ACCESO = new Set(['Usuarios/login.ejs', 'Usuarios/cambiar-password.ejs', 'Usuarios/olvide-password.ejs',
-  'IA/autorizar.ejs', 'IA/autorizar-error.ejs']);
+  'IA/autorizar.ejs', 'IA/autorizar-error.ejs', 'IA/autorizar-vuelta.ejs']);
 function layoutDe(nombre) {
   if (/(^|\/)(layout-[^/]*|portalLayout)\.ejs$/.test(nombre)) return null;
   if (nombre.startsWith('Portal/')) return path.join(MODULOS, 'Portal', 'vistas', 'portalLayout.ejs');

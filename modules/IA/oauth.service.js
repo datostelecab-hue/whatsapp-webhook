@@ -391,7 +391,15 @@ function firmaValida(csrf, usuario, cuerpo) {
  * POST /ia/autorizar: «Permitir» o «No permitir». Se vuelve a revisar TODO (lo
  * que llega es un formulario, y un formulario se puede escribir a mano) y la
  * firma tiene que ser de esta persona, esta sesión y estos mismos parámetros.
- * → { redireccion } · { error }
+ * → { vuelta: { url, programa, permitido } } · { error }
+ *
+ * LA VUELTA NO ES UN 302 (15/12/2026). Con el 302 directo al programa, en el PC
+ * de William (Codex, 127.0.0.1) el navegador se quedó en «la página no se
+ * permite» en dos de tres intentos: un salto desde un formulario de
+ * https://erptelecab.es a una dirección de este ordenador depende de cómo lo
+ * trate cada navegador (form-action, redes locales…). Ahora el controlador
+ * pinta una página «Volviendo a <programa>» que salta sola (meta refresh, que
+ * no es un envío de formulario) y trae el enlace para pulsarlo o copiarlo.
  */
 async function decidir({ base, cuerpo, usuario, ip }) {
   const previa = revisarPeticion(base, cuerpo);
@@ -404,8 +412,8 @@ async function decidir({ base, cuerpo, usuario, ip }) {
   const r = previa;
   const decision = param(cuerpo, 'decision');
   if (decision === 'denegar') {
-    return { redireccion: urlDeVuelta(r.redirectUri, {
-      error: 'access_denied', error_description: 'La persona no ha dado permiso', state: r.estado, iss: base }) };
+    return { vuelta: { programa: r.cliente.nombre, permitido: false, url: urlDeVuelta(r.redirectUri, {
+      error: 'access_denied', error_description: 'La persona no ha dado permiso', state: r.estado, iss: base }) } };
   }
   if (decision !== 'permitir') {
     return pantallaDeError(400, 'No se ha elegido nada', 'Pulsa «Permitir» o «No permitir».', EMPEZAR_DE_NUEVO);
@@ -423,7 +431,8 @@ async function decidir({ base, cuerpo, usuario, ip }) {
     segundosCodigo: SEGUNDOS_CODIGO,
   });
   console.log(`🤖 [IA] Usuario ${u.id} conecta ${r.cliente.nombre} (conexión ${conexionId})`);
-  return { redireccion: urlDeVuelta(r.redirectUri, { code: codigo, state: r.estado, iss: base }) };
+  return { vuelta: { programa: r.cliente.nombre, permitido: true,
+    url: urlDeVuelta(r.redirectUri, { code: codigo, state: r.estado, iss: base }) } };
 }
 
 /**

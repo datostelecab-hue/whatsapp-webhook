@@ -29,6 +29,19 @@ function responder(res, r) {
   // y su dirección (con el reto y el state) no se le pasa a nadie al salir.
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   if (r.redireccion) return res.redirect(302, r.redireccion);
+  // Tras «Permitir» o «No permitir»: la página que vuelve sola al programa (ver
+  // oauth.service.decidir). La CSP deja que el enlace y el salto vayan a ese
+  // origen y a ninguno más; nadie la puede meter en un marco.
+  if (r.vuelta) {
+    const origen = new URL(r.vuelta.url).origin;
+    res.set('X-Frame-Options', 'DENY');
+    res.set('Content-Security-Policy',
+      oauth.politicaDeLaPantalla(res.getHeader('Content-Security-Policy'), origen, res.locals.nonce));
+    // El salto, con la cabecera Refresh (no es un envío de formulario): un
+    // segundo, para que se lea a qué programa se vuelve.
+    res.set('Refresh', `1; url=${r.vuelta.url}`);
+    return res.render('autorizar-vuelta', { titulo: 'Conectar un asistente', layout: LAYOUT, ...r.vuelta });
+  }
   if (r.error) {
     return res.status(r.error.estado).render('autorizar-error', { titulo: 'Conectar un asistente', layout: LAYOUT, ...r.error });
   }
@@ -55,7 +68,10 @@ router.get('/autorizar', async (req, res) => {
 
 router.post('/autorizar', async (req, res) => {
   try {
-    responder(res, await oauth.decidir({ base: oauth.baseDe(req), cuerpo: req.body, usuario: req.usuario, ip: req.ip }));
+    const r = await oauth.decidir({ base: oauth.baseDe(req), cuerpo: req.body, usuario: req.usuario, ip: req.ip });
+    // Lo que venga de un envío del formulario nunca sale con un 302 al programa
+    // (tampoco un error de los que se le devuelven): la página que vuelve sola.
+    responder(res, r.redireccion ? { vuelta: { url: r.redireccion, programa: 'el programa', permitido: false } } : r);
   } catch (e) { fallo(res, e); }
 });
 
