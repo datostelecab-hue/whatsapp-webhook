@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Telecab · <%= titulo || 'Gestión' %></title>
-  <link rel="icon" type="image/png" href="<%= typeof est === 'function' ? est('/assets/logo-sinfondo-256.png') : '/assets/logo-sinfondo-256.png' %>">
+  <%# El icono de la pestaña: el logo real, con gorro del 1/12 al 6/1 (services/marca.js). %>
+  <% const _favicon = typeof marcaCasa !== 'undefined' ? marcaCasa.favicon() : '/assets/logo-sinfondo-256.png'; %>
+  <link rel="icon" type="image/png" href="<%= typeof est === 'function' ? est(_favicon) : _favicon %>">
   <%# El ERP instalable (A8): el manifiesto, su icono en el iPhone y el color de la barra. %>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="<%= typeof est === 'function' ? est('/assets/iconos/icono-apple-180.png') : '/assets/iconos/icono-apple-180.png' %>">
@@ -103,14 +105,17 @@
        utilidades siguen ganando a telecab.css en los mismos sitios que antes. -->
   <link rel="stylesheet" href="<%= typeof est === 'function' ? est('/assets/css/tailwind.css') : '/assets/css/tailwind.css' %>">
 </head>
-<body class="app-bg text-telecab-text min-h-screen">
+<%# En Navidad (1/12–6/1, services/marca.js) el body lleva `tc-navidad`: la
+    guirnalda de la barra de arriba, la nieve del fondo y el gorro del logo
+    (telecab.css → NAVIDAD). El 7 de enero se va sola. %>
+<% const _navidad = typeof marcaCasa !== 'undefined' && marcaCasa.esNavidad(); %>
+<body class="app-bg text-telecab-text min-h-screen<%= _navidad ? ' tc-navidad' : '' %>">
 
 <!-- ══════════ Overlay de carga (una sola pieza; la heredan TODOS los módulos) ══════════ -->
 <!-- Va al principio del body para envolver window.fetch ANTES de que corran los
      scripts de cada módulo: así hasta la primera consulta ya se ve la carga.
-     La marca animada es SVG + CSS (partials/marca.ejs): pesa unos pocos KB en vez
-     de los 4,9 MB del vídeo de antes, va fluida a cualquier tamaño y toma los
-     colores del tema de cada usuario. -->
+     La marca es el logo real de Telecab (partials/marca.ejs), una imagen de unos
+     20 KB que late despacio con CSS mientras carga (con gorro en Navidad). -->
 <div id="cargando-overlay" class="hidden fixed inset-0 z-[200] flex items-center justify-center" role="status" aria-live="polite">
   <div class="flex flex-col items-center gap-4">
     <%- include('partials/marca', { tam: 'w-24 h-24', anima: true }) %>
@@ -147,10 +152,10 @@
     <a href="<%= sedeSesion === 'barcelona' ? '/barcelona' : '/planificador' %>" class="flex items-center gap-3 px-4 h-16 shrink-0 border-b border-telecab-border/70">
       <%# Un div y no un span: con el menú contraído el CSS esconde los span del
           panel (los textos), y la marca tiene que seguir viéndose. %>
-      <div class="w-10 flex justify-center shrink-0"><%- include('partials/marca', { tam: 'w-9 h-9' }) %></div>
+      <div class="w-10 flex justify-center shrink-0"><%- include('partials/marca', { tam: 'w-10 h-10' }) %></div>
       <span class="leading-tight whitespace-nowrap">
         <span class="block text-lg font-extrabold tracking-tight">tele<span class="gold-text">cab</span></span>
-        <span class="block text-[11px] text-telecab-muted"><%= sedeSesion === 'barcelona' ? 'Barcelona' : 'Gestión de flota' %></span>
+        <span class="block text-[11px] text-telecab-muted"><%= sedeSesion === 'barcelona' ? 'Barcelona' : (_navidad ? 'Felices fiestas' : 'Gestión de flota') %></span>
       </span>
     </a>
 
@@ -474,6 +479,7 @@
         cuadros de tickets (no caben al lado y ya no están en el menú). %>
     <header class="sticky top-0 z-20 flex flex-wrap md:flex-nowrap items-center gap-x-3 gap-y-2 px-4 lg:px-6 py-2.5 md:py-0 md:h-14
                    bg-telecab-dark/70 backdrop-blur-lg border-b border-telecab-border">
+      <% if (_navidad) { %><div class="tc-guirnalda" aria-hidden="true"><span></span></div><% } %>
       <button id="menu-abrir" type="button" aria-label="Abrir el menú" aria-controls="menu" aria-expanded="false"
               class="lg:hidden w-9 h-9 rounded-lg hover:bg-telecab-card2 transition">
         <i class="fa-solid fa-bars" aria-hidden="true"></i>

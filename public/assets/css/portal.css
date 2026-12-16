@@ -60,11 +60,64 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .cab-salir { background: none; border: 0; padding: 0 .5rem; min-height: 44px; color: rgb(var(--suave)); font: inherit; font-size: .875rem; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .cab-salir:hover { color: rgb(var(--texto)); }
 
-.tc-marca { display: block; overflow: visible; width: 28px; height: 28px; flex-shrink: 0; }
-.tc-marca-pin path { fill: rgb(var(--acento)); }
-.tc-marca-via { fill: none; stroke: rgb(var(--texto) / .8); stroke-width: 3.2; stroke-linecap: round; }
-.tc-marca-carril { fill: none; stroke: rgb(var(--texto) / .42); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 3.5 4.5; }
-.tc-marca-sombra { fill: rgb(var(--texto) / .2); }
+/* La marca: el logo REAL de Telecab, la insignia redonda (16/12/2026; antes, el
+   pin plano en SVG). Una imagen que se encaja en su caja; en Navidad, con gorro
+   (services/marca.js). */
+.tc-marca { display: block; width: 34px; height: 34px; object-fit: contain; flex-shrink: 0; }
+
+/* ── NAVIDAD (16/12/2026): del 1/12 al 6/1, con `body.tc-navidad` ─────────────
+   La misma que el ERP (telecab.css → NAVIDAD), discreta: una guirnalda de luces
+   que cuelga de la cabecera y nieve sobre la foto del acceso. El 7 de enero se
+   va sola. */
+.tc-guirnalda { position: absolute; left: 0; right: 0; bottom: -13px; height: 16px; pointer-events: none; z-index: 1; }
+.tc-guirnalda::before {
+  content: ''; position: absolute; inset: 0; background: rgb(var(--texto) / .3);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='16'%3E%3Cpath d='M0 1.5 Q16 9 32 1.5' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 0 / 32px 16px;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='16'%3E%3Cpath d='M0 1.5 Q16 9 32 1.5' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 0 / 32px 16px;
+}
+.tc-guirnalda::after, .tc-guirnalda > span {
+  content: ''; position: absolute; inset: 0; background-repeat: repeat-x; background-size: 128px 16px;
+  animation: tc-titila 2.8s ease-in-out infinite;
+}
+.tc-guirnalda::after {
+  background-image:
+    radial-gradient(2.6px 3.6px at 16px 9.5px, #ef3b4e 92%, transparent 100%),
+    radial-gradient(7px 7px at 16px 9.5px, rgb(239 59 78 / .4), transparent),
+    radial-gradient(2.6px 3.6px at 80px 9.5px, #10b981 92%, transparent 100%),
+    radial-gradient(7px 7px at 80px 9.5px, rgb(16 185 129 / .4), transparent);
+}
+.tc-guirnalda > span {
+  background-image:
+    radial-gradient(2.6px 3.6px at 48px 9.5px, #f59e0b 92%, transparent 100%),
+    radial-gradient(7px 7px at 48px 9.5px, rgb(245 158 11 / .4), transparent),
+    radial-gradient(2.6px 3.6px at 112px 9.5px, #3b82f6 92%, transparent 100%),
+    radial-gradient(7px 7px at 112px 9.5px, rgb(59 130 246 / .4), transparent);
+  animation-delay: -1.4s;
+}
+@keyframes tc-titila { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+/* La nieve sobre la foto: dos capas que se repiten cada 660 px y caen despacio. */
+.tc-nieve { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.tc-nieve::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -660px; bottom: 0; will-change: transform;
+  background-image:
+    radial-gradient(circle at 24px 30px,   rgb(255 255 255 / .6) 0 1.6px, transparent 2.3px),
+    radial-gradient(circle at 150px 70px,  rgb(255 255 255 / .6) 0 1.2px, transparent 1.9px),
+    radial-gradient(circle at 90px 150px,  rgb(255 255 255 / .6) 0 2px,   transparent 2.7px),
+    radial-gradient(circle at 200px 196px, rgb(255 255 255 / .6) 0 1.3px, transparent 2px),
+    radial-gradient(circle at 60px 250px,  rgb(255 255 255 / .6) 0 1px,   transparent 1.6px),
+    radial-gradient(circle at 270px 120px, rgb(255 255 255 / .6) 0 1.4px, transparent 2.1px),
+    radial-gradient(circle at 210px 300px, rgb(255 255 255 / .6) 0 1.1px, transparent 1.7px);
+  background-size: 220px 220px, 220px 220px, 220px 220px, 220px 220px, 330px 330px, 330px 330px, 330px 330px;
+  animation: tc-nieve 55s linear infinite;
+}
+@keyframes tc-nieve { to { transform: translateY(660px); } }
+/* En la foto del acceso, la nieve va por encima de la foto (que es el fondo de
+   .ent-foto) y por debajo de la marca y el titular: capa propia y z-index -1. */
+.tc-navidad .ent-foto { isolation: isolate; }
+.ent-foto .tc-nieve { z-index: -1; }
+@media (prefers-reduced-motion: reduce) {
+  .tc-nieve::before, .tc-guirnalda::after, .tc-guirnalda > span { animation: none; }
+}
 
 .col { max-width: 36rem; margin: 0 auto; padding: 1.25rem 1rem calc(5.5rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1rem; }
 .col-acceso { padding-bottom: 2.5rem; }
@@ -413,10 +466,7 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 }
 .ent-foto-in { padding: 1.1rem 1.25rem 4.6rem; width: 100%; display: flex; flex-direction: column; gap: .35rem; }
 .ent-marca { position: absolute; top: 1rem; left: 1.25rem; color: #fff; }
-.ent-marca .tc-marca-via { stroke: rgb(255 255 255 / .9); }
-.ent-marca .tc-marca-carril { stroke: rgb(255 255 255 / .55); }
-.ent-marca .tc-marca-sombra { fill: rgb(255 255 255 / .25); }
-.ent-marca .tc-marca-pin path { fill: rgb(96 165 250); }
+.ent-marca .tc-marca { width: 40px; height: 40px; }
 .ent-marca .cab-nombre span { color: rgb(96 165 250); }
 .ent-lema { font-size: .8125rem; font-weight: 600; color: rgb(255 255 255 / .8); }
 .ent-tit { font-size: 2.15rem; line-height: 1.08; font-weight: 800; letter-spacing: -.035em; color: #fff; text-shadow: 0 2px 18px rgb(0 0 0 / .35); }

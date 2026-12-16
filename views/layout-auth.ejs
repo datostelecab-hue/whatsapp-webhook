@@ -4,7 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Telecab · <%= titulo || 'Acceso' %></title>
-  <link rel="icon" type="image/png" href="<%= typeof est === 'function' ? est('/assets/logo-sinfondo-256.png') : '/assets/logo-sinfondo-256.png' %>">
+  <%# El icono de la pestaña: el logo real, con gorro del 1/12 al 6/1 (services/marca.js). %>
+  <% const _favicon = typeof marcaCasa !== 'undefined' ? marcaCasa.favicon() : '/assets/logo-sinfondo-256.png'; %>
+  <link rel="icon" type="image/png" href="<%= typeof est === 'function' ? est(_favicon) : _favicon %>">
   <link rel="apple-touch-icon" href="<%= typeof est === 'function' ? est('/assets/logo-sinfondo-256.png') : '/assets/logo-sinfondo-256.png' %>">
   <meta name="theme-color" content="#060a15">
   <%
@@ -83,12 +85,12 @@
       .portada-foto { background-image: url('<%= PORTADA.grande %>'), url('<%= RESPALDO.grande %>'); background-position: 50% 28%, center; }
     }
 
+    /* La nieve de Navidad va encima de la foto y del velo, y debajo de los textos. */
+    .portada .tc-nieve { z-index: 0; }
+    .tc-navidad .portada > .cabecera, .tc-navidad .portada > .lema, .tc-navidad .portada > .ventajas { position: relative; }
+
     /* La marca, arriba a la izquierda. */
     .cabecera { display: flex; align-items: center; gap: .7rem; }
-    .cabecera .tc-marca-pin path { fill: rgb(var(--tc-gold)); }
-    .cabecera .tc-marca-via { stroke: rgb(255 255 255 / .9); }
-    .cabecera .tc-marca-carril { stroke: rgb(255 255 255 / .5); }
-    .cabecera .tc-marca-sombra { fill: rgb(255 255 255 / .2); }
     .cabecera .nombre { display: flex; flex-direction: column; line-height: 1.1; }
     .cabecera b { font-size: 1.35rem; font-weight: 800; letter-spacing: -.02em; }
     .cabecera b span { color: rgb(var(--tc-gold)); }
@@ -235,10 +237,13 @@
        del <head>, detrás del <style> de arriba: la cascada queda como siempre. -->
   <link rel="stylesheet" href="<%= _est('/assets/css/tailwind.css') %>">
 </head>
-<body class="font-sans">
+<% const _navidad = typeof marcaCasa !== 'undefined' && marcaCasa.esNavidad(); %>
+<body class="font-sans<%= _navidad ? ' tc-navidad' : '' %>">
   <div class="acceso">
     <section class="portada" aria-label="Telecab">
       <div class="portada-foto" aria-hidden="true"></div>
+      <%# En Navidad (1/12–6/1) nieva sobre la foto del Corolla (telecab.css → NAVIDAD). %>
+      <% if (_navidad) { %><div class="tc-nieve" aria-hidden="true"></div><% } %>
       <header class="cabecera entra-1">
         <%- include('partials/marca', { tam: 'w-10 h-10' }) %>
         <span class="nombre"><b>tele<span>cab</span></b><small>Gestión de flota</small></span>

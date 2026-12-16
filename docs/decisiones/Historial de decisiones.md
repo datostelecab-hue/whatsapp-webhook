@@ -7,6 +7,12 @@ actualizado: 2026-12-16
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-16 · El logo real de Telecab, y Navidad en las piezas globales
+
+*«Volvamos al original, que no sea un logo de ERP sino el logo real de Telecab»* (Camilo). El ERP, el acceso y el portal de conductores muestran la insignia redonda de la empresa, en lugar del pin plano en SVG; los iconos de la app instalada, también.
+
+Del 1/12 al 6/1, Navidad discreta en las piezas globales: el logo con gorro, una guirnalda en la barra de arriba, nieve en el fondo y en las fotos del acceso, y «Felices fiestas» en el menú. Se apaga sola el 7 de enero (`services/marca.js`). → [[Identidad visual#Navidad]]
+
 ## 2026-12-16 · Sin DNI o NIE no hay alta
 
 *«A Víctor le envían siempre ese dato, pon ese dato obligatorio, no la foto o documento sino el campo que se escribe a mano»* (Camilo). El número del documento es obligatorio para abrir cualquier contrato, en Madrid y en Barcelona; la foto del DNI sigue siendo un papel más. Mientras alguien está de alta, no se puede vaciar. → [[Conductores]]

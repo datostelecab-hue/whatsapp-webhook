@@ -234,6 +234,11 @@ app.locals.v = (process.env.RENDER_GIT_COMMIT || '').slice(0, 8) || String(Date.
 // cambian nunca y asi se siguen cacheando de verdad.
 app.locals.est = ruta => ruta + (ruta.indexOf('?') === -1 ? '?v=' : '&v=') + app.locals.v;
 
+// LA MARCA QUE TOCA HOY (services/marca.js): el logo real de Telecab, con gorro
+// de Papá Noel del 1/12 al 6/1. `marcaCasa.logo()` para las pantallas
+// (partials/marca.ejs) y `marcaCasa.favicon()` para la pestaña.
+app.locals.marcaCasa = require('./services/marca');
+
 // DATOS DEL SERVIDOR DENTRO DE UN <script>: `<%- json(x) %>`, nunca
 // `<%- JSON.stringify(x) %>` (03/11/2026). JSON.stringify no escapa «<», y un
 // nombre de vacante o de documento que lleve «</script>» cerraría el bloque y

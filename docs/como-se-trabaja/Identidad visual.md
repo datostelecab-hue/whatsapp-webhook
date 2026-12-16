@@ -67,17 +67,34 @@ Lo que **no** es pantalla y se queda como estaba: los mensajes de WhatsApp del b
 
 ## La marca y la carga
 
-**`views/partials/marca.ejs`** dibuja el pin y la carretera del logo en SVG, con los colores del tema: el pin es el acento y la carretera, el color del texto. Sustituye al vídeo `telecab.mp4` (4,9 MB que se bajaban en cada página, hasta tres veces).
+**La marca es el logo REAL de Telecab** desde el 16/12/2026: la insignia redonda (disco negro, aro de oro, pin y carretera, «tele» en plata y «cab» en oro). Camilo pidió volver al original: «que no sea un logo de ERP sino el logo real de Telecab». Antes, del 27/09 al 16/12, era un pin plano dibujado en SVG con los colores del tema; y antes de eso, el vídeo `telecab.mp4` (4,9 MB por página).
+
+**`views/partials/marca.ejs`** pinta la insignia (`public/assets/marca/telecab.webp`, unos 20 KB) encajada en la caja que se le dé. La misma pieza vale en el ERP, en el acceso y en el portal de conductores:
 
 ```ejs
 <%- include('partials/marca', { tam: 'w-10 h-10' }) %>          <%# quieta %>
 <%- include('partials/marca', { tam: 'w-24 h-24', anima: true }) %>  <%# la de la carga %>
 ```
 
-**La carga** (`#cargando-overlay`) usa la marca animada: el pin bota sobre la carretera —se aplasta al tocarla, se estira al subir— mientras el carril corre hacia el horizonte. Ciclo de 1,4 s, solo `transform`, `opacity` y el desplazamiento del trazo (nada que recoloque la página), y quieta para quien pide menos movimiento. Al ser CSS sigue al tema de cada usuario, cosa que un vídeo no puede.
+**La carga** (`#cargando-overlay`) usa la insignia latiendo despacio: un ciclo de 1,4 s, solo `transform` y `opacity`, y quieta para quien pide menos movimiento.
+
+**Los iconos de la app instalada** (`public/assets/iconos/`: el manifiesto, el del iPhone y el de las notificaciones) también son la insignia real, sin gorro. La insignia pequeña de las notificaciones de Android (`insignia-96.png`) sigue siendo el pin, porque Android la pinta de un solo color.
+
+## Navidad
+
+**Del 1 de diciembre al 6 de enero** (fecha de Madrid), `services/marca.js → esNavidad()` lo decide. Lo de Navidad sale solo en ese tramo, y el 7 de enero desaparece sin tocar nada:
+- **El logo y la pestaña:** el logo lleva un gorro de Papá Noel (`marca/telecab-navidad.webp`), y el icono de la pestaña también.
+- **En el ERP**, con `body.tc-navidad` (`telecab.css → NAVIDAD`):
+  - una guirnalda de luces cuelga de la barra de arriba, con bombillas roja, oro, verde y azul que se encienden y apagan muy despacio;
+  - una nieve suave cae en el **fondo** de la página, detrás de las tarjetas, sin pasar por encima de ningún dato;
+  - el menú dice «Felices fiestas» en lugar de «Gestión de flota».
+- **En el acceso al ERP y en el del portal,** nieva sobre la foto del Corolla.
+- **En el portal de conductores,** la guirnalda va bajo la cabecera.
+
+Es **discreto a propósito** («tampoco muy invasivo»): nada se mueve encima del contenido, nada recibe clics, y quien pide menos movimiento lo ve quieto.
 
 > [!note] Por qué no HyperFrames
-> Se pidió «con hyper motion». HyperFrames genera un **MP4**: habría sido otro vídeo, con un render de pago, y con los colores fijos, así que no podría seguir al tema. La animación en CSS pesa unos pocos KB y cumple las dos cosas.
+> Para la animación de la carga se pidió «con hyper motion». HyperFrames genera un **MP4**: habría sido otro vídeo, con un render de pago. La animación en CSS pesa unos pocos KB.
 
 ## Los gráficos
 

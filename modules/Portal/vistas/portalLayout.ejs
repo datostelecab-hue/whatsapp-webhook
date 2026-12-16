@@ -8,7 +8,8 @@
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f3f5f9">
   <title>Telecab · <%= titulo || 'Conductores' %></title>
-  <link rel="icon" type="image/png" href="/assets/logo-sinfondo-256.png">
+  <%# El icono de la pestaña: el logo real, con gorro del 1/12 al 6/1 (services/marca.js). %>
+  <link rel="icon" type="image/png" href="<%= typeof marcaCasa !== 'undefined' ? marcaCasa.favicon() : '/assets/logo-sinfondo-256.png' %>">
   <link rel="apple-touch-icon" href="/assets/logo-sinfondo-256.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -17,19 +18,18 @@
   <%# Lo de todas las páginas (24/11/2026): el toque en iPhone, «Un momento…» al pulsar, preguntar antes de salir, sin cobertura, el DNI de este móvil. %>
   <script src="<%= est('/assets/js/portal/comun.js') %>" defer></script>
 </head>
-<body<%- locals.paso ? ' class="es-acceso"' : '' %>>
+<%# En Navidad (1/12–6/1, services/marca.js): guirnalda bajo la cabecera, nieve en la foto del acceso y gorro en el logo. %>
+<% const _navidad = typeof marcaCasa !== 'undefined' && marcaCasa.esNavidad();
+   const _clasesBody = [locals.paso ? 'es-acceso' : '', _navidad ? 'tc-navidad' : ''].filter(Boolean).join(' '); %>
+<body<%- _clasesBody ? ' class="' + _clasesBody + '"' : '' %>>
   <%# En el acceso, la marca va en la foto (portalEntrar): sin la cabecera de siempre. %>
   <% if (!locals.paso) { %>
   <header class="cab">
+    <% if (_navidad) { %><div class="tc-guirnalda" aria-hidden="true"><span></span></div><% } %>
     <div class="cab-in">
       <a class="cab-marca" href="/" aria-label="Telecab, inicio">
-        <svg class="tc-marca" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-          <path class="tc-marca-via" d="M5 53 Q31 37 61 39"/>
-          <path class="tc-marca-carril" d="M12 58.5 Q35 45 61 44"/>
-          <path class="tc-marca-via" d="M20 64 Q41 51 61 49"/>
-          <ellipse class="tc-marca-sombra" cx="32" cy="41.2" rx="6" ry="1.5"/>
-          <g class="tc-marca-pin"><path fill-rule="evenodd" d="M32 39.5C28.6 35.2 19 26.2 19 17.5a13 13 0 0 1 26 0c0 8.7-9.6 17.7-13 22Z M32 12.3a5.2 5.2 0 1 0 0 10.4a5.2 5.2 0 1 0 0-10.4Z"/></g>
-        </svg>
+        <%# El logo real de Telecab (partials/marca.ejs), con gorro en Navidad. %>
+        <%- include('partials/marca', { tam: '' }) %>
         <span class="cab-nombre">Tele<span>cab</span></span>
       </a>
       <div class="cab-quien">

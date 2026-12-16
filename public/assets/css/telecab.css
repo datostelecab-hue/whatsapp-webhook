@@ -380,43 +380,92 @@ body tbody tr.border-b { border-bottom-color: rgb(var(--tc-border) / .7) !import
 .gold-text { color: rgb(var(--tc-gold)); }
 .nav-item { position: relative; }
 
-/* LA MARCA DIBUJADA (views/partials/marca.ejs): el pin y la carretera del logo,
-   en SVG y con los colores del TEMA. Sustituye al vídeo telecab.mp4 (4,9 MB que
-   se bajaban en cada página, hasta tres veces) y, al contrario que él, cambia
-   con el tema: el pin es el acento y la carretera, el color del texto. */
-.tc-marca { display: block; overflow: visible; }
-.tc-marca-pin path { fill: rgb(var(--tc-gold)); }
-.tc-marca-via { fill: none; stroke: rgb(var(--tc-text) / .8); stroke-width: 3.2; stroke-linecap: round; }
-.tc-marca-carril { fill: none; stroke: rgb(var(--tc-text) / .42); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 3.5 4.5; }
-.tc-marca-sombra { fill: rgb(var(--tc-text) / .2); }
+/* LA MARCA (views/partials/marca.ejs): el logo REAL de Telecab, la insignia
+   redonda, desde el 16/12/2026 (antes, el pin plano en SVG). Es una imagen: se
+   encaja en la caja que le den sin deformarse. Del 1/12 al 6/1 lleva gorro de
+   Papá Noel (services/marca.js). La insignia es negra con aro de oro y se lee
+   igual en el tema oscuro que en el claro. */
+.tc-marca { display: block; object-fit: contain; }
 
-/* LA CARGA. No es un vídeo: es CSS, y va a lo que dé la pantalla. El pin
-   bota sobre la carretera —se aplasta al tocarla, se estira al subir— mientras
-   el carril corre hacia el horizonte. Un ciclo dura 1,4 s: lo bastante lento
-   para no agobiar, lo bastante vivo para que se note que algo pasa.
-   Solo se anima `transform`, `opacity` y el desplazamiento del trazo: nada que
-   obligue a recolocar la página. */
-.tc-marca-anima .tc-marca-pin {
-  transform-box: fill-box; transform-origin: 50% 100%;
-  animation: tc-pin 1.4s infinite;
+/* LA CARGA: la insignia late despacio. Un ciclo de 1,4 s, lo bastante lento
+   para no agobiar y lo bastante vivo para que se note que algo pasa. Solo se
+   animan `transform` y `opacity`: nada que obligue a recolocar la página. */
+.tc-marca-anima { animation: tc-latido 1.4s ease-in-out infinite; }
+@keyframes tc-latido {
+  0%, 100% { transform: scale(.95); opacity: .85; }
+  50%      { transform: scale(1.03); opacity: 1; }
 }
-.tc-marca-anima .tc-marca-sombra {
-  transform-box: fill-box; transform-origin: 50% 50%;
-  animation: tc-sombra 1.4s infinite;
+
+/* ============================================================
+   NAVIDAD (16/12/2026): del 1/12 al 6/1, solo con `body.tc-navidad`, que pone
+   el layout cuando toca (services/marca.js → esNavidad). Discreta, a petición
+   de Camilo («tampoco muy invasivo»): una guirnalda de luces que cuelga de la
+   barra de arriba y una nieve muy suave en el FONDO de la página (las tarjetas
+   la tapan: no pasa por encima de ningún dato). El logo lleva gorro. El 7 de
+   enero desaparece sola.
+   ============================================================ */
+:root { --tc-nieve: 255 255 255 / .3; --tc-cable: 226 232 245 / .45; }
+:root[data-theme='light'], :root[data-theme^='claro-'] { --tc-nieve: 125 160 205 / .38; --tc-cable: 16 24 40 / .32; }
+
+/* La nieve: dos capas de copos que caen despacio. Las dos se repiten cada
+   660 px (220 × 3 y 330 × 2): la capa se desplaza esa distancia y vuelve sin
+   que se note el salto. Va detrás de todo (z-index -1) y no recibe clics. */
+body.app-bg.tc-navidad::before {
+  content: ''; position: fixed; left: 0; right: 0; top: -660px; height: calc(100vh + 660px);
+  z-index: -1; pointer-events: none;
 }
-.tc-marca-anima .tc-marca-carril { animation: tc-carril .7s linear infinite; }
-@keyframes tc-pin {
-  0%   { transform: translateY(0) scale(1.08, .92); animation-timing-function: cubic-bezier(.3, .7, .4, 1); }
-  14%  { transform: translateY(0) scale(1, 1);      animation-timing-function: cubic-bezier(.25, .6, .35, 1); }
-  50%  { transform: translateY(-9px) scale(.97, 1.03); animation-timing-function: cubic-bezier(.6, 0, .8, .4); }
-  86%  { transform: translateY(0) scale(1, 1);      animation-timing-function: ease-out; }
-  100% { transform: translateY(0) scale(1.08, .92); }
+/* La misma nieve sobre una foto (la portada del acceso): una capa encima de la
+   foto y debajo de los textos, más blanca. */
+.tc-nieve { position: absolute; inset: 0; overflow: hidden; pointer-events: none; --tc-nieve: 255 255 255 / .6; }
+.tc-nieve::before { content: ''; position: absolute; left: 0; right: 0; top: -660px; bottom: 0; }
+body.app-bg.tc-navidad::before, .tc-nieve::before {
+  will-change: transform;
+  background-image:
+    radial-gradient(circle at 24px 30px,   rgb(var(--tc-nieve)) 0 1.6px, transparent 2.3px),
+    radial-gradient(circle at 150px 70px,  rgb(var(--tc-nieve)) 0 1.2px, transparent 1.9px),
+    radial-gradient(circle at 90px 150px,  rgb(var(--tc-nieve)) 0 2px,   transparent 2.7px),
+    radial-gradient(circle at 200px 196px, rgb(var(--tc-nieve)) 0 1.3px, transparent 2px),
+    radial-gradient(circle at 60px 250px,  rgb(var(--tc-nieve)) 0 1px,   transparent 1.6px),
+    radial-gradient(circle at 270px 120px, rgb(var(--tc-nieve)) 0 1.4px, transparent 2.1px),
+    radial-gradient(circle at 210px 300px, rgb(var(--tc-nieve)) 0 1.1px, transparent 1.7px);
+  background-size: 220px 220px, 220px 220px, 220px 220px, 220px 220px, 330px 330px, 330px 330px, 330px 330px;
+  animation: tc-nieve 55s linear infinite;
 }
-@keyframes tc-sombra {
-  0%, 14%, 86%, 100% { transform: scaleX(1); opacity: 1; }
-  50%                { transform: scaleX(.5); opacity: .35; }
+@keyframes tc-nieve { to { transform: translateY(660px); } }
+
+/* La guirnalda: un cable que hace curvas y una bombilla en cada curva, en
+   rojo, oro, verde y azul. Dos tandas de bombillas que se encienden y apagan a
+   destiempo, muy despacio. */
+.tc-guirnalda { position: absolute; left: 0; right: 0; bottom: -13px; height: 16px; pointer-events: none; z-index: 1; }
+.tc-guirnalda::before {
+  content: ''; position: absolute; inset: 0; background: rgb(var(--tc-cable));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='16'%3E%3Cpath d='M0 1.5 Q16 9 32 1.5' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 0 / 32px 16px;
+          mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='16'%3E%3Cpath d='M0 1.5 Q16 9 32 1.5' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 0 / 32px 16px;
 }
-@keyframes tc-carril { to { stroke-dashoffset: -8; } }
+.tc-guirnalda::after, .tc-guirnalda > span {
+  content: ''; position: absolute; inset: 0; background-repeat: repeat-x; background-size: 128px 16px;
+  animation: tc-titila 2.8s ease-in-out infinite;
+}
+.tc-guirnalda::after {
+  background-image:
+    radial-gradient(2.6px 3.6px at 16px 9.5px, #ff4d5e 92%, transparent 100%),
+    radial-gradient(7px 7px at 16px 9.5px, rgb(255 77 94 / .45), transparent),
+    radial-gradient(2.6px 3.6px at 80px 9.5px, #34d399 92%, transparent 100%),
+    radial-gradient(7px 7px at 80px 9.5px, rgb(52 211 153 / .45), transparent);
+}
+.tc-guirnalda > span {
+  background-image:
+    radial-gradient(2.6px 3.6px at 48px 9.5px, #fbbf24 92%, transparent 100%),
+    radial-gradient(7px 7px at 48px 9.5px, rgb(251 191 36 / .45), transparent),
+    radial-gradient(2.6px 3.6px at 112px 9.5px, #7cb7ff 92%, transparent 100%),
+    radial-gradient(7px 7px at 112px 9.5px, rgb(124 183 255 / .45), transparent);
+  animation-delay: -1.4s;
+}
+@keyframes tc-titila { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+
+@media (prefers-reduced-motion: reduce) {
+  body.app-bg.tc-navidad::before, .tc-nieve::before, .tc-guirnalda::after, .tc-guirnalda > span { animation: none; }
+}
 
 /* El telón de carga: casi opaco y quieto, con la marca en el centro. */
 #cargando-overlay { background-color: rgb(var(--tc-dark) / .96); }
@@ -431,7 +480,7 @@ body tbody tr.border-b { border-bottom-color: rgb(var(--tc-border) / .7) !import
 main > * { animation: tc-fade-in .22s ease-out; }
 @media (prefers-reduced-motion: reduce) {
   main > *, .dialogo, .dialogo .dialogo-caja, .fp-pop { animation: none !important; }
-  .tc-marca-anima .tc-marca-pin, .tc-marca-anima .tc-marca-sombra, .tc-marca-anima .tc-marca-carril { animation: none; }
+  .tc-marca-anima { animation: none; }
 }
 
 /* ============================================================

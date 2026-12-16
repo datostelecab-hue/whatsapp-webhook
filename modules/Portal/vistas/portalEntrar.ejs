@@ -7,15 +7,12 @@
 %>
 <div class="ent">
   <header class="ent-foto">
+    <%# En Navidad (1/12–6/1) nieva sobre la foto (portal.css → NAVIDAD). %>
+    <% if (typeof marcaCasa !== 'undefined' && marcaCasa.esNavidad()) { %><div class="tc-nieve" aria-hidden="true"></div><% } %>
     <div class="ent-foto-in">
       <span class="cab-marca ent-marca">
-        <svg class="tc-marca" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-          <path class="tc-marca-via" d="M5 53 Q31 37 61 39"/>
-          <path class="tc-marca-carril" d="M12 58.5 Q35 45 61 44"/>
-          <path class="tc-marca-via" d="M20 64 Q41 51 61 49"/>
-          <ellipse class="tc-marca-sombra" cx="32" cy="41.2" rx="6" ry="1.5"/>
-          <g class="tc-marca-pin"><path fill-rule="evenodd" d="M32 39.5C28.6 35.2 19 26.2 19 17.5a13 13 0 0 1 26 0c0 8.7-9.6 17.7-13 22Z M32 12.3a5.2 5.2 0 1 0 0 10.4a5.2 5.2 0 1 0 0-10.4Z"/></g>
-        </svg>
+        <%# El logo real de Telecab (partials/marca.ejs), con gorro en Navidad. %>
+        <%- include('partials/marca', { tam: '' }) %>
         <span class="cab-nombre">Tele<span>cab</span></span>
       </span>
       <p class="ent-lema">Portal de conductores</p>
