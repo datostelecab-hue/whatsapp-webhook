@@ -801,6 +801,14 @@ async function actualizar(id, campos, { usuarioId, rol } = {}) {
     const antes = (await cli.query('SELECT * FROM conductor WHERE id = $1', [id])).rows[0];
     if (!antes) throw new Error('No existe ese conductor');
 
+    // Y mientras esté de alta, el DNI o NIE no se borra (16/12/2026, ver
+    // `exigirDocumento`): se corrige escribiendo el bueno. Solo si de verdad se
+    // vacía uno que había: a quien ya entró sin él se le sigue pudiendo editar.
+    if (Object.prototype.hasOwnProperty.call(campos, 'dni_nie') && antes.empleo_vigente
+        && String(antes.dni_nie || '').trim() && !String(campos.dni_nie == null ? '' : campos.dni_nie).trim()) {
+      throw new Error('El DNI o NIE no se puede dejar vacío mientras esté de alta: si está mal, escribe el bueno.');
+    }
+
     // El legajo de otra persona: se dice de quién (db/284), no el error de PostgreSQL.
     if (campos.legajo) {
       const otro = await duenoDeLegajo(campos.legajo, id, cli);
@@ -1700,18 +1708,43 @@ async function encenderBloqueoAlEntrar(cli, id, usuarioId) {
 }
 
 /**
+ * SIN DNI O NIE NO HAY ALTA (16/12/2026). Camilo, al ver 25 conductores de la
+ * ETT trabajando sin el número en su ficha: «a Víctor le envían siempre ese
+ * dato, pon ese dato obligatorio, no la foto o documento sino el campo que se
+ * escribe a mano». Entraron por el «Alta rápida» de /ett (ya quitado), que solo
+ * pedía nombre y teléfono, y sin él no pueden entrar al portal ni pasar a
+ * plantilla propia.
+ *
+ * Es el NÚMERO de la ficha (`dni_nie`), no la foto del documento: esa sigue
+ * siendo un papel más del expediente. Se mira en los dos sitios donde nace un
+ * contrato en Madrid —el alta nueva (`crear`) y la vuelta (`darDeAlta`, por la
+ * que pasan también Selección y la ETT)—, dentro de su transacción, así que
+ * ningún camino lo esquiva. Barcelona lo mira en su plantilla.
+ */
+const FALTA_DOCUMENTO = 'Falta el DNI o NIE: sin él no se puede dar de alta.';
+const EN_SU_FICHA = ' Escríbelo en su ficha (Número de documento) y vuelve a darle de alta.';
+async function exigirDocumento(cli, id) {
+  const r = (await cli.query('SELECT btrim(COALESCE(dni_nie, \'\')) AS doc FROM conductor WHERE id = $1', [id])).rows[0];
+  if (r && !r.doc) throw new Error(FALTA_DOCUMENTO + EN_SU_FICHA);
+}
+
+/**
  * Crea a alguien Y le abre su periodo de empleo. Es el alta de toda la vida:
  * la persona y el contrato en el mismo acto.
  */
 async function crear(datos, { usuarioId, rol } = {}) {
   const d = datos || {};
   if (!d.alta) throw new Error('Falta la fecha de alta');
+  // Antes de crear nada: el formulario lo dice en el momento, y la de dentro de
+  // la transacción (exigirDocumento) cubre el rol que no puede escribirlo.
+  if (!String(d.dni_nie || '').trim()) throw new Error(FALTA_DOCUMENTO);
   const tipo = d.tipo === 'ett' ? 'ett' : 'propia';
   if (tipo === 'ett' && !String(d.ettNombre || '').trim()) throw new Error('Falta el nombre de la ETT');
   const jor = jornada.parseJornada(d.jornadaHoras);
 
   return db.transaccion(async cli => {
     const { id, nombre } = await crearPersona(datos, { usuarioId, rol, cli });
+    await exigirDocumento(cli, id);
 
     // `empleo_vigente` no se toca a mano: lo mantiene el disparador
     // `tg_empleo_vigente` en cuanto cambia un periodo. Escribirlo aquí además
@@ -1757,6 +1790,7 @@ async function darDeAlta(id, { tipo = 'propia', ettNombre, alta, antiguedad,
   return db.transaccion(async cli => {
     const abierto = await vig.abierta('empleo', id);
     if (abierto) throw new Error('Esta persona ya está de alta');
+    await exigirDocumento(cli, id);
     const r = await cli.query(
       `INSERT INTO conductor_periodo_empleo
          (conductor_id, tipo, ett_nombre, alta, fecha_antiguedad, jornada_horas, jornada_dias,
@@ -2891,6 +2925,8 @@ module.exports = {
   cambiarTurno, guardarLibranza,
   enlazarBolt, soltarBolt, primerDiaDeCuenta, guardarTelefono,
   darDeAlta, darDeBaja, doblePlaza,
+  // Sin DNI o NIE no hay alta (16/12/2026): el texto, para que Barcelona diga lo mismo.
+  FALTA_DOCUMENTO, EN_SU_FICHA,
   bajaOProgramada, cancelarBajaProgramada, bajasVencidas,
   // Las comprobaciones de solo lectura de lo que escribe la ficha (14/12/2026):
   // las usan sus propias funciones de escribir y los asistentes de IA para

@@ -280,7 +280,7 @@ test('la Plantilla de Barcelona y los candidatos: el Excel no los contrata, y qu
 
   // Quien trabajó en Barcelona, se fue y vuelve a presentarse: al darle de alta
   // desde la Plantilla, su candidatura queda en «alta».
-  const id = Number((await consulta(`INSERT INTO conductor (nombre, sede) VALUES ('Vuelve Barcelona', 'barcelona') RETURNING id`)).rows[0].id);
+  const id = Number((await consulta(`INSERT INTO conductor (nombre, sede, dni_nie) VALUES ('Vuelve Barcelona', 'barcelona', 'Z1234567R') RETURNING id`)).rows[0].id);
   await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal, vigente_desde) VALUES ($1, '+34600333082', 'manual', true, '2026-09-30')`, [id]);
   await consulta(`INSERT INTO sede_contrato (sede, conductor_id, tipo, alta, baja, causa_baja, origen) VALUES ('barcelona', $1, 'propia', '2026-10-01', '2026-11-01', 'voluntaria', 'manual')`, [id]);
   const k = await seleccion.abrir('+34600333082', { nombre: 'Vuelve Barcelona' }, q, 'barcelona');

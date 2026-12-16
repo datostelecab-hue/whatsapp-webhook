@@ -445,6 +445,7 @@ Usa la llave de la Plantilla de Madrid (`/plantilla`, por `RUTA_A_CLAVE`). Los c
   - si tuvo contrato en Madrid.
 - **Acciones**:
   - persona nueva: un teléfono o DNI que ya es de alguien dice de quién;
+  - **sin DNI o NIE no hay alta** (16/12/2026, como en Madrid, ver [[Conductores]]): ni «Persona nueva», ni «Dar de alta» de nuevo, ni una fila del Excel de altas que queda de alta (un contrato ya cerrado sí entra). De alta, el DNI no se vacía;
   - dar de baja, con causa: con fecha futura, queda **programada** y se puede cancelar;
   - dar de alta de nuevo;
   - datos personales, teléfono, y enlazar o soltar la cuenta de BOLT. Los datos de una ficha de Madrid no se cambian desde aquí.

@@ -129,12 +129,12 @@ test('la lista: de alta, de baja, fechas por confirmar y su plaza en el planific
 
 test('persona nueva: ficha de Barcelona y contrato; si el teléfono ya es de alguien, se dice de quién', () => conBase(async ({ consulta, fabrica }) => {
   const q = await rrhh(fabrica);
-  const { id } = await svc.crear({ nombre: 'Nueva', apellidos: 'De Barcelona', telefono: '600111003', tipo: 'ett', alta: '2026-12-02' }, q);
+  const { id } = await svc.crear({ nombre: 'Nueva', apellidos: 'De Barcelona', telefono: '600111003', dni: '12345678Z', tipo: 'ett', alta: '2026-12-02' }, q);
   const c = (await consulta(`SELECT sede FROM conductor WHERE id = $1`, [id])).rows[0];
   assert.equal(c.sede, 'barcelona');
   const k = (await consulta(`SELECT tipo, ett_nombre, to_char(alta, 'YYYY-MM-DD') AS alta, fechas_de_bolt FROM sede_contrato WHERE conductor_id = $1`, [id])).rows[0];
   assert.deepEqual(k, { tipo: 'ett', ett_nombre: 'GiGroup', alta: '2026-12-02', fechas_de_bolt: false });
-  await assert.rejects(svc.crear({ nombre: 'Otra', telefono: '+34 600 111 003', alta: '2026-12-02' }, q), /ya es de De Barcelona, Nueva/);
+  await assert.rejects(svc.crear({ nombre: 'Otra', telefono: '+34 600 111 003', dni: 'Y1234567X', alta: '2026-12-02' }, q), /ya es de De Barcelona, Nueva/);
 }));
 
 test('la baja pide su causa; con fecha futura queda programada y se puede cancelar', () => conBase(async ({ consulta, fabrica }) => {
@@ -185,7 +185,7 @@ test('el Excel de RR. HH.: casa por teléfono, confirma el alta, entiende sus fo
     // código postal y el NSS sin su cero de delante, como los guarda Excel.
     ['ANDREI LEGAL', 'TIBUS LUXURY', 45658, 'CONDUCTOR VTC', 'INDEFINIDO', 'x1234567l', 33610, 'Calle Falsa 1', 8014, 'andrei@ejemplo.es',
       600111004, 'ES91 2100 0418 4502 0005 1332', 81234567890, 'Rumana'],
-    ['PERSONA NUEVA GI', 'GI GROUP', '02/12/2026', 'CONDUCTOR VTC', 'INDEFINIDO', '', '', '', '', '', '600111005', '', '', ''],
+    ['PERSONA NUEVA GI', 'GI GROUP', '02/12/2026', 'CONDUCTOR VTC', 'INDEFINIDO', '12345678Z', '', '', '', '', '600111005', '', '', ''],
     ['FECHA MAL', 'TIBUS LUXURY', '170/06/2026', '', '', '', '', '', '', '', '600111006', '', '', ''],
   ]);
   const previa = await svc.previaExcel({ base64 }, q);

@@ -733,6 +733,11 @@
    * sigue siendo el suyo, que es justo lo que se perdería creando un duplicado.
    */
   async function volverAAlta(d) {
+    // Sin DNI o NIE no hay alta (16/12/2026): se dice ANTES de rellenar nada.
+    if (!String(d.dni_nie || '').trim()) {
+      return Dialogo.aviso({ titulo: 'Falta su DNI o NIE', tono: 'aviso',
+        texto: 'Sin él no se puede dar de alta. Escríbelo en su ficha (Número de documento) y vuelve a darle de alta.' });
+    }
     const previos = (d.empleos || []).length;
     const v = await pedirDatos(`Volver a dar de alta a ${d.nombre_completo}`, [
       // Se propone el contrato que tuvo la última vez (quien vuelve no tiene uno vivo).
@@ -786,16 +791,18 @@
   /**
    * Alta de alguien nuevo.
    *
-   * Se pide lo mínimo: nombre y fecha. Un ETT entra así de justo a propósito —
-   * se le puede planificar antes de que llegue su papeleo, que es como funciona
-   * de verdad una incorporación urgente. El resto se completa luego en su ficha.
+   * Se pide lo mínimo: nombre, DNI o NIE y fecha. Un ETT entra así de justo a
+   * propósito —se le puede planificar antes de que llegue su papeleo, que es como
+   * funciona de verdad una incorporación urgente—, pero el número del documento
+   * sí (16/12/2026: «a Víctor le envían siempre ese dato»). La foto del DNI no:
+   * esa es un papel más. El resto se completa luego en su ficha.
    */
   async function altaNueva() {
     const v = await pedirDatos('Dar de alta a alguien nuevo', [
       { id: 'nombre', etiqueta: 'Nombre *', grupo: 'Quién es' },
       { id: 'apellidos', etiqueta: 'Apellidos', grupo: 'Quién es' },
-      { id: 'dni_nie', etiqueta: 'DNI o NIE', grupo: 'Quién es',
-        ayuda: 'Si ya existe, se avisa de quién es en vez de crear un duplicado.' },
+      { id: 'dni_nie', etiqueta: 'DNI o NIE *', grupo: 'Quién es',
+        ayuda: 'El número, escrito a mano. Si ya existe, se avisa de quién es en vez de crear un duplicado.' },
       { id: 'telefono', etiqueta: 'Teléfono', grupo: 'Quién es',
         ayuda: 'Es con el que le escribe el bot, y con el que se le busca en BOLT.' },
 
@@ -816,10 +823,11 @@
         opciones: (CAT.turnos || []).map(t => ({ valor: t.id, texto: t.etiqueta })) },
       { id: 'libranzas', etiqueta: 'Días que libra', grupo: 'Cómo trabaja', tipo: 'semana', valor: [] },
     ], { ancho: 'max-w-2xl', columnas: 2, textoBoton: 'Dar de alta',
-         nota: 'Solo el nombre y la fecha de alta son obligatorios. Todo lo demás se puede completar después en su ficha.' });
+         nota: 'Son obligatorios el nombre, el DNI o NIE y la fecha de alta. Todo lo demás se puede completar después en su ficha.' });
     if (!v) return;
 
     if (!v.nombre) return alert('Falta el nombre.');
+    if (!String(v.dni_nie || '').trim()) return alert('Falta el DNI o NIE.');
     if (!v.alta) return alert('Falta la fecha de alta.');
 
     try {

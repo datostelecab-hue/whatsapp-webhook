@@ -135,6 +135,16 @@ Un solo periodo por persona: el abierto manda; si no, el de alta más reciente d
 
 El detalle de altas, bajas, ausencias y cambios de jornada está en [[RRHH]].
 
+### Sin DNI o NIE no hay alta (16/12/2026)
+
+Camilo, al ver 25 conductores de GiGroup de alta sin el número en su ficha: *«a Víctor le envían siempre ese dato, pon ese dato obligatorio, no la foto o documento sino el campo que se escribe a mano»*. Habían entrado entre el 29/09 y el 13/11 por el antiguo «Alta rápida» de /ett, que solo pedía nombre y teléfono. Sin el número no pueden entrar al [[Portal de conductores]] ni pasar a plantilla propia.
+
+- **Es el número de la ficha (`dni_nie`), no la foto del DNI.** La foto sigue siendo un papel más del expediente.
+- **Se mira donde nace el contrato**: `conductores.repo.crear` (alta nueva) y `darDeAlta` (la vuelta), dentro de su transacción (`exigirDocumento`). Por ahí pasan Plantilla («Dar de alta» y «Volver a dar de alta»), Selección y la ETT, así que ningún camino lo esquiva. El «Alta a mano» de la ETT y el paso a RR. HH. ya lo pedían.
+- **En pantalla**: en «Dar de alta a alguien nuevo» el DNI o NIE lleva asterisco y no deja seguir sin él. «Volver a dar de alta» a quien no lo tiene avisa antes de abrir el formulario: se escribe en su ficha (Número de documento).
+- **De alta, no se vacía** (`actualizar`): se corrige escribiendo el bueno. Solo salta si se borra uno que había, así que a quien ya entró sin él se le sigue pudiendo editar la ficha.
+- **Barcelona hace lo mismo** en su plantilla: «Persona nueva», «Dar de alta» de nuevo, la ficha y el Excel de altas. Ver [[Barcelona]].
+
 ### Toda alta entra con el bloqueo de motor encendido (26/10/2026)
 
 Camilo: *«Vamos a hacer que los nuevos que entren en la plantilla ya lleguen con el bloqueo de motor activo; cuando se dé de alta alguien, advierte a RRHH que le dé la inducción del bloqueo del coche o que por lo menos envíe el vídeo de inducción que tenemos listo»*.

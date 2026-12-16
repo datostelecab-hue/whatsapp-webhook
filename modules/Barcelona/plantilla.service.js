@@ -26,6 +26,7 @@
 const db = require('../../services/db');
 const repo = require('./plantilla.repo');
 const con = require('../Conductores/conductores.repo');
+const { FALTA_DOCUMENTO, EN_SU_FICHA } = con;
 const largos = require('../../services/repo/largos');
 
 const SEDE = repo.SEDE;
@@ -277,6 +278,12 @@ async function actualizar(id, campos, quien) {
     exigeRRHH(quien, 'Las fechas del carné');
     try { fechasCarne = await documentosSvc().prepararFechasCarne(Number(id), { expedicion: exp, caducidad: cad }); } catch (e) { throw fallo(e.message); }
   }
+  // Mientras esté de alta no se vacía (16/12/2026): el contrato de Barcelona no
+  // es el de Madrid, así que `con.actualizar` no lo ve y se mira aquí.
+  if (Object.prototype.hasOwnProperty.call(resto, 'dni_nie') && !conValor(resto.dni_nie)
+      && conValor(p.dni_nie) && await repo.contratoAbierto(id)) {
+    throw fallo('El DNI o NIE no se puede dejar vacío mientras esté de alta: si está mal, escribe el bueno.');
+  }
   if (resto.dni_nie) {
     const [otro] = (await repo.choques({ dni: resto.dni_nie }, Number(id))).filter(c => c.campo === 'DNI');
     if (otro) throw fallo(`Ese DNI ya es de ${otro.nombre} (ficha ${otro.id}${otro.sede !== SEDE ? ', de Madrid' : ''})`);
@@ -316,6 +323,8 @@ async function crear(datos, quien) {
   const d = datos || {};
   const nombre = String(d.nombre || '').trim();
   if (!nombre) throw fallo('Falta el nombre');
+  // Sin DNI o NIE no hay alta (16/12/2026), como en Madrid (conductores.repo.exigirDocumento).
+  if (!String(d.dni || '').trim()) throw fallo(FALTA_DOCUMENTO);
   const c = contratoEnLimpio({ ...d, baja: null });
   const choques = await repo.choques({ dni: d.dni, telefono: d.telefono });
   if (choques.length) {
@@ -345,9 +354,10 @@ async function crear(datos, quien) {
 /** Un contrato nuevo a quien no tiene ninguno abierto (vuelve, o no lo tenía). */
 async function darDeAlta(id, datos, quien) {
   exigeRRHH(quien, 'Dar de alta');
-  await laPersona(id);
+  const p = await laPersona(id);
   const abierto = await repo.contratoAbierto(id);
   if (abierto) throw fallo(`Ya tiene un contrato abierto desde el ${dmy(abierto.alta)}`);
+  if (!String(p.dni_nie || '').trim()) throw fallo(FALTA_DOCUMENTO + EN_SU_FICHA);
   const c = contratoEnLimpio({ ...(datos || {}), baja: null });
   const contratoId = await enTransaccion(cli => repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId }));
   await candidaturaAlContratar(id, c.alta, quien);
@@ -1280,6 +1290,8 @@ async function cruzar(filas) {
       if (!c.alta) { r.accion = 'error'; r.errores.push('Nadie en Barcelona tiene ese teléfono, ese DNI ni ese nombre, y sin fecha de alta no se puede crear su ficha'); continue; }
       let contrato;
       try { contrato = contratoEnLimpio({ ...c, causa: c.causa || null }); } catch (e) { r.accion = 'error'; r.errores.push(e.message); continue; }
+      // Sin DNI o NIE no hay alta (16/12/2026). Un contrato ya cerrado (historia) sí entra.
+      if (!contrato.baja && !l.dni) { r.accion = 'error'; r.errores.push('Sin DNI o NIE: queda de alta, y sin él no se puede dar de alta'); continue; }
       r.accion = 'nueva';
       r.plan = { nueva: { nombre, apellidos: l.personales.apellidos || null, dni: l.dni, telefono: l.telefono },
         contrato, personales: sinNombre(l.personales), iban: l.iban, cuenta: cuenta && !cuenta.conductor_id ? cuenta.driver_uuid : null };
@@ -1353,6 +1365,10 @@ async function cruzar(filas) {
           // o sin rastro: 30/09→30/09), se corrige ese en vez de dejarlo al lado.
           if (!c.alta) throw fallo(k ? 'Para un contrato nuevo hace falta su fecha de alta' : 'No tiene contrato en Barcelona y el fichero no trae su fecha de alta');
           const nuevo = contratoEnLimpio({ ...c, causa: c.causa || null });
+          // Sin DNI o NIE no hay alta (16/12/2026): ni en su ficha ni en el fichero.
+          if (!nuevo.baja && !(completa && String(completa.dni_nie || '').trim()) && !l.dni) {
+            throw fallo('Sin DNI o NIE (ni en su ficha ni en el fichero): sin él no se le puede abrir un contrato');
+          }
           plan.contrato = { nuevo };
           r.cambios.push({ campo: 'Contrato', antes: k ? contratoTexto(enCamel(k)) : null, ahora: `Nuevo: ${contratoTexto(nuevo)}` });
         } else {

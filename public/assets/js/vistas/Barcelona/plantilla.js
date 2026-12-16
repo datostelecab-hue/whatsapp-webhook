@@ -333,7 +333,8 @@
       { id: 'apellidos', etiqueta: 'Apellidos', tipo: 'texto', max: 120, grupo: 'Quién es' },
       { id: 'telefono', etiqueta: 'Teléfono', tipo: 'texto', marcador: '+34 600 000 000', grupo: 'Quién es',
         ayuda: 'Es lo que la identifica en el bot y en BOLT.' },
-      { id: 'dni', etiqueta: 'DNI o NIE', tipo: 'texto', max: 20, grupo: 'Quién es' },
+      { id: 'dni', etiqueta: 'DNI o NIE', tipo: 'texto', obligatorio: true, max: 20, grupo: 'Quién es',
+        ayuda: 'El número, escrito a mano. Sin él no se puede dar de alta.' },
       ...CAMPOS_CONTRATO().map(c => ({ ...c, grupo: 'Contrato' })),
     ], { textoBoton: 'Dar de alta', ancho: 'max-w-2xl', columnas: 2,
       nota: 'Si el teléfono o el DNI ya son de alguien, se dice de quién en vez de crear otra ficha. La cuenta de BOLT se enlaza después, en su ficha.' });
@@ -346,6 +347,11 @@
   }
 
   async function alta(d, lst) {
+    // Sin DNI o NIE no hay alta (16/12/2026): se dice ANTES de rellenar nada.
+    if (!String(d.dni_nie || '').trim()) {
+      return Dialogo.aviso({ titulo: 'Falta su DNI o NIE', tono: 'aviso',
+        texto: 'Sin él no se puede dar de alta. Escríbelo en su ficha (Número de documento) y vuelve a darle de alta.' });
+    }
     const v = await Dialogo.formulario(`Dar de alta a ${d.nombre_completo}`, CAMPOS_CONTRATO({ tipo: d.contrato && d.contrato.tipo, ett_nombre: d.contrato && d.contrato.ett_nombre }),
       { textoBoton: 'Dar de alta', nota: 'Abre un contrato nuevo en Barcelona. Los anteriores quedan en su historial.' });
     if (!v) return;

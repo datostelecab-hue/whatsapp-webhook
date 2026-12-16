@@ -1,11 +1,15 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-11-13
+actualizado: 2026-12-16
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-16 · Sin DNI o NIE no hay alta
+
+*«A Víctor le envían siempre ese dato, pon ese dato obligatorio, no la foto o documento sino el campo que se escribe a mano»* (Camilo). El número del documento es obligatorio para abrir cualquier contrato, en Madrid y en Barcelona; la foto del DNI sigue siendo un papel más. Mientras alguien está de alta, no se puede vaciar. → [[Conductores]]
 
 ## 2026-11-13 · El conductor vincula el vehículo, no abre un turno
 
