@@ -115,3 +115,34 @@ Desde db/319 Barcelona tiene fichas, con el **contrato aparte** del de Madrid (C
 - La cuenta de BOLT de una ficha de Barcelona va en `sede_conductor_bolt`, no en `conductor_externo.conductor_id`.
 
 El detalle está en [[Barcelona]], «La Plantilla».
+
+## Barcelona con los módulos de Madrid (16/12/2026, db/331)
+
+Camilo: *«Hagamos un plan para que Barcelona quede también con muchos módulos como Madrid»*. Eligió las **vistas comunes**: las tablas de Barcelona siguen aparte (lo de Madrid no las ve), y por encima hay vistas que juntan las dos sedes con una columna `sede`. Un módulo de Madrid sirve a Barcelona leyendo de ahí y filtrando por su sede. El orden: **flota y taller → portal y bot → RR. HH. → control**. RR. HH. va después porque sus módulos dependen unos de otros, y porque **Barcelona tiene otro convenio** (vacaciones, nóminas y sanciones esperan a su texto). El plan entero está fuera del repositorio (`.claude/plans`).
+
+**Las vistas (db/331).** Solo leen; ninguna pantalla de Madrid las usa hasta que su módulo se monta en Barcelona:
+
+| Vista | Junta | Para |
+|---|---|---|
+| `v_empleo` | `conductor_periodo_empleo` + `sede_contrato` | los contratos de las dos sedes. `(sede, contrato_id)` es único; `contrato_id` solo, no |
+| `v_cuenta_persona` | `conductor_externo` (+ `flota`, + `sede_conductor_bolt`) | cada cuenta de BOLT con su sede y su ficha de hoy (no la histórica) |
+| `v_state_log` | `bolt_state_log` + `sede_bolt_state_log` | los cambios de estado de BOLT |
+| `v_pedido` | `bolt_order` + `sede_bolt_order` | los pedidos de BOLT, con la matrícula normalizada |
+
+La sede de Madrid es una constante en `v_empleo`, `v_state_log` y `v_pedido`: al filtrar por Barcelona, Postgres ni lee la tabla de Madrid (medido en la copia local: un día de `v_state_log` de Barcelona, 0,7 ms). Con una vista encima, **cambiar el tipo de una columna** de esas tablas pide soltar la vista antes (lo caza `scripts/comprobar-migraciones.js`, que desde el 16/12 ordena las migraciones por número, como el corredor).
+
+**La puerta: `services/sedes.js`.**
+- El catálogo (`SEDES`: código, nombre y dónde cuelgan sus pantallas) y `validar(sede)`, que hay que pasar siempre antes de pegar una sede al SQL.
+- `MODULOS`: los módulos que ya están en las dos sedes, por su ruta de Madrid. Con eso `permisos.claveDeRuta` lee `/barcelona/<módulo>` como `/<módulo>`, **con su llave de mirar y la de escribir** (las líneas de `RUTA_A_CLAVE` de Plantilla, Selección y ETT devuelven la clave sin más).
+- `cocheDeLaSede(col, sede)`: para Madrid es exactamente `nucleo.deLaFlotaVigilada`; para otra sede, el coche tiene que ser suyo.
+
+**La receta de cada módulo:**
+1. Sus lecturas pasan a recibir la sede, y Madrid pasa `'madrid'`.
+2. Su controlador es una fábrica `crear({ sede })`, que se monta en `modules/Barcelona/barcelona.controller.js`; la pantalla pregunta a su `base`.
+3. Entra en `sedes.MODULOS`, en el menú de Barcelona y en `scripts/comprobar-sedes.js`.
+4. Lleva su prueba (`test/barcelona-<módulo>.test.js`) y la traza de que Madrid da lo mismo.
+
+`node scripts/comprobar-sedes.js` falla si a un módulo de la lista le falta el montaje, el menú o la prueba, o si sus ficheros leen a pelo lo que solo es de Madrid (una línea que de verdad lo necesita lleva `sede-ok: <por qué>`).
+
+**Ya en las dos sedes:** [[Inspeccion de vehiculos]] (16/12/2026).
+

@@ -24,7 +24,11 @@ const fs = require('fs');
 const path = require('path');
 const DIR = path.join(__dirname, '..', 'db');
 
-const ficheros = fs.readdirSync(DIR).filter(f => f.endsWith('.sql')).sort();
+// POR NÚMERO, como las aplica el corredor (services/migraciones.js): ordenadas como
+// texto, «331» iba antes que «60» y una vista nueva parecía viva al correr la 60
+// (16/12/2026, db/331).
+const ficheros = fs.readdirSync(DIR).filter(f => f.endsWith('.sql'))
+  .sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || a.localeCompare(b));
 let problemas = 0;
 const fallo = (f, msg) => { problemas++; console.log(`  MAL  ${f}: ${msg}`); };
 

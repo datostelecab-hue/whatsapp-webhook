@@ -1,12 +1,14 @@
 ---
 tags: [estado, pendientes]
-actualizado: 2026-12-04
+actualizado: 2026-12-16
 ---
 
 # Estado y pendientes
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
+- **Aplicar `db/331`** (16/12/2026), después de desplegar: las vistas comunes de las sedes (`v_empleo`, `v_cuenta_persona`, `v_state_log`, `v_pedido`). Solo crea vistas; no cambia ningún dato y hoy no las lee ninguna pantalla. Es el cimiento de [[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]].
+- **Barcelona con los módulos de Madrid** (plan del 16/12/2026): hecha la Inspección de vehículos. Siguen, en este orden: el resto de flota y taller (facturas de taller, alertas Mapon, mapa, multas y ¿Quién tenía el coche?), el portal y el bot, RR. HH. (con el convenio de Barcelona, que es otro) y control.
 - **Aplicar `db/328`** (15/12/2026), después de desplegar: las propuestas y los ficheros de la IA ([[Asistentes de IA#Cómo cambia cosas la IA]]). Hasta aplicarla, las herramientas que cambian algo fallan al prepararse y «Cambios de la IA» no carga; leer sigue igual. `db/327` ya está aplicada (14/12).
 - **Aplicar `db/326`** (11/12/2026): 51 facturas de taller nuevas leídas de los PDF (iPark de octubre y noviembre, 42 de CABS Atelier, 6 de Discom y una de Hergar), con sus mantenimientos y piezas; 44 reparaciones se enlazan al apunte a mano que ya tenían. Las que ya estaban no se tocan. Después, en Facturas, «Subir PDFs» con la carpeta «Facturas de taller para subir (db-326)» de Descargas: cada fichero casa con su factura por el nombre. Ver la cabecera de `db/326`.
 - **Aplicar `db/325`** (11/12/2026), después de desplegar: la situación «Baja por paternidad o maternidad», su letra «N» en la Bitácora y su asiento del convenio. Pasa las seis paternidades que estaban apuntadas como permiso o baja médica (fichas 23, 322, 99 y 317). Hasta aplicarla nadie la puede elegir, y el código funciona igual que antes. Ver [[Ausencias#La baja por paternidad o maternidad (11/12/2026, db/325)]].

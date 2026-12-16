@@ -91,6 +91,10 @@ La ficha enseña la última inspección entera, por grupos, y el **historial** (
 
 Dos llaves, como [[Vehiculos|Mantenimientos]]: **`/inspecciones`** para mirar y **`/inspecciones/apuntar`** para apuntar, anular e importar. La segunda está marcada `escribir` en el catálogo: cualquier petición que no sea un GET a `/inspecciones` la exige sola, así que un endpoint nuevo nace cerrado. La migración se la dio a quien ya tenía la de Mantenimientos: mirar a Ignacio, Óscar, William y Fernando; apuntar a Óscar, William y Fernando.
 
+## En Barcelona (16/12/2026)
+
+La misma pantalla está en `/barcelona/inspecciones`, con las mismas llaves y **solo los coches de Barcelona** (`crear({ sede })` en el controlador; cada función del servicio recibe la sede). Madrid sigue igual. Ver [[Barcelona#Inspección de vehículos (`/barcelona/inspecciones`, 16/12/2026)]].
+
 ## Lo que falta
 
 - **Las fechas de ITV de aquí no se copian a la ficha del coche** (`vehiculo.itv_caduca`, vacía en toda la flota). Es el siguiente módulo de taller: el Excel de ITV del taller.

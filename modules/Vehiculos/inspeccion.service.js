@@ -23,6 +23,21 @@
 const crypto = require('crypto');
 const repo = require('./inspeccion.repo');
 const { SEDE_FLOTA } = require('../../services/nucleo');
+const sedes = require('../../services/sedes');
+
+// LA SEDE DE LA PANTALLA (16/12/2026, db/331: Barcelona con los módulos de
+// Madrid). Madrid, la de siempre: ve sus coches y los de cualquier sede con
+// inspección, e importa el Excel entero. Otra sede (Barcelona, en
+// /barcelona/inspecciones) ve, apunta, anula e importa SOLO sus coches.
+const deOtraSede = sede => sedes.validar(sede) !== SEDE_FLOTA;
+
+/** En la pantalla de otra sede, el coche tiene que ser suyo. → su ficha */
+async function cocheDe(sede, vehiculoId) {
+  const f = await repo.ficha(vehiculoId);
+  if (!f) throw new Error('No existe ese vehículo');
+  if (deOtraSede(sede) && f.sede !== sede) throw new Error(`Ese coche no es de ${sedes.nombre(sede)}`);
+  return f;
+}
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
   'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -202,7 +217,8 @@ const FALTA_OBS = 'No venía en el Excel de inspecciones del taller: todo en «F
  * matrículas se ignoraron por no estar en el sistema y qué coches quedaron con
  * todo en «Falta».
  */
-async function importar({ base64, fecha } = {}, quien = {}) {
+async function importar({ base64, fecha } = {}, quien = {}, { sede = SEDE_FLOTA } = {}) {
+  const otra = deOtraSede(sede);
   const limpio = String(base64 || '').replace(/^data:[^,]*,/, '');
   if (!limpio) throw new Error('No ha llegado ningún archivo');
   if (fecha && !/^\d{4}-\d{2}-\d{2}$/.test(String(fecha))) throw new Error('La fecha tiene que ser dd/mm/aaaa');
@@ -227,6 +243,15 @@ async function importar({ base64, fecha } = {}, quien = {}) {
 
   const coches = await repo.vehiculosPorMatricula([...porMat.keys()]);
   const ignoradas = [...porMat.keys()].filter(m => !coches.has(m)).sort();
+  // En la pantalla de otra sede, los coches de las demás no se apuntan: se dice cuáles.
+  if (otra) {
+    const ajenos = [...coches.entries()].filter(([, c]) => c.sede !== sede);
+    ajenos.forEach(([m]) => coches.delete(m));
+    if (ajenos.length) {
+      avisos.push(`${ajenos.length} matrícula(s) no son de ${sedes.nombre(sede)} y no se apuntan aquí: ` +
+        ajenos.map(([, c]) => c.matricula).sort().join(', '));
+    }
+  }
   const ultimas = await repo.ultimasHuellas([...coches.values()].map(c => c.id));
 
   const apuntadas = [], sinCambios = [];
@@ -249,12 +274,12 @@ async function importar({ base64, fecha } = {}, quien = {}) {
   // Los que no vienen en el Excel y no tienen NINGUNA inspección: todo en «Falta».
   const enFalta = [];
   const todos = Object.fromEntries(cat.elementos.map(e => [e.codigo, 'falta']));
-  for (const v of await repo.sinNingunaInspeccion()) {
+  for (const v of await repo.sinNingunaInspeccion({ sede: otra ? sede : null })) {
     if (porMat.has(normMat(v.matricula))) continue;
     const d = { vehiculoId: v.id, fecha: null, origen: 'excel', elementos: todos, observaciones: FALTA_OBS };
     d.huella = huellaDe(d);
     await repo.crear(d, quien);
-    enFalta.push(v.matricula + (v.sede && v.sede !== SEDE_FLOTA ? ` (${v.sede})` : ''));
+    enFalta.push(v.matricula + (v.sede && v.sede !== sede ? ` (${v.sede})` : ''));   // la sede, si no es la de la pantalla
   }
 
   console.log(`🔎 [INSPECCIÓN] Excel «${leido.hoja}»: ${apuntadas.length} apuntada(s), ${sinCambios.length} sin cambios, ` +
@@ -276,7 +301,8 @@ const entero = (v, min, max, que) => {
  * Apunta una inspección hecha en el taller. La fecha es obligatoria —lo
  * apuntado a mano sí sabe cuándo se hizo—; lo demás, lo que se haya revisado.
  */
-async function crear(vehiculoId, b = {}, quien = {}) {
+async function crear(vehiculoId, b = {}, quien = {}, { sede = SEDE_FLOTA } = {}) {
+  if (deOtraSede(sede)) await cocheDe(sede, vehiculoId);
   const cat = await repo.catalogos();
   const fecha = String(b.fecha || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) throw new Error('Pon la fecha de la inspección (dd/mm/aaaa)');
@@ -309,31 +335,30 @@ async function crear(vehiculoId, b = {}, quien = {}) {
 }
 
 /** Anula una inspección mal apuntada. Hay que decir por qué. */
-async function anular(id, motivo, quien = {}) {
+async function anular(id, motivo, quien = {}, { sede = SEDE_FLOTA } = {}) {
   if (!String(motivo || '').trim()) throw new Error('Di por qué se anula: queda escrito');
+  if (deOtraSede(sede) && await repo.sedeDeInspeccion(id) !== sede) {
+    throw new Error(`Esa inspección no es de un coche de ${sedes.nombre(sede)}`);
+  }
   return repo.anular(id, motivo, quien);
 }
 
 // ── Lectura ─────────────────────────────────────────────────────────────────
 
-/** La lista: la flota que se vigila y los coches de cualquier sede con inspección. */
-async function lista() {
-  const [filas, cats] = await Promise.all([repo.lista({ sede: SEDE_FLOTA }), catalogos()]);
+/** La lista: la flota que se vigila y los coches de cualquier sede con inspección (otra sede: solo los suyos). */
+async function lista({ sede = SEDE_FLOTA } = {}) {
+  const [filas, cats] = await Promise.all([repo.lista({ sede, soloSuyos: deOtraSede(sede) }), catalogos()]);
   return { filas, catalogos: cats };
 }
 
-async function ficha(vehiculoId) {
-  const f = await repo.ficha(vehiculoId);
-  if (!f) throw new Error('No existe ese vehículo');
-  return f;
-}
+const ficha = (vehiculoId, { sede = SEDE_FLOTA } = {}) => cocheDe(sede, vehiculoId);
 
 /**
  * EL EXCEL, en el formato del taller (inspeccion.excel.js). `ids` son los coches
  * que se ven en la pantalla con sus filtros; sin ellos, la lista entera.
  */
-async function excel({ ids } = {}) {
-  const [filas, cats] = await Promise.all([repo.lista({ sede: SEDE_FLOTA }), catalogos()]);
+async function excel({ ids, sede = SEDE_FLOTA } = {}) {
+  const [filas, cats] = await Promise.all([repo.lista({ sede, soloSuyos: deOtraSede(sede) }), catalogos()]);
   const quiero = ids && ids.length ? new Set(ids.map(String)) : null;
   const elegidas = quiero ? filas.filter(f => quiero.has(String(f.id))) : filas;
   return require('./inspeccion.excel').generar({

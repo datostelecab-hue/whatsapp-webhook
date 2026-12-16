@@ -62,7 +62,7 @@ const jsonGlobal = express.json({ limit: '2mb', verify: (req, _res, buf) => { re
 // peticion por tamano y el limite de dentro no llega a aplicarse nunca.
 const SUBEN_ARCHIVOS = ['/documentos', '/soporte', '/plantilla/api/documento', '/facturas/api/pdf',
   '/inspecciones/api/importar', '/taller/api/citas/importar', '/combustible/api/importar',
-  '/barcelona/mantenimientos/api/citas/importar', '/bitacora/caverel/api/importar',
+  '/barcelona/mantenimientos/api/citas/importar', '/barcelona/inspecciones/api/importar', '/bitacora/caverel/api/importar',
   '/chat/slack/api/exportacion', '/chat/slack/api/ficheros',
   // Los ficheros que sube la IA (db/328): los bytes tal cual, con su express.raw
   // de 15 MB (modules/IA/subidas.controller.js).

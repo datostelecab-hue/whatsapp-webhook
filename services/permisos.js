@@ -18,6 +18,7 @@
 //     reparto de siempre: oficina ↔ trafico); luego se afinan a mano.
 
 const db = require('./db');
+const sedes = require('./sedes');
 
 // ── El catálogo: grupos → módulos (con sus submódulos) ──────────────────────
 // `hijos` son submódulos con clave propia (prefijo más largo = permiso aparte).
@@ -498,6 +499,12 @@ function claveDeRuta(path, metodo) {
   let p = String(path || '').toLowerCase();
   const seg = '/' + (p.split('/')[1] || '');
   if (ALIAS[seg]) p = ALIAS[seg] + p.slice(seg.length);
+  // UN MÓDULO DE LAS DOS SEDES (db/331, 16/12/2026): `/barcelona/inspecciones`
+  // es el módulo `/inspecciones`, con sus llaves de mirar Y de escribir. Las
+  // líneas de RUTA_A_CLAVE de abajo devuelven la clave sin más (el POST no pide
+  // la de escribir); esto no: sigue el camino de siempre con la ruta de Madrid.
+  const deMadrid = sedes.rutaDeMadrid(p);
+  if (deMadrid) p = deMadrid;
   for (const [ruta, clave] of RUTA_A_CLAVE) {
     if (p === ruta || p.startsWith(ruta)) return clave;
   }

@@ -55,8 +55,9 @@ const ORDEN_RECIENTE = 'COALESCE(i.fecha, (i.creado_at AT TIME ZONE \'Europe/Mad
  * Salen los coches VIVOS de la flota que se vigila (`sede`) y, además, los de
  * cualquier sede que tengan alguna inspección: el Excel del taller trae también
  * coches de Barcelona, y Camilo pidió que lo que traiga se apunte y se vea.
+ * Con `soloSuyos` (la pantalla de Barcelona, 16/12/2026), solo los de esa sede.
  */
-async function lista({ sede } = {}) {
+async function lista({ sede, soloSuyos = false } = {}) {
   const r = await db.consulta(`
     SELECT v.id, v.matricula, v.marca_modelo, v.sede,
            ev.etiqueta AS estado_vehiculo,
@@ -72,8 +73,8 @@ async function lista({ sede } = {}) {
       LEFT JOIN cat_resultado_inspeccion r ON r.codigo = i.resultado
       ${ELEMENTOS}
      WHERE v.baja_at IS NULL
-       AND (v.sede = $1 OR i.id IS NOT NULL)
-     ORDER BY v.matricula`, [sede]);
+       AND (v.sede = $1 OR (NOT $2 AND i.id IS NOT NULL))
+     ORDER BY v.matricula`, [sede, !!soloSuyos]);
   return r.rows;
 }
 
@@ -127,14 +128,22 @@ async function ultimasHuellas(vehiculoIds) {
   return new Map(r.rows.map(x => [String(x.vehiculo_id), x]));
 }
 
-/** Coches vivos, de cualquier sede, que no tienen NINGUNA inspección (ni anulada). */
-async function sinNingunaInspeccion() {
+/** Coches vivos que no tienen NINGUNA inspección (ni anulada): de cualquier sede o, con `sede`, de esa. */
+async function sinNingunaInspeccion({ sede = null } = {}) {
   const r = await db.consulta(`
     SELECT v.id, v.matricula, v.sede FROM vehiculo v
      WHERE v.baja_at IS NULL
+       AND ($1::varchar IS NULL OR v.sede = $1::varchar)
        AND NOT EXISTS (SELECT 1 FROM inspeccion_vehiculo i WHERE i.vehiculo_id = v.id)
-     ORDER BY v.matricula`);
+     ORDER BY v.matricula`, [sede]);
   return r.rows;
+}
+
+/** La sede del coche de una inspección (para que una pantalla no anule las de otra sede), o null. */
+async function sedeDeInspeccion(id) {
+  const r = await db.consulta(`
+    SELECT v.sede FROM inspeccion_vehiculo i JOIN vehiculo v ON v.id = i.vehiculo_id WHERE i.id = $1`, [Number(id)]);
+  return r.rows[0] ? r.rows[0].sede : null;
 }
 
 /**
@@ -181,6 +190,6 @@ async function anular(id, motivo, { usuarioId } = {}) {
 }
 
 module.exports = {
-  catalogos, lista, ficha, vehiculosPorMatricula, ultimasHuellas, sinNingunaInspeccion,
+  catalogos, lista, ficha, vehiculosPorMatricula, ultimasHuellas, sinNingunaInspeccion, sedeDeInspeccion,
   crear, anular,
 };

@@ -607,6 +607,14 @@ Camilo sube el código y después aplica la migración. Entre medias:
 
 Pruebas: `test/barcelona-seleccion.test.js`.
 
+## Inspección de vehículos (`/barcelona/inspecciones`, 16/12/2026)
+
+El primer módulo de Madrid montado con la receta de las sedes ([[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]]): **la misma pantalla y las mismas llaves** (`/inspecciones` para mirar, `/inspecciones/apuntar` para apuntar, anular e importar), con la sede puesta por el montaje. En producción había 8 inspecciones de coches de Barcelona, que hasta hoy solo se veían en la de Madrid.
+
+- **Solo sus coches.** La lista, la ficha, apuntar, anular y el Excel de descarga son los de Barcelona. Un coche de Madrid (o una inspección de un coche de Madrid) da «no es de Barcelona».
+- **El Excel del taller**, subido aquí, apunta solo los de Barcelona. Los de Madrid que vengan en él no se apuntan, y se dice cuáles. El «todo en Falta» va solo a los coches de Barcelona sin ninguna inspección.
+- **Madrid no cambia**: sigue viendo sus coches y los de cualquier sede con inspección, e importando el Excel entero.
+
 ## Las piezas
 
 ```

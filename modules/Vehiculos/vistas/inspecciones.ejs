@@ -88,5 +88,5 @@
   </div>
 </div>
 
-<script type="application/json" id="datos-servidor"><%- json({ puedeApuntar: !!puedeApuntar, catalogos: catalogos || { elementos: [], estados: [], resultados: [] } }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({ base: typeof base !== 'undefined' && base ? base : '/inspecciones', puedeApuntar: !!puedeApuntar, catalogos: catalogos || { elementos: [], estados: [], resultados: [] } }) %></script>
 <script src="<%= est('/assets/js/vistas/Vehiculos/inspecciones.js') %>"></script>

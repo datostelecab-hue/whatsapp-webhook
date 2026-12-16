@@ -5,6 +5,8 @@
 (function () {
   const DEL_SERVIDOR = Casa.datos();
   const PUEDE = DEL_SERVIDOR.puedeApuntar;
+  // Dónde preguntar: '/inspecciones' o, en Barcelona, '/barcelona/inspecciones' (16/12/2026).
+  const BASE = DEL_SERVIDOR.base || '/inspecciones';
   let CAT = DEL_SERVIDOR.catalogos;
   const { esc, fecha, etiqueta } = Listado.fmt;
   const $ = s => document.querySelector(s);
@@ -74,7 +76,7 @@
     titulo: 'Inspección de vehículos',
     icono: 'fa-clipboard-check',
     clave: 'id',
-    origen: '/inspecciones/api/lista',
+    origen: BASE + '/api/lista',
     vacio: 'No hay coches que coincidan.',
     buscar: { texto: 'Buscar matrícula, modelo, observaciones…', campos: ['matricula', 'marca', 'modelo', 'marca_modelo', 'observaciones'] },
 
@@ -146,7 +148,7 @@
       if (!vis.length) return;
       const ids = vis.length === lst.filas.length ? '' : vis.map(f => f.id).join(',');
       try {
-        const r = await fetch('/inspecciones/api/excel' + (ids ? '?ids=' + ids : ''));
+        const r = await fetch(BASE + '/api/excel' + (ids ? '?ids=' + ids : ''));
         if (!r.ok) throw new Error(((await r.json().catch(() => null)) || {}).msg || 'Error ' + r.status);
         const url = URL.createObjectURL(await r.blob());
         const a = document.createElement('a');
@@ -181,7 +183,7 @@
 
     // ══════════ LA FICHA ══════════
     detalle: {
-      origen: id => `/inspecciones/api/ficha/${id}`,
+      origen: id => `${BASE}/api/ficha/${id}`,
       titulo: d => d.matricula,
       subtitulo: d => [d.marca_modelo, d.sede ? d.sede.charAt(0).toUpperCase() + d.sede.slice(1) : '', d.estado_vehiculo].filter(Boolean).join(' · '),
       acciones: [
@@ -266,7 +268,7 @@
         ayuda: 'No se borra: queda anulada, con tu nombre y el motivo.' },
     ], { textoBoton: 'Anular' });
     if (!v) return;
-    try { await post(`/inspecciones/api/inspeccion/${i.inspeccion_id}/anular`, { motivo: v.motivo }); Dialogo.hecho('Inspección anulada'); await lst.recargar(); }
+    try { await post(`${BASE}/api/inspeccion/${i.inspeccion_id}/anular`, { motivo: v.motivo }); Dialogo.hecho('Inspección anulada'); await lst.recargar(); }
     catch (e) { await Dialogo.aviso({ titulo: 'No se pudo anular', texto: e.message, tono: 'error' }); }
   }
 
@@ -361,7 +363,7 @@
       const boton = $('#ins-guardar');
       boton.disabled = true;
       try {
-        await post(`/inspecciones/api/vehiculo/${enCurso.ficha.id}/inspeccion`, {
+        await post(`${BASE}/api/vehiculo/${enCurso.ficha.id}/inspeccion`, {
           fecha: fechaIso, marca: $('#ins-marca').value, modelo: $('#ins-modelo').value, elementos,
           itvMes: itv.mes, itvAnio: itv.anio, vtcDelanteraMes: vd.mes, vtcDelanteraAnio: vd.anio,
           vtcTraseraMes: vt.mes, vtcTraseraAnio: vt.anio,
@@ -393,7 +395,7 @@
       if (!v) return;
       const base64 = await new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.readAsDataURL(f); });
       try {
-        const r = await post('/inspecciones/api/importar', { base64, fecha: v.fecha || null });
+        const r = await post(BASE + '/api/importar', { base64, fecha: v.fecha || null });
         const lista_ = (xs, vacio) => (xs && xs.length ? `<p class="text-sm mt-1 font-mono">${xs.map(esc).join(', ')}</p>` : `<p class="text-sm text-telecab-muted mt-1">${vacio}</p>`);
         await Dialogo.aviso({
           titulo: 'Excel importado', tono: 'ok', ancho: 'max-w-xl',

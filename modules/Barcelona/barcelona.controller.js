@@ -82,6 +82,9 @@ router.use('/plantilla', require('./plantilla.controller'));
 // (RUTA_A_CLAVE): Camilo eligió «Las llaves de Madrid».
 router.use('/seleccion', require('../Seleccion/seleccion.controller').crear({ sede: 'barcelona' }));
 router.use('/ett', require('../Seleccion/ett.controller').crear({ sede: 'barcelona' }));
+// INSPECCIÓN DE VEHÍCULOS (16/12/2026, db/331): la de Madrid con la sede de aquí y sus
+// mismas llaves (services/sedes.MODULOS). Solo sus coches.
+router.use('/inspecciones', require('../Vehiculos/inspeccion.controller').crear({ sede: 'barcelona' }));
 
 // ── El planificador ────────────────────────────────────────────────────────
 // db/234 (06/11/2026): el de Madrid con los datos de Barcelona; db/236 (el
