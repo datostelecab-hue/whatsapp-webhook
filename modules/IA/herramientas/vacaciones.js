@@ -52,17 +52,27 @@ const FIN = '9999-12-31';
 const DIAS_SEMANA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 const r1 = n => Math.round(Number(n || 0) * 10) / 10;
 const r4 = n => Math.round(Number(n || 0) * 10000) / 10000;
+// Un conductor libra en sus vacaciones de 2 a 6 días (17/12/2026, db/332); la oficina, dos.
 const ESQUEMA_LIBRA = {
+  type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, minItems: vacaciones.LIBRA_MIN, maxItems: vacaciones.LIBRA_MAX, uniqueItems: true,
+  description: `Los días de la semana que libra durante las vacaciones, de ${vacaciones.LIBRA_MIN} a ${vacaciones.LIBRA_MAX} (1 = lunes … 7 = domingo), p. ej. [6, 7] o [5, 6, 7].`,
+};
+const ESQUEMA_LIBRA_OFICINA = {
   type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, minItems: 2, maxItems: 2, uniqueItems: true,
   description: 'Los dos días de la semana que libra durante las vacaciones (1 = lunes … 7 = domingo), p. ej. [6, 7].',
 };
 
-/** Los dos días que libra: exactamente dos, distintos, de 1 a 7. Ordenados. */
-function dosDias(libra) {
+/**
+ * Los días que libra: distintos, de 1 a 7, ordenados. Un conductor, de 2 a 6
+ * (db/332); la oficina, exactamente dos (`{ min: 2, max: 2 }`).
+ */
+function diasLibra(libra, { min = vacaciones.LIBRA_MIN, max = vacaciones.LIBRA_MAX } = {}) {
   const lista = Array.isArray(libra) ? libra.map(Number) : [];
   const unicos = [...new Set(lista)];
-  if (lista.length !== 2 || unicos.length !== 2 || unicos.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
-    throw fallo('«libra» son dos días distintos de la semana, de 1 (lunes) a 7 (domingo): por ejemplo [6, 7]');
+  if (lista.length < min || lista.length > max || unicos.length !== lista.length || unicos.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
+    throw fallo(min === max
+      ? '«libra» son dos días distintos de la semana, de 1 (lunes) a 7 (domingo): por ejemplo [6, 7]'
+      : `«libra» son de ${min} a ${max} días distintos de la semana, de 1 (lunes) a 7 (domingo): por ejemplo [6, 7] o [5, 6, 7]`);
   }
   return unicos.sort((a, b) => a - b);
 }
@@ -202,8 +212,8 @@ const simularVacaciones = {
   titulo: 'Simular unas vacaciones de un conductor',
   descripcion:
     'Simula unas vacaciones de UN conductor de la plantilla propia de MADRID sin guardar nada, como el botón «Simular vacaciones» de su ficha: ' +
-    'cuántos días naturales son, cuántos libra (sus dos días de libranza no gastan), cuántos gastaría de verdad (lo que ya son vacaciones no se cuenta dos veces), ' +
-    'qué festivos caen y el saldo que le quedaría. Si no se dan los dos días que libra, usa los del planificador cuando son exactamente dos; ' +
+    'cuántos días naturales son, cuántos libra (sus días de libranza, de 2 a 6, no gastan), cuántos gastaría de verdad (lo que ya son vacaciones no se cuenta dos veces), ' +
+    'qué festivos caen y el saldo que le quedaría. Si no se dan los días que libra, usa los del planificador cuando son de 2 a 6; ' +
     'si no, devuelve la propuesta (faltaLibra=true) para que la persona elija. OJO: «quedaria» parte del saldo de HOY y no suma lo que generará hasta esas fechas: ' +
     'no prometas días futuros. No mira la capacidad de la flota ni las fechas bloqueadas, y no pide ni aprueba nada. Necesita el id de la ficha (buscar_persona).',
   ruta: ['GET', '/vacaciones/api/simular/:id'],
@@ -222,16 +232,17 @@ const simularVacaciones = {
   async ejecutar(args) {
     const id = args.conductor_id;
     const { desde, hasta } = rango(args.desde, args.hasta, 366);
-    let libra = args.libra == null ? null : dosDias(args.libra);
+    let libra = args.libra == null ? null : diasLibra(args.libra);
     let libraDe = 'a_mano';
     let propuesta = null;
     if (!libra) {
       // Como paraDecidir: los del planificador, solo si son exactamente dos.
       propuesta = await vacaciones.libranzasSugeridas(id, desde);
-      if ((propuesta.propuestos || []).length === 2) { libra = propuesta.propuestos.map(Number); libraDe = 'planificador'; }
+      const n = (propuesta.propuestos || []).length;
+      if (n >= vacaciones.LIBRA_MIN && n <= vacaciones.LIBRA_MAX) { libra = propuesta.propuestos.map(Number); libraDe = 'planificador'; }
     }
     if (!libra) {
-      // Faltan los dos días: el saldo de hoy y lo que dice el planificador, para que se elijan.
+      // Faltan los días que libra: el saldo de hoy y lo que dice el planificador, para que se elijan.
       const r = await fichaOMotivo(id, () => vacaciones.ficha(id, { permisosConvenio: false }));
       if (r.sinSaldo) return r.sinSaldo;
       const f = r.ficha;
@@ -241,7 +252,7 @@ const simularVacaciones = {
         propuesta: { segunPlanificador: propuesta.segunPlanificador || [], propuestos: propuesta.propuestos || [],
           texto: propuesta.texto, sinPlan: !!propuesta.sinPlan },
         saldo: f.saldo, programadas: f.programadas, saldoTras: f.saldoTras, deBaja: !!f.deBaja,
-        texto: 'Para simular hacen falta los dos días que libra durante las vacaciones (libra = [d, d], 1 = lunes … 7 = domingo).',
+        texto: 'Para simular hacen falta los días que libra durante las vacaciones, de 2 a 6 (libra = [d, d, …], 1 = lunes … 7 = domingo).',
       };
     }
     const r = await fichaOMotivo(id, () => vacaciones.simular(id, { desde, hasta, libra: libra.join(',') }));
@@ -381,7 +392,7 @@ const misVacaciones = {
       incluir_permisos: { type: 'boolean', default: true, description: 'Añade el banco de asuntos propios y el histórico de sus permisos.' },
       desde: { type: 'string', format: 'date', description: 'Para simular: primer día de las vacaciones, AAAA-MM-DD (va con «hasta»).' },
       hasta: { type: 'string', format: 'date', description: 'Para simular: último día, AAAA-MM-DD; como mucho 366 días después.' },
-      libra: { ...ESQUEMA_LIBRA, description: 'Para simular: sus dos días de libranza (1 = lunes … 7 = domingo). Por defecto, sábado y domingo.' },
+      libra: { ...ESQUEMA_LIBRA_OFICINA, description: 'Para simular: sus dos días de libranza (1 = lunes … 7 = domingo). Por defecto, sábado y domingo.' },
     },
     additionalProperties: false,
   },
@@ -393,7 +404,7 @@ const misVacaciones = {
     if (simula && (args.desde == null || args.hasta == null)) throw fallo('Para simular hacen falta las dos fechas: «desde» y «hasta».');
     if (!simula && args.libra != null) throw fallo('«libra» es para simular: dale también «desde» y «hasta».');
     const fechas = simula ? rango(args.desde, args.hasta, 366) : null;
-    const libra = args.libra == null ? null : dosDias(args.libra);
+    const libra = args.libra == null ? null : diasLibra(args.libra, { min: 2, max: 2 });
 
     const m = await deLaOficina(() => oficina.mias(q));
     if (m.sinMigracion) return { sinMigracion: true, texto: 'Las vacaciones de la oficina aún no están en esta base (falta la migración db/263).' };

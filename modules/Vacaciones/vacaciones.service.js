@@ -213,8 +213,8 @@ function saldoDe(p, tramos, festivos, horas, hoy, laborados, plan, justificados)
     if (t.estado === 'vacaciones') {
       if (!pasado && !futuro) continue;
       // Solo los días que le tocaba trabajar: sus libranzas se mantienen (las
-      // dos puestas a mano, si las lleva; si no, las del planificador).
-      const libra = (t.libra_dias || []).length === 2 ? t.libra_dias.map(Number) : null;
+      // puestas a mano, si las lleva —de 2 a 6 desde db/332—; si no, las del planificador).
+      const libra = (t.libra_dias || []).length >= libranzas.LIBRA_MIN ? t.libra_dias.map(Number) : null;
       // UNAS VACACIONES QUE EMPEZARON ANTES DE 2026 NO RESTAN NADA, tampoco los
       // días que caen ya en 2026 (12/11/2026, Camilo, con las de Jorge Humberto
       // Romero Gutierrez del 22/12/2025 al 16/01/2026: «Que esas −16 no existan
@@ -553,7 +553,7 @@ async function simular(id, { desde, hasta, libra } = {}, { hoy = hoyMadrid() } =
   if (!a || !b) throw new Error('Faltan el primer y el último día');
   if (b < a) throw new Error('El último día va antes que el primero');
   if (dias(a, b) > 366) throw new Error('Como mucho un año de una vez');
-  const dosDias = libranzas.dosDiasLibra(libra);
+  const diasMano = libranzas.diasLibra(libra);
   // La misma persona y el mismo saldo que la ficha (sin los permisos del
   // convenio, que el simulador no enseña).
   const f = await ficha(id, { hoy, permisosConvenio: false });
@@ -564,7 +564,7 @@ async function simular(id, { desde, hasta, libra } = {}, { hoy = hoyMadrid() } =
   const lista = [];
   for (let d = a; d <= b; d = mas(d, 1)) {
     const t = ya(d);
-    const cuenta = libranzas.cuentaConLibra(dosDias, d);
+    const cuenta = libranzas.cuentaConLibra(diasMano, d);
     lista.push({ dia: d, dow: libranzas.isodow(d), trabaja: cuenta, por: 'a-mano',
       cuenta, festivo: fest.get(d) || null, ya: t ? t.estado : null });
   }
@@ -579,8 +579,8 @@ async function simular(id, { desde, hasta, libra } = {}, { hoy = hoyMadrid() } =
     yaDeVacaciones: lista.filter(d => d.ya === 'vacaciones').length,
     otraAusencia: lista.filter(d => d.ya && d.ya !== 'vacaciones').length,
     sinCuadrante: 0,
-    libra: dosDias,
-    diasQueLibra: dosDias.map(n => DIAS_SEMANA[n - 1]),
+    libra: diasMano,
+    diasQueLibra: diasMano.map(n => DIAS_SEMANA[n - 1]),
     segunPlanificador: segun, sinPlan: !q0 || q0.trabaja === null,
     saldo: f.saldo, programadas: f.programadas, saldoTras: f.saldoTras, quedaria: r2(f.saldoTras - nuevos),
     deBaja: f.deBaja, dias: lista,
@@ -589,10 +589,10 @@ async function simular(id, { desde, hasta, libra } = {}, { hoy = hoyMadrid() } =
 
 /**
  * LO QUE LIBRA SEGÚN EL PLANIFICADOR la semana que empieza `desde` (hoy si no se
- * dice), para proponer a mano los dos días de unas vacaciones (db/233). Si son
- * dos o menos se proponen marcados (a Angel Lopez Gomez le sale uno: falta
- * elegir el otro); si son más —un CT que trabaja dos días—, no se marca nada.
- * Quien las pone elige; esto solo ayuda.
+ * dice), para proponer a mano los días de unas vacaciones (db/233; de 2 a 6 desde
+ * db/332). Se proponen marcados los que libra, hasta seis (a Angel Lopez Gomez le
+ * sale uno: falta elegir otro; a un CT que libra cinco, los cinco). Quien las
+ * pone elige; esto solo ayuda.
  */
 async function libranzasSugeridas(id, desde, { hoy = hoyMadrid() } = {}) {
   const n = Number(id);
@@ -605,11 +605,11 @@ async function libranzasSugeridas(id, desde, { hoy = hoyMadrid() } = {}) {
   const sinPlan = !q || q.trabaja === null;
   const texto = sinPlan
     ? 'El planificador no dice qué libra (no tiene plaza, o es antes del 03/09/2026).'
-    : !segun.length ? 'Según el planificador no libra ningún día esa semana: elige los dos de sus vacaciones.'
-    : segun.length === 1 ? `Según el planificador libra solo el ${libranzas.nombresDias(segun)}: elige el segundo día.`
-      : segun.length === 2 ? `Según el planificador libra ${libranzas.nombresDias(segun)}.`
-        : `Según el planificador libra ${segun.length} días a la semana (${libranzas.nombresDias(segun)}): elige los dos de sus vacaciones.`;
-  return { desde: d, segunPlanificador: segun, propuestos: segun.length <= 2 ? segun : [], texto, sinPlan };
+    : !segun.length ? `Según el planificador no libra ningún día esa semana: elige los de sus vacaciones (de ${libranzas.LIBRA_MIN} a ${libranzas.LIBRA_MAX}).`
+    : segun.length < libranzas.LIBRA_MIN ? `Según el planificador libra solo el ${libranzas.nombresDias(segun)}: elige al menos otro día.`
+      : segun.length <= libranzas.LIBRA_MAX ? `Según el planificador libra ${libranzas.nombresDias(segun)}.`
+        : `Según el planificador no trabaja ningún día esa semana: elige los que libra en sus vacaciones (de ${libranzas.LIBRA_MIN} a ${libranzas.LIBRA_MAX}).`;
+  return { desde: d, segunPlanificador: segun, propuestos: segun.length <= libranzas.LIBRA_MAX ? segun : [], texto, sinPlan };
 }
 
 // ── Cambiar unas vacaciones ya aprobadas ────────────────────────────────────
@@ -633,8 +633,8 @@ async function cambiarVacaciones(conductorId, filaId, datos = {}, quien = {}, { 
   const nuevas = validarCambio(t, datos, hoy);
   const motivo = datos.motivo === undefined ? undefined : String(datos.motivo || '').trim();
   const cambiaMotivo = motivo !== undefined && motivo !== (t.motivo || '');
-  // Los dos días que libra (db/233): solo mientras no hayan empezado.
-  const libra = datos.libraDias === undefined ? null : libranzas.dosDiasLibra(datos.libraDias);
+  // Los días que libra (db/233; de 2 a 6 desde db/332): solo mientras no hayan empezado.
+  const libra = datos.libraDias === undefined ? null : libranzas.diasLibra(datos.libraDias);
   if (libra) aFuturo.validarLibra(t, libra, hoy);
   const cambiaLibra = !!libra && String(libra) !== String((t.libra_dias || []).map(Number).sort((a, b) => a - b));
   if (nuevas.desde === t.desde && nuevas.hasta === t.hasta && !cambiaMotivo && !cambiaLibra) {
@@ -749,9 +749,10 @@ async function paraDecidir(id, { desde, hasta } = {}, { hoy = hoyMadrid() } = {}
   if (b < a) throw new Error('La vuelta va antes que el primer día');
   const finCob = dias(a, b) > 62 ? mas(a, 61) : b;
   const sug = await libranzasSugeridas(n, a, { hoy }).catch(() => ({ propuestos: [] }));
-  const libra = (sug.propuestos || []).length === 2 ? sug.propuestos.join(',') : '';
-  // Sin los dos días que libra (el planificador da otros), el saldo de hoy sin
-  // «lo que gastaría»: esos dos días se eligen al aplicarlas.
+  const nPro = (sug.propuestos || []).length;
+  const libra = nPro >= libranzas.LIBRA_MIN && nPro <= libranzas.LIBRA_MAX ? sug.propuestos.join(',') : '';
+  // Sin los días que libra (el planificador no da de 2 a 6), el saldo de hoy sin
+  // «lo que gastaría»: esos días se eligen al aplicarlas.
   const [sim, letra, fuera, cob, capacidad] = await Promise.all([
     (libra ? simular(n, { desde: a, hasta: b, libra }, { hoy })
       : ficha(n, { hoy }).then(f => ({ saldo: f.saldo, programadas: f.programadas, saldoTras: f.saldoTras, nuevos: null, quedaria: null,
@@ -795,7 +796,7 @@ async function comprobarCambioVacaciones(conductorId, filaId, datos = {}, quien 
   const nuevas = validarCambio(t, datos, hoy);
   const motivo = datos.motivo === undefined ? undefined : String(datos.motivo || '').trim();
   const cambiaMotivo = motivo !== undefined && motivo !== (t.motivo || '');
-  const libra = datos.libraDias === undefined ? null : libranzas.dosDiasLibra(datos.libraDias);
+  const libra = datos.libraDias === undefined ? null : libranzas.diasLibra(datos.libraDias);
   if (libra) aFuturo.validarLibra(t, libra, hoy);
   const cambiaLibra = !!libra && String(libra) !== String((t.libra_dias || []).map(Number).sort((a, b) => a - b));
   if (nuevas.desde === t.desde && nuevas.hasta === t.hasta && !cambiaMotivo && !cambiaLibra) {
@@ -832,6 +833,8 @@ async function solapesDe({ conductorId = null, id = null } = {}) {
 module.exports = {
   comprobarCambioVacaciones, tramoDeVacaciones, solapesDe,
   paraDecidir, resolverSolape,
+  // Cuántos días puede librar un conductor en sus vacaciones (db/332): de 2 a 6.
+  LIBRA_MIN: libranzas.LIBRA_MIN, LIBRA_MAX: libranzas.LIBRA_MAX,
   TASA, TOPE_MES, DESDE_HISTORICO, UMBRAL_LABORADO, UMBRAL_FESTIVO, FESTIVOS_PAGADOS_HASTA, NUCLEO_DESDE, ASUNTOS_PROPIOS, AP_POR_ANIO,
   lista, ficha, sinSaldoPorque, simular, libranzasSugeridas, sellarFestivos, cambiarVacaciones, corregirVacaciones,
   _saldoDe: saldoDe, _validarCambio: validarCambio,

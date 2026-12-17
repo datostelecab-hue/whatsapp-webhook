@@ -24,9 +24,10 @@
   const tope = num(R.topeMes, 2);
   // Un día laborado: más de estas horas (06/11/2026).
   const umbralL = num(R.umbralLaborado, 0);
-  // Los dos días que libra en unas vacaciones (db/233), en palabras: «miércoles y jueves».
+  // Los días que libra en unas vacaciones (db/233; de 2 a 6 desde db/332), en
+  // palabras: «miércoles y jueves», «lunes, miércoles y jueves».
   const DIA_NOMBRE = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
-  const nombresLibra = l => (l || []).map(n => DIA_NOMBRE[Number(n) - 1]).filter(Boolean).join(' y ');
+  const nombresLibra = l => { const n = (l || []).map(x => DIA_NOMBRE[Number(x) - 1]).filter(Boolean); return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n.at(-1) : (n[0] || ''); };
   // Los festivos hasta este día se pagaron (06/11/2026): suman los de después.
   const diaSiguiente = d => (d ? new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10) : '');
   const horasTxt = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return s ? `${h} h ${String(m).padStart(2, '0')} min` : '—'; };
@@ -49,7 +50,7 @@
   }
 
   const AYUDA_SALDO = `Generadas: ${tasa} días por cada día trabajado más de ${umbralL} h, con una J aprobada o de baja médica (cada día de baja cuenta, también los que libraría), como mucho ${tope} al mes, desde el alta (o desde el ${f(R.desde)}). Los festivos van aparte y no entran en el tope.\n` +
-    `+ 1 día por cada festivo en el que trabajó más de ${R.umbralHoras} h, desde el ${f(diaSiguiente(R.festivosPagadosHasta))} (los de antes se pagaron en la nómina).\n− Vacaciones disfrutadas: solo los días que le tocaba trabajar; los dos que libra en cada vacaciones (puestos a mano) no cuentan.\n` +
+    `+ 1 día por cada festivo en el que trabajó más de ${R.umbralHoras} h, desde el ${f(diaSiguiente(R.festivosPagadosHasta))} (los de antes se pagaron en la nómina).\n− Vacaciones disfrutadas: solo los días que le tocaba trabajar; los que libra en cada vacaciones (puestos a mano) no cuentan.\n` +
     `Los asuntos propios van aparte: ${R.apPorAnio} días al año, y cada día que coge resta de ese banco, no de las vacaciones.`;
 
   const ESTADO_FESTIVO = {
@@ -114,7 +115,7 @@
 
     nota: () => ({ tono: 'info', icono: 'fa-scale-balanced',
       texto: `Saldo = ${tasa} días por cada día trabajado más de ${umbralL} h, justificado o de baja médica (cada día de baja), como mucho ${tope} al mes, desde el alta (o desde el ${f(R.desde)}) · ` +
-        `+ 1 día por festivo trabajado más de ${R.umbralHoras} h desde el ${f(diaSiguiente(R.festivosPagadosHasta))} (los de antes se pagaron) · − vacaciones disfrutadas, sin los dos días que libra. ` +
+        `+ 1 día por festivo trabajado más de ${R.umbralHoras} h desde el ${f(diaSiguiente(R.festivosPagadosHasta))} (los de antes se pagaron) · − vacaciones disfrutadas, sin los días que libra. ` +
         `Los asuntos propios, aparte: ${R.apPorAnio} días al año, y cada día que coge resta de ese banco.` }),
 
     filtros: [
@@ -221,7 +222,7 @@
               { titulo: 'Hasta', campo: 'hasta', clase: 'whitespace-nowrap tabular-nums', pinta: v => f(v) || DASH },
               { titulo: 'Días', campo: 'dias', clase: 'tabular-nums', ayuda: 'Días naturales, del primero al último.' },
               { titulo: 'Libranzas', campo: 'libranzas', clase: 'whitespace-nowrap tabular-nums',
-                ayuda: 'Los días que libra en esas vacaciones: no cuentan. Las nuevas llevan sus dos días puestos a mano; las de antes, los del cuadrante.',
+                ayuda: 'Los días que libra en esas vacaciones: no cuentan. Las nuevas llevan sus días puestos a mano (de 2 a 6); las de antes, los del cuadrante.',
                 pinta: (v, x) => (v ? String(v) : DASH) + ((x.libraDias || []).length
                   ? `<span class="block text-[11px] text-telecab-muted" title="Puestos a mano al aprobarlas">libra ${esc(nombresLibra(x.libraDias))}</span>` : '') + (x.sinCuadrante
                   ? `<span class="block text-[11px] text-telecab-muted" title="Antes del planificador (03/09/2026), o sin plaza: no se sabe qué libraba y cada día cuenta 5/7 (una semana, 5 días).">${x.sinCuadrante} sin cuadrante, a 5 de cada 7</span>` : '') },
@@ -344,7 +345,7 @@
    * tocaba (su plaza; si ese día no tiene, la última) y aquí se pinta el
    * calendario. No guarda nada.
    */
-  // Los dos días que libra en unas vacaciones (db/233): lo que propone el
+  // Los días que libra en unas vacaciones (db/233; de 2 a 6 desde db/332): lo que propone el
   // planificador y el texto que lo explica. Si no responde, se eligen igual.
   async function propuestaLibra(id, desde) {
     try {
@@ -354,20 +355,21 @@
     } catch (e) { /* sin propuesta */ }
     return { propuestos: [], texto: '' };
   }
-  const NOTA_LIBRA = 'Siempre dos días. Solo valen para estas vacaciones: esos días no cuentan y, al volver, libra lo que diga el planificador.';
+  // De 2 a 6 desde el 17/12/2026 (db/332): «muchos libran más de 2».
+  const NOTA_LIBRA = 'De 2 a 6 días: los que libre de verdad. Solo valen para estas vacaciones: esos días no cuentan y, al volver, libra lo que diga el planificador.';
 
   async function simular(d, antes) {
-    // LOS DOS DÍAS QUE LIBRA, A MANO (06/11/2026). Camilo: «En el simulador debe
-    // de decir los días que libra pero A MANO … sí o sí tienen que ser dos días».
+    // LOS DÍAS QUE LIBRA, A MANO (06/11/2026). Camilo: «En el simulador debe
+    // de decir los días que libra pero A MANO». Eran dos; desde el 17/12/2026, de 2 a 6.
     // Se proponen los del planificador; quien simula los cambia.
     const sug = antes ? { propuestos: antes.libra, texto: '' } : await propuestaLibra(d.id);
     const v = await Dialogo.formulario(`Simular vacaciones de ${d.nombre}`, [
       { id: 'desde', etiqueta: 'Primer día', tipo: 'fecha', obligatorio: true, valor: antes ? f(antes.desde) : '' },
       { id: 'hasta', etiqueta: 'Último día', tipo: 'fecha', obligatorio: true, valor: antes ? f(antes.hasta) : '' },
-      { id: 'libra', etiqueta: 'Los dos días que libra en las vacaciones', tipo: 'semana', exactos: 2,
+      { id: 'libra', etiqueta: 'Los días que libra en las vacaciones', tipo: 'semana', entre: [2, 6],
         valor: sug.propuestos || [], ayuda: sug.texto || NOTA_LIBRA },
     ], { textoBoton: 'Simular', textoCancelar: 'Cerrar',
-         nota: 'Cuentan todos los días menos los dos que libra cada semana. Sus libranzas del planificador no cambian: al volver, libra lo suyo. No se guarda nada.' });
+         nota: 'Cuentan todos los días menos los que libra cada semana (de 2 a 6). Sus libranzas del planificador no cambian: al volver, libra lo suyo. No se guarda nada.' });
     if (!v) return;
     let s;
     try {
@@ -457,12 +459,12 @@
     campos.push(
       { id: 'hasta', etiqueta: 'Último día', tipo: 'fecha', valor: f(x.hasta),
         ayuda: 'El último día de vacaciones. Al siguiente vuelve al cuadrante solo.' });
-    // Los dos días que libra (db/233), mientras no hayan empezado. Las de antes
+    // Los días que libra (db/233; de 2 a 6 desde db/332), mientras no hayan empezado. Las de antes
     // no los tienen: se proponen los del planificador y hay que elegirlos.
     // Las empezadas que aún no los llevan (de antes de db/233) los reciben una vez.
     if (!x.empezadas || !(x.libraDias || []).length) {
       const sug = (x.libraDias || []).length ? { propuestos: x.libraDias, texto: '' } : await propuestaLibra(d.id, x.desde);
-      campos.push({ id: 'libraDias', etiqueta: 'Los dos días que libra en las vacaciones', tipo: 'semana', exactos: 2,
+      campos.push({ id: 'libraDias', etiqueta: 'Los días que libra en las vacaciones', tipo: 'semana', entre: [2, 6],
         valor: sug.propuestos || [], ayuda: sug.texto || NOTA_LIBRA });
     }
     campos.push({ id: 'motivo', etiqueta: 'Motivo', tipo: 'texto-largo', valor: x.motivo || '' });

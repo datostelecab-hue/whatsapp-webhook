@@ -39,6 +39,17 @@ test/descuentos.test.js
 
 Todo al [[Libro de auditoria]] (`descuento_nomina` y `descuento_aplicacion`); lo que nace solo, como «Bot telecab».
 
+## Corregir el importe al aprobar (17/12/2026)
+
+Camilo: *«que Diana, al aceptar un descuento de nómina proveniente de Recaudación, pueda cambiar el valor y aprobar, porque puede que Mercedes se equivoque»*.
+
+- **En la pantalla:** «Aprobar» trae la casilla **Importe**, con el que se apuntó. Si se cambia, se aprueba por el nuevo. Vale para cualquier origen.
+- **Solo mientras está por aprobar:** todavía no se ha descontado nada, así que cambian el importe y el saldo a la vez.
+- **El libro** guarda el antes y el después, con el motivo «Descuento aprobado con el importe corregido: de X € a Y €».
+- **La IA:** `aprobar_descuento` admite `importe`, y el resumen que se confirma dice a cuánto se corrige.
+
+Prueba: `test/descuentos.test.js` («quien aprueba corrige el importe al aprobar»).
+
 ## Llaves
 
 - `/descuentos`: mirar. `/descuentos/proponer`: proponer y subir pruebas. `/descuentos/aprobar`: aprobar, anular, aplazar y cerrar el mes. Todas `manual`.

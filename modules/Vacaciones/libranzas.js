@@ -93,18 +93,34 @@ const cuenta = x => !x || x.trabaja !== false;
 const NOMBRE_DIA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
 
 /**
- * Los dos días que libra en unas vacaciones, ordenados: exactamente dos,
+ * CUÁNTOS DÍAS LIBRA UN CONDUCTOR EN SUS VACACIONES (17/12/2026, db/332). Camilo:
+ * «que se puedan agregar más días de libranza en las vacaciones de los conductores,
+ * ya que muchos libran más de 2, y que se pueda simular y aprobar». Eran dos, ni
+ * uno más (06/11/2026, db/233); ahora de 2 a 6: siempre queda al menos un día de
+ * la semana que gasta vacaciones. La oficina sigue con dos (`dosDiasLibra`).
+ */
+const LIBRA_MIN = 2;
+const LIBRA_MAX = 6;
+
+/**
+ * Los días que libra en unas vacaciones, ordenados: entre `min` y `max`,
  * distintos, de 1 a 7. Admite [3, 4] o '3,4'. Lanza con el porqué.
  */
-function dosDiasLibra(v) {
+function diasLibra(v, { min = LIBRA_MIN, max = LIBRA_MAX } = {}) {
   const lista = (Array.isArray(v) ? v : String(v == null ? '' : v).split(','))
     .map(x => String(x).trim()).filter(Boolean).map(Number);
   const unicos = [...new Set(lista)];
-  if (lista.length !== 2 || unicos.length !== 2 || unicos.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
-    throw new Error('Elige los dos días que libra durante las vacaciones: siempre son dos, distintos.');
+  if (lista.length < min || lista.length > max || unicos.length !== lista.length
+      || unicos.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
+    throw new Error(min === max
+      ? 'Elige los dos días que libra durante las vacaciones: siempre son dos, distintos.'
+      : `Elige los días que libra durante las vacaciones: de ${min} a ${max}, distintos.`);
   }
   return unicos.sort((a, b) => a - b);
 }
+
+/** Los dos días que libra en unas vacaciones de la OFICINA: exactamente dos (db/263). */
+const dosDiasLibra = v => diasLibra(v, { min: 2, max: 2 });
 
 /** ¿Cuenta este día de unas vacaciones con sus dos días a mano? */
 const cuentaConLibra = (libra, dia) => !libra.includes(isodow(dia));
@@ -131,4 +147,4 @@ const nombresDias = dias => {
   return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n.at(-1) : (n[0] || '');
 };
 
-module.exports = { elDia, cuenta, isodow, dosDiasLibra, cuentaConLibra, libraSegunPlanificador, nombresDias, _lasDeEseDia: lasDeEseDia };
+module.exports = { elDia, cuenta, isodow, diasLibra, dosDiasLibra, LIBRA_MIN, LIBRA_MAX, cuentaConLibra, libraSegunPlanificador, nombresDias, _lasDeEseDia: lasDeEseDia };

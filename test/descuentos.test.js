@@ -62,6 +62,37 @@ test('proponer, aprobar, aplazar una parte y cerrar el mes: el efectivo, saldado
   assert.ok(x.buffer.length > 1000);
 }));
 
+test('quien aprueba corrige el importe al aprobar (el efectivo mal tecleado en Recaudación)', () => conBase(async ({ consulta, fabrica }) => {
+  const usuario = async (nombre, claves) => {
+    const u = await fabrica.usuario({ rol: 'oficina', nombre });
+    for (const c of claves) await consulta(`INSERT INTO usuario_permiso (usuario_id, clave) VALUES ($1, $2)`, [u.id, c]);
+    return { usuarioId: u.id, rol: 'oficina' };
+  };
+  const R = await usuario('Caja', ['/recaudacion/nomina']);
+  const J = await usuario('Aprueba', ['/descuentos', '/descuentos/aprobar']);
+  const c = await fabrica.conductor({ nombre: 'CORREGIDO' });
+
+  const efe = await descuentos.crear({ conductorId: c.id, origen: 'efectivo', importe: '620,54', fecha: '2026-12-10', motivo: 'Efectivo sin entregar' }, R);
+  assert.equal(efe.estado, 'pendiente');
+
+  // Lo que enseña antes de confirmar (la IA): el importe con el que se aprobaría.
+  const vista = await descuentos.comprobarAprobar(efe.id, { importe: '602,54 €' }, J);
+  assert.deepEqual([vista.importe, vista.importeNuevo, vista.corregido], [620.54, 602.54, true]);
+  await assert.rejects(descuentos.aprobar(efe.id, { importe: '0' }, J), /mayor que cero/);
+  await assert.rejects(descuentos.aprobar(efe.id, { importe: '6,0,2' }, J), /no se entiende/);
+
+  const r = await descuentos.aprobar(efe.id, { importe: '602,54 €' }, J);
+  assert.deepEqual([r.estado, r.importe, r.corregido, r.antes], ['aprobado', 602.54, true, 620.54]);
+  const f = await descuentos.ficha(efe.id, J);
+  assert.deepEqual([f.estado, f.importe, f.saldo], ['aprobado', 602.54, 602.54], 'cambian el importe y el saldo');
+  await assert.rejects(descuentos.aprobar(efe.id, { importe: '1' }, J), /por aprobar/, 'una vez aprobado ya no se corrige así');
+
+  // Sin importe, o con el mismo, se aprueba tal cual.
+  const otro = await descuentos.crear({ conductorId: c.id, origen: 'efectivo', importe: '50', fecha: '2026-12-10', motivo: 'Efectivo sin entregar' }, R);
+  const r2 = await descuentos.aprobar(otro.id, { importe: '50,00' }, J);
+  assert.deepEqual([r2.corregido, r2.importe, r2.antes], [false, 50, null]);
+}));
+
 test('los km: el exceso de la semana del Banco de KM, a su precio, una vez por persona y semana', () => conBase(async ({ fabrica }) => {
   const c = await fabrica.conductor({ nombre: 'KM' });
   const e = await fabrica.conductor({ nombre: 'KMETT', tipo: 'ett' });

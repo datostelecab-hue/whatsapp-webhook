@@ -272,9 +272,11 @@ test('simular_vacaciones: lo que no vale es un fallo legible; ETT, sin saldo; un
   const q = quienDe(await fabrica.usuario(), ['/vacaciones']);
   const c = await fabrica.conductor({ nombre: 'FALLOS' });
   const base = { conductor_id: c.id, desde: '2027-02-01', hasta: '2027-02-07' };
-  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [6, 6] }, q), falloIA(/dos días distintos/));
-  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [6] }, q), falloIA(/dos días distintos/));
-  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [0, 8] }, q), falloIA(/dos días distintos/));
+  // De 2 a 6 días distintos desde el 17/12/2026 (db/332).
+  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [6, 6] }, q), falloIA(/de 2 a 6 días distintos/));
+  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [6] }, q), falloIA(/de 2 a 6 días distintos/));
+  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [0, 8] }, q), falloIA(/de 2 a 6 días distintos/));
+  await assert.rejects(llamar('simular_vacaciones', { ...base, libra: [1, 2, 3, 4, 5, 6, 7] }, q), falloIA(/de 2 a 6 días distintos/));
   await assert.rejects(llamar('simular_vacaciones', { ...base, hasta: '2027-01-20', libra: [6, 7] }, q), falloIA(/anterior/));
   await assert.rejects(llamar('simular_vacaciones', { ...base, desde: '2027-02-30', libra: [6, 7] }, q), falloIA(/fecha AAAA-MM-DD que exista/));
   await assert.rejects(llamar('simular_vacaciones', { ...base, hasta: '2028-02-03', libra: [6, 7] }, q), falloIA(/como mucho 366/));

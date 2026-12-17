@@ -142,10 +142,17 @@
     const campos = d.origen === 'combustible'
       ? [{ id: 'vistoLegal', etiqueta: 'Visto bueno de Legal', tipo: 'texto-largo', obligatorio: true, minimo: 3, ayuda: 'Quién lo dio y cuándo. Sin él no se aprueba.' }]
       : [];
-    const v = await Dialogo.formulario('Aprobar el descuento', [...campos, { id: 'nota', etiqueta: 'Nota (opcional)', tipo: 'texto-largo', max: 2000 }],
-      { textoBoton: 'Aprobar', nota: `${euros(d.importe)} en la nómina de ${d.mes}, concepto ${d.concepto} de A3.` });
+    // El importe se puede corregir al aprobar: quien lo apuntó (por ejemplo, desde
+    // Recaudación) pudo equivocarse. Sale con el que trae; el libro guarda el cambio.
+    const importe = { id: 'importe', etiqueta: 'Importe (€)', tipo: 'texto', obligatorio: true, valor: String(d.importe.toFixed(2)).replace('.', ','),
+      ayuda: d.origen === 'efectivo'
+        ? 'El que apuntaron en Recaudación. Si no es el que hay que descontar, cámbialo aquí: se aprueba con el nuevo.'
+        : 'Si no es el que hay que descontar, cámbialo aquí: se aprueba con el nuevo.' };
+    const v = await Dialogo.formulario('Aprobar el descuento', [importe, ...campos, { id: 'nota', etiqueta: 'Nota (opcional)', tipo: 'texto-largo', max: 2000 }],
+      { textoBoton: 'Aprobar', nota: `Entra en la nómina de ${d.mes}, concepto ${d.concepto} de A3.` });
     if (!v) return;
-    if (await post(`/descuentos/api/descuento/${encodeURIComponent(d.id)}/aprobar`, v)) { Dialogo.hecho('Aprobado'); await l.recargar(); }
+    const r = await post(`/descuentos/api/descuento/${encodeURIComponent(d.id)}/aprobar`, v);
+    if (r) { Dialogo.hecho(r.corregido ? `Aprobado por ${euros(r.importe)} (antes ${euros(r.antes)})` : 'Aprobado'); await l.recargar(); }
   }
 
   async function aplazar(d, l) {

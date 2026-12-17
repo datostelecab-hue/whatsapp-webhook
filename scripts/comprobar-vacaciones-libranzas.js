@@ -75,6 +75,14 @@ igual('Dos días a mano, ordenados', [L.dosDiasLibra([4, 3]), L.dosDiasLibra('7,
 igual('Uno solo, tres, repetidos, un 0, un 8 o vacío: no', [[3], [1, 2, 3], [3, 3], [0, 3], [3, 8], [], null, 'x,3'].map(v => lanza(() => L.dosDiasLibra(v))),
   ['lanza', 'lanza', 'lanza', 'lanza', 'lanza', 'lanza', 'lanza', 'lanza']);
 igual('Con miércoles y jueves, el 18/11 (X) no cuenta y el 16/11 (L) sí', [L.cuentaConLibra([3, 4], '2026-11-18'), L.cuentaConLibra([3, 4], LUN)], [false, true]);
+
+// 11. Un conductor libra en sus vacaciones de 2 a 6 días (17/12/2026, db/332); la oficina, dos.
+const lanzaRango = fn => { try { fn(); return 'no lanza'; } catch (e) { return /de 2 a 6/.test(e.message) ? 'lanza' : e.message; } };
+igual('De 2 a 6 a mano, ordenados', [L.diasLibra([4, 3]), L.diasLibra('7,5,6'), L.diasLibra([1, 2, 3, 4, 5, 6])], [[3, 4], [5, 6, 7], [1, 2, 3, 4, 5, 6]]);
+igual('Uno solo, los siete, repetidos, un 0, un 8 o vacío: no', [[3], [1, 2, 3, 4, 5, 6, 7], [3, 3, 4], [0, 3], [3, 8], [], null].map(v => lanzaRango(() => L.diasLibra(v))),
+  ['lanza', 'lanza', 'lanza', 'lanza', 'lanza', 'lanza', 'lanza']);
+igual('Con viernes, sábado y domingo, el viernes 20/11 no cuenta y el jueves 19/11 sí', [L.cuentaConLibra([5, 6, 7], '2026-11-20'), L.cuentaConLibra([5, 6, 7], '2026-11-19')], [false, true]);
+igual('Sus nombres: «viernes, sábado y domingo»', L.nombresDias([5, 6, 7]), 'viernes, sábado y domingo');
 p = plan([fijo('2026-09-30', null)], { 25: [desc('2026-09-03', null, [3])] });
 igual('Lo que propone el planificador: el de Angel, solo el miércoles', L.libraSegunPlanificador(d => L.elDia(p, d, INICIO), LUN), [3]);
 igual('…y de quien no tiene plaza, nada', L.libraSegunPlanificador(d => L.elDia(plan([]), d, INICIO), LUN), []);

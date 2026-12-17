@@ -188,7 +188,8 @@
   // dos letras que el servidor iba a rechazar ya no se pierde (16/11/2026).
   //
   // 'semana' son los siete días (L…D) para marcar: devuelve [1…7]; `exactos: 2`
-  // obliga a marcar justo esos (los dos que libra en unas vacaciones).
+  // obliga a marcar justo esos (los dos que libra en unas vacaciones de la
+  // oficina) y `entre: [2, 6]`, entre esas cifras (los de un conductor, 17/12/2026).
   //
   // 'horas' son dos casillas, horas y minutos (horasMin.js): `minutos` es lo que
   // trae puesto (o `valor` en horas decimales) y devuelve las horas en decimal
@@ -689,8 +690,13 @@
             if (c.obligatorio && !(salida[c.id] || []).length) fallos.push(`Adjunta «${c.etiqueta}».`);
           } else if (c.tipo === 'semana' && c.exactos && (salida[c.id] || []).length !== c.exactos) {
             // CUÁNTOS DÍAS, EXACTOS (06/11/2026): los que libra en unas
-            // vacaciones son dos, ni uno ni tres. Se queda abierta y lo dice.
+            // vacaciones de la oficina son dos, ni uno ni tres. Se queda abierta y lo dice.
             fallos.push(`Marca ${c.exactos} días en «${c.etiqueta}»: ni más ni menos.`);
+          } else if (c.tipo === 'semana' && Array.isArray(c.entre)
+                     && ((salida[c.id] || []).length < c.entre[0] || (salida[c.id] || []).length > c.entre[1])) {
+            // CUÁNTOS DÍAS, ENTRE DOS CIFRAS (17/12/2026): los que libra un
+            // conductor en sus vacaciones van de 2 a 6.
+            fallos.push(`Marca de ${c.entre[0]} a ${c.entre[1]} días en «${c.etiqueta}».`);
           } else if (c.obligatorio && c.tipo !== 'semana' && c.tipo !== 'items'
                      && !String(salida[c.id] == null ? '' : salida[c.id]).trim()) {
             // EL TEXTO OBLIGATORIO TAMBIÉN (01/10/2026). Hasta aquí `obligatorio`

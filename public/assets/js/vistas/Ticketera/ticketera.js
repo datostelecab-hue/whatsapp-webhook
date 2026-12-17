@@ -318,9 +318,9 @@
         const j = await (await fetch(`${BASE}/api/libranzas?${q}`)).json();
         if (j && j.libranzas) sug = j.libranzas;
       } catch (e) { /* sin propuesta: se eligen igual */ }
-      const l = await Dialogo.formulario(`Qué dos días libra ${t.quien} en sus vacaciones`, [
-        { id: 'libraDias', etiqueta: 'Libra', tipo: 'semana', exactos: 2, valor: sug.propuestos || [], ayuda: sug.texto || '' },
-      ], { textoBoton: 'Aplicar', nota: 'Siempre dos días. Solo valen para estas vacaciones: esos días no cuentan como vacaciones y, al volver, libra lo que diga el planificador.' });
+      const l = await Dialogo.formulario(`Qué días libra ${t.quien} en sus vacaciones`, [
+        { id: 'libraDias', etiqueta: 'Libra', tipo: 'semana', entre: [2, 6], valor: sug.propuestos || [], ayuda: sug.texto || '' },
+      ], { textoBoton: 'Aplicar', nota: 'De 2 a 6 días: los que libre de verdad. Solo valen para estas vacaciones: esos días no cuentan como vacaciones y, al volver, libra lo que diga el planificador.' });
       if (!l) return;
       v.libraDias = l.libraDias;
     }

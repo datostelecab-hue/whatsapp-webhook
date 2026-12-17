@@ -173,15 +173,30 @@ const ISO = { type: 'string', format: 'date' };
 const conDescripcion = (e, description) => ({ ...e, description });
 const ID_CONDUCTOR = { type: 'integer', minimum: 1, description: 'El id de la ficha del conductor (el que da buscar_persona).' };
 const ID_TRAMO = { type: 'integer', minimum: 1, description: 'El id del tramo de su situación (el que da situaciones_de_persona).' };
+// Un conductor libra en sus vacaciones de 2 a 6 días (17/12/2026, db/332); la oficina, dos.
 const LIBRA = {
+  type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, minItems: vacaciones.LIBRA_MIN, maxItems: vacaciones.LIBRA_MAX, uniqueItems: true,
+  description: `Los días de la semana que libra durante las vacaciones, de ${vacaciones.LIBRA_MIN} a ${vacaciones.LIBRA_MAX} (1 = lunes … 7 = domingo), p. ej. [6, 7] o [5, 6, 7]. No gastan vacaciones.`,
+};
+const LIBRA_OFICINA = {
   type: 'array', items: { type: 'integer', minimum: 1, maximum: 7 }, minItems: 2, maxItems: 2, uniqueItems: true,
-  description: 'Los dos días de la semana que libra durante las vacaciones (1 = lunes … 7 = domingo), p. ej. [6, 7]. No gastan vacaciones.',
+  description: 'Los dos días de la semana que libra durante las vacaciones (1 = lunes … 7 = domingo), p. ej. [6, 7].',
 };
 const MOTIVO_EXCESO = { type: 'string', minLength: 3, maxLength: 500,
   description: 'Solo si el ERP lo pide: por qué se hace igual aunque pase de lo que da el convenio, de la capacidad de la flota o de una fecha bloqueada. Queda apuntado.' };
 const CONFIRMA = 'Prepara el cambio: no se hace hasta que la persona lo confirma.';
 
-/** Los dos días que libra, exactamente dos y distintos, ordenados. */
+/** Los días que libra un CONDUCTOR en sus vacaciones: de 2 a 6, distintos, ordenados (db/332). */
+function diasLibra(libra) {
+  const l = Array.isArray(libra) ? libra.map(Number) : [];
+  const u = [...new Set(l)];
+  if (u.length !== l.length || l.length < vacaciones.LIBRA_MIN || l.length > vacaciones.LIBRA_MAX || u.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
+    throw fallo(`«libra» son de ${vacaciones.LIBRA_MIN} a ${vacaciones.LIBRA_MAX} días distintos de la semana, de 1 (lunes) a 7 (domingo): por ejemplo [6, 7] o [5, 6, 7]`);
+  }
+  return u.sort((a, b) => a - b);
+}
+
+/** Los dos días que libra alguien de la OFICINA, exactamente dos y distintos, ordenados. */
 function dosDias(libra) {
   const l = Array.isArray(libra) ? [...new Set(libra.map(Number))] : [];
   if (l.length !== 2 || l.some(n => !Number.isInteger(n) || n < 1 || n > 7)) {
@@ -574,7 +589,7 @@ const ponerVacaciones = {
   async preparar(a, quien) {
     const c = await conductorDeMadrid(a.conductor_id);
     if (a.hasta < a.desde) throw fallo('«hasta» no puede ser antes que «desde»');
-    const libra = dosDias(a.libra);
+    const libra = diasLibra(a.libra);
     const datos = { conductorId: c.id, estado: 'vacaciones', desde: a.desde, hasta: a.hasta, libraDias: libra, motivo: a.motivo || null, motivoExceso: a.motivo_exceso || undefined };
     const r = await legible(() => plantilla.comprobarAusencia(c.id, datos, paraPlantilla(quien)));
     const sim = await legible(() => vacaciones.simular(c.id, { desde: a.desde, hasta: a.hasta, libra: libra.join(',') }));
@@ -601,7 +616,7 @@ const cambiarVacaciones = {
   nombre: 'cambiar_vacaciones',
   titulo: 'Cambiar unas vacaciones ya aprobadas (a futuro)',
   descripcion:
-    'Cambia las fechas, los dos días que libra o la nota de unas vacaciones ya puestas de un conductor de MADRID, como «Cambiar» en /vacaciones. SOLO A FUTURO: ' +
+    'Cambia las fechas, los días que libra (de 2 a 6) o la nota de unas vacaciones ya puestas de un conductor de MADRID, como «Cambiar» en /vacaciones. SOLO A FUTURO: ' +
     'las que ya pasaron no se tocan; de las empezadas solo se mueve la vuelta (como pronto, hoy); las que no han empezado, a partir de mañana. ' +
     'Para corregir unas pasadas o cambiarles el tipo, corregir_vacaciones. Solo quien aprueba vacaciones. Si salieron de un ticket, el ticket lo apunta. ' +
     'El id del tramo sale de situaciones_de_persona. ' + CONFIRMA,
@@ -623,7 +638,7 @@ const cambiarVacaciones = {
   escribe: true,
   async preparar(a, quien) {
     const c = await conductorDeMadrid(a.conductor_id);
-    const datos = { desde: a.desde, hasta: a.hasta, ...(a.libra ? { libraDias: dosDias(a.libra) } : {}), ...(a.motivo !== undefined ? { motivo: a.motivo } : {}) };
+    const datos = { desde: a.desde, hasta: a.hasta, ...(a.libra ? { libraDias: diasLibra(a.libra) } : {}), ...(a.motivo !== undefined ? { motivo: a.motivo } : {}) };
     const r = await legible(() => vacaciones.comprobarCambioVacaciones(c.id, a.tramo_id, datos, paraPlantilla(quien)));
     const que = [];
     if (r.nuevas.desde !== r.antes.desde || r.nuevas.hasta !== r.antes.hasta) que.push(`pasan a ser del ${dmy(r.nuevas.desde)} al ${dmy(r.nuevas.hasta)}`);
@@ -745,7 +760,7 @@ const aplicarTicketAusencia = {
   titulo: 'Aplicar un ticket de vacaciones, baja o permiso (aprobarlo)',
   descripcion:
     'Convierte un ticket de la bandeja de RR. HH. (por su código, p. ej. RH-1234; los da tickets_rrhh) en el tramo de la ficha del conductor y deja el ticket «Ejecutado», ' +
-    'como «Aplicar» en la Ticketera: unas VACACIONES pedidas se aprueban así (solo quien tiene la llave de aprobar vacaciones, y con «libra», los dos días que libra), ' +
+    'como «Aplicar» en la Ticketera: unas VACACIONES pedidas se aprueban así (solo quien tiene la llave de aprobar vacaciones, y con «libra», los días que libra, de 2 a 6), ' +
     'y una baja o un permiso quedan puestos. Por defecto, las fechas y la situación que propone el ticket; se pueden corregir. El ticket tiene que estar enlazado con su conductor. ' +
     'Si pisa otro tramo suyo, o pasa de la capacidad o del convenio, el ERP lo dice. ' + CONFIRMA,
   ruta: ['POST', '/ticketera/aplicar'],
@@ -785,8 +800,8 @@ const aplicarTicketAusencia = {
     const c = await conductorDeMadrid(t.conductorId);
     // La pantalla los pide a mano antes de aplicar (db/233): sin ellos el ERP no
     // las pone, y es lo primero que hay que decir (antes que la capacidad).
-    if (cual === 'vacaciones' && !a.libra) throw fallo('Unas vacaciones llevan los dos días de la semana que libra en ellas: dilos en «libra» (p. ej. [6, 7]).');
-    const libra = cual === 'vacaciones' ? dosDias(a.libra) : undefined;
+    if (cual === 'vacaciones' && !a.libra) throw fallo('Unas vacaciones llevan los días de la semana que libra en ellas, de 2 a 6: dilos en «libra» (p. ej. [6, 7] o [5, 6, 7]).');
+    const libra = cual === 'vacaciones' ? diasLibra(a.libra) : undefined;
     const datos = { ticketId: t.id, codigo: t.codigo, estado: cual, desde, hasta, tipoPermiso: cual === 'permiso' ? (a.tipo_permiso || null) : undefined,
       libraDias: libra, motivo: a.motivo || null, motivoExceso: a.motivo_exceso || undefined };
     await legible(() => plantilla.comprobarAusencia(c.id, { estado: cual, desde, hasta, tipoPermiso: datos.tipoPermiso, libraDias: libra, motivoExceso: datos.motivoExceso },
@@ -1376,7 +1391,7 @@ const pedirVacacionesOficina = {
     properties: {
       desde: conDescripcion(ISO, 'El primer día (AAAA-MM-DD).'),
       hasta: conDescripcion(ISO, 'El último día (AAAA-MM-DD).'),
-      libra: { ...LIBRA, description: 'Opcional: los dos días de la semana que libra (1 = lunes … 7 = domingo). Sin ellos, los de la oficina.' },
+      libra: { ...LIBRA_OFICINA, description: 'Opcional: los dos días de la semana que libra (1 = lunes … 7 = domingo). Sin ellos, los de la oficina.' },
       nota: { type: 'string', maxLength: 1000, description: 'Opcional: una nota para quien las aprueba.' },
     },
     required: ['desde', 'hasta'],
@@ -1692,4 +1707,4 @@ module.exports = [
 ];
 
 // Para las pruebas: las ayudas puras.
-module.exports._apoyo = { frase, unos, esDeDentro, textoPermiso, dosDias };
+module.exports._apoyo = { frase, unos, esDeDentro, textoPermiso, dosDias, diasLibra };

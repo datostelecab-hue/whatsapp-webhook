@@ -269,16 +269,17 @@
   // pone el planificador». Se proponen los del planificador (si son dos o
   // menos) y se eligen a mano. Devuelve [n, n], o null si se cancela.
   const DIA_NOMBRE = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
-  const nombresLibra = l => (l || []).map(n => DIA_NOMBRE[n - 1]).filter(Boolean).join(' y ');
-  const NOTA_LIBRA = 'Siempre dos días. Solo valen para estas vacaciones: esos días no cuentan como vacaciones y, al volver, libra lo que diga el planificador.';
+  const nombresLibra = l => { const n = (l || []).map(x => DIA_NOMBRE[x - 1]).filter(Boolean); return n.length > 1 ? n.slice(0, -1).join(', ') + ' y ' + n.at(-1) : (n[0] || ''); };
+  // Desde el 17/12/2026 (db/332) de 2 a 6: «muchos libran más de 2».
+  const NOTA_LIBRA = 'De 2 a 6 días: los que libre de verdad. Solo valen para estas vacaciones: esos días no cuentan como vacaciones y, al volver, libra lo que diga el planificador.';
   async function pedirLibranzas(d, desde) {
     let sug = { propuestos: [], texto: '' };
     try {
       const j = await api(`/plantilla/api/conductor/${d.id}/libranzas${desde ? '?desde=' + encodeURIComponent(desde) : ''}`);
       if (j && j.libranzas) sug = j.libranzas;
     } catch (e) { /* sin propuesta: se eligen igual */ }
-    const v = await pedirDatos(`Qué dos días libra ${d.nombre_completo} en sus vacaciones`, [
-      { id: 'libraDias', etiqueta: 'Libra', tipo: 'semana', exactos: 2, valor: sug.propuestos || [], ayuda: sug.texto || '' },
+    const v = await pedirDatos(`Qué días libra ${d.nombre_completo} en sus vacaciones`, [
+      { id: 'libraDias', etiqueta: 'Libra', tipo: 'semana', entre: [2, 6], valor: sug.propuestos || [], ayuda: sug.texto || '' },
     ], { textoBoton: 'Poner las vacaciones', nota: NOTA_LIBRA });
     return v ? v.libraDias : null;
   }
@@ -405,8 +406,8 @@
       { id: 'tipoPermiso', etiqueta: 'Tipo de permiso', tipo: 'lista', obligatorio: true,
         valor: fila.leave_type_code || 'OTRO', opciones: opcionesPermiso(), buscador: { tope: 20 }, ayuda: NOTA_PERMISO },
     ] : []).concat(fila.estado === 'vacaciones' && (!vacEmpezadas(fila) || !(fila.libra_dias || []).length) ? [
-      // Los dos días que libra (db/233), mientras no hayan empezado.
-      { id: 'libraDias', etiqueta: 'Libra en estas vacaciones', tipo: 'semana', exactos: 2,
+      // Los días que libra (db/233; de 2 a 6 desde db/332), mientras no hayan empezado.
+      { id: 'libraDias', etiqueta: 'Libra en estas vacaciones', tipo: 'semana', entre: [2, 6],
         valor: (fila.libra_dias || []).map(Number), ayuda: NOTA_LIBRA },
     ] : []), { nota: fila.estado === 'vacaciones'
                ? (vacEmpezadas(fila)

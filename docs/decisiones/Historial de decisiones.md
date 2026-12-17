@@ -7,6 +7,12 @@ actualizado: 2026-12-17
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-17 · Vacaciones con más de dos días de libranza, y descuentos que se corrigen al aprobar
+
+*«Que se puedan agregar más días de libranza en las vacaciones de los conductores, ya que muchos libran más de 2, y que se pueda simular y aprobar»* (Camilo). Unas vacaciones de un conductor llevan ahora **de 2 a 6** días de libranza a mano (db/332); la oficina sigue con dos. → [[Vacaciones#De 2 a 6 días de libranza (17/12/2026, db/332)]]
+
+*«Que Diana, al aceptar un descuento de nómina proveniente de Recaudación, pueda cambiar el valor y aprobar»*. Quien aprueba puede corregir el importe al aprobar, con el antes y el después en el libro. → [[Descuentos en nomina#Corregir el importe al aprobar (17/12/2026)]]
+
 ## 2026-12-17 · Los importes en euros se leen con una sola pieza
 
 En Recaudación, el «Descuento de nómina» le contestó a RR. HH. «el importe tiene que ser mayor que cero» con un importe bueno. Cada pantalla leía los euros a su manera:

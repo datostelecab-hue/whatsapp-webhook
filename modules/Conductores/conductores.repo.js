@@ -23,7 +23,7 @@ const sedeFicha = require('../../services/repo/sedeFicha');
 const legajoEnLimpio = require('./legajo');
 const audit = require('../../services/repo/auditoria');
 const jornada = require('./jornada');
-const { dosDiasLibra } = require('../Vacaciones/libranzas');
+const { diasLibra } = require('../Vacaciones/libranzas');
 // Lo que cabe en cada columna de texto, para decirlo antes de que falle (09/10/2026).
 const largos = require('../../services/repo/largos');
 
@@ -1060,20 +1060,25 @@ async function loQueReemplaza(id, { desde, hasta } = {}) {
 }
 
 /**
- * LOS DOS DÍAS QUE LIBRA EN UNAS VACACIONES (06/11/2026, db/233). Camilo: «Sí o
+ * LOS DÍAS QUE LIBRA EN UNAS VACACIONES (06/11/2026, db/233; de 2 a 6 desde el
+ * 17/12/2026, db/332). Camilo, el 06/11: «Sí o
  * sí tienen que ser dos días obligatoriamente; cuando vaya a colocar vacaciones
  * en la situación de la plantilla o por tickets, debe de poner los días que debe
  * de librar según las vacaciones … solo por el periodo de vacaciones». Unas
  * vacaciones no entran sin ellos; cualquier otra ausencia no los lleva.
  */
 function libraDeVacaciones(estado, libraDias) {
-  return estado === 'vacaciones' ? dosDiasLibra(libraDias) : null;
+  return estado === 'vacaciones' ? diasLibra(libraDias) : null;
 }
 /** Sin la migración db/233 la columna no existe: se dice cuál falta, no un error de SQL. */
 async function conLibraDias(fn) {
   try { return await fn(); } catch (e) {
     if (e && e.code === '42703' && /libra_dias/.test(e.message || '')) {
       throw new Error('Falta aplicar la migración db/233 (los dos días que libra en las vacaciones) en /migraciones.');
+    }
+    // De 2 a 6 días (17/12/2026): hasta aplicar db/332 la base solo admite dos.
+    if (e && e.code === '23514' && /ck_estado_libra_dias/.test(`${e.constraint || ''} ${e.message || ''}`)) {
+      throw new Error('Para que libre más de dos días en unas vacaciones falta aplicar la migración db/332 en /migraciones. Con dos días ya se puede.');
     }
     throw e;
   }
@@ -1390,7 +1395,7 @@ async function cambiosDeAusencia(id, filaId, { desde, hasta, motivo, tipoPermiso
   // Los dos días que libra en unas vacaciones (db/233): solo en vacaciones, y
   // siempre dos. Si son los mismos, no es un cambio.
   if (libraDias !== undefined && fila.estado === 'vacaciones' && !('estado' in cambios)) {
-    const libra = dosDiasLibra(libraDias);
+    const libra = diasLibra(libraDias);
     if (String(libra) !== String((fila.libra_dias || []).map(Number))) cambios.libra_dias = libra;
   }
   // El tipo de un permiso se puede corregir (los de asuntos propios ya no son

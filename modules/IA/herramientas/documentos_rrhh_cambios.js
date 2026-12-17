@@ -1722,7 +1722,8 @@ herramientas.push({
 herramientas.push({
   nombre: 'aprobar_descuento',
   titulo: 'Aprobar un descuento en nómina',
-  descripcion: 'Aprueba un descuento «Por aprobar»: entra en la nómina de su mes. La sustracción de combustible necesita el visto bueno de '
+  descripcion: 'Aprueba un descuento «Por aprobar»: entra en la nómina de su mes. Con «importe», se aprueba por esa cantidad y corrige la que '
+    + 'se apuntó (por ejemplo, si en Recaudación se tecleó mal). La sustracción de combustible necesita el visto bueno de '
     + 'Legal (visto_legal: quién lo dio y cuándo). Hace falta la llave «Descuentos · aprobar». No descuenta nada todavía: eso es al cerrar '
     + 'el mes. ' + AL_CONFIRMAR,
   ruta: ['POST', '/descuentos/api/descuento/:id/aprobar'],
@@ -1732,6 +1733,7 @@ herramientas.push({
     type: 'object',
     properties: {
       id: { type: 'integer', minimum: 1, description: 'El descuento (de ver_descuentos).' },
+      importe: { type: 'number', exclusiveMinimum: 0, maximum: 100000, description: 'Opcional: el importe correcto en euros, si el apuntado está mal.' },
       visto_legal: { type: 'string', maxLength: 500, description: 'Solo el combustible: quién de Legal dio el visto bueno y cuándo.' },
       nota: { type: 'string', maxLength: 2000 },
     },
@@ -1739,17 +1741,21 @@ herramientas.push({
     additionalProperties: false,
   },
   async preparar(args, quien) {
-    const d = await servicio(() => descuentos.comprobarAprobar(String(args.id), { vistoLegal: args.visto_legal }, enPantalla(quien)));
+    const d = await servicio(() => descuentos.comprobarAprobar(String(args.id), { vistoLegal: args.visto_legal, importe: args.importe }, enPantalla(quien)));
     return {
-      resumen: encajar('Aprobar ', descuentoLegible(d), `: entra en la nómina de ${d.mes}.`),
-      detalle: sinVacios({ descuento: Number(d.id), importe: d.importe, nomina: d.mes, motivo: limpio(d.motivo, 500),
-        visto_legal: args.visto_legal || null }),
-      datos: sinVacios({ id: Number(d.id), vistoLegal: args.visto_legal || null, nota: corto(args.nota, 2000) || null }),
+      resumen: encajar('Aprobar ', descuentoLegible(d),
+        d.corregido ? `, corregido a ${euros(d.importeNuevo)}: entra en la nómina de ${d.mes}.` : `: entra en la nómina de ${d.mes}.`),
+      detalle: sinVacios({ descuento: Number(d.id), importe: d.importe, importe_corregido: d.corregido ? d.importeNuevo : null,
+        nomina: d.mes, motivo: limpio(d.motivo, 500), visto_legal: args.visto_legal || null }),
+      datos: sinVacios({ id: Number(d.id), importe: d.corregido ? d.importeNuevo : null, vistoLegal: args.visto_legal || null,
+        nota: corto(args.nota, 2000) || null }),
     };
   },
   async ejecutar(datos, quien) {
-    await servicio(() => descuentos.aprobar(String(datos.id), { vistoLegal: datos.vistoLegal || '', nota: datos.nota || '' }, enPantalla(quien)));
-    return { hecho: `Descuento ${datos.id} aprobado.`, enlace: `/descuentos#${datos.id}` };
+    const r = await servicio(() => descuentos.aprobar(String(datos.id),
+      { vistoLegal: datos.vistoLegal || '', nota: datos.nota || '', importe: datos.importe == null ? null : datos.importe }, enPantalla(quien)));
+    return { hecho: r && r.corregido ? `Descuento ${datos.id} aprobado por ${euros(r.importe)} (antes ${euros(r.antes)}).` : `Descuento ${datos.id} aprobado.`,
+      enlace: `/descuentos#${datos.id}` };
   },
 });
 

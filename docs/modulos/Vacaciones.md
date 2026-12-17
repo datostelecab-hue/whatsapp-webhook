@@ -1,6 +1,6 @@
 ---
 tags: [modulo, rrhh, vacaciones]
-actualizado: 2026-11-06
+actualizado: 2026-12-17
 ---
 
 # Vacaciones
@@ -252,6 +252,20 @@ Arriba van los días naturales, las libranzas (y qué días libra), las vacacion
 Comprobadores: `scripts/comprobar-vacaciones-libranzas.js` (la regla, 14 casos) y `scripts/comprobar-vacaciones-saldo.js` (el saldo, con J, bajas y libranzas).
 
 **Medido en la copia** (06/11/2026, 143 de alta): días que generan de media 108 (83 de trabajo, 1 de J, 25 de baja), 6,36 generadas, 5,0 disfrutadas, saldo medio 3,0 y 27 en negativo. Quien está de baja médica todo el año y **sin plaza** en el planificador no tiene libranzas conocidas: le contaban todos los días y generaba más que quien trabaja (Ignacio Nieves y William Cucunubá, 310 días de baja, 18,23). Con el **5 de cada 7** (decisión de Camilo, 06/11/2026) les salen 221,43 días y **13,02** generadas; Rachid, que trabajó 198, lleva 11,65. Lo mismo vale para los días de baja de antes del planificador de quien luego tuvo plaza (en la copia, 8 personas y 132 días). Con todo: 5,98 generadas de media, saldo medio 2,6 y 27 en negativo.
+
+## De 2 a 6 días de libranza (17/12/2026, db/332)
+
+Camilo: *«que se puedan agregar más días de libranza en las vacaciones de los conductores, ya que muchos libran más de 2, y que se pueda simular y aprobar»*.
+
+Lo que cambia respecto a la sección siguiente:
+- **Cuántos días:** unas vacaciones de un conductor llevan **de 2 a 6** días de la semana que libra, distintos. Antes eran dos justos. Siempre queda al menos un día de la semana que gasta vacaciones.
+- **Dónde se eligen:** en los mismos sitios que antes (Plantilla, la Ticketera al aplicar, el simulador y «Cambiar»). El selector de días deja marcar de 2 a 6.
+- **Lo que propone el planificador:** se marcan sus libranzas de esa semana, hasta seis. A un correturnos que libra cinco le salen los cinco.
+- **El saldo:** usa los días puestos a mano sean cuantos sean. Antes, si no eran dos justos, volvía a los del planificador.
+- **«Para decidir»** (Ticketera) calcula lo que gastaría cuando el planificador da de 2 a 6 días.
+- **La oficina** sigue con dos días (`dosDiasLibra`, db/263).
+
+La regla vive en `libranzas.diasLibra` (`LIBRA_MIN` = 2, `LIBRA_MAX` = 6). La base lo exige con `ck_estado_libra_dias` (db/332). Hasta aplicar db/332, poner más de dos días da un aviso claro: «falta aplicar la migración db/332». Pruebas: `test/vacaciones-libranzas-mas-dias.test.js` y `scripts/comprobar-vacaciones-libranzas.js`.
 
 ## Los dos días que libra, a mano (06/11/2026, db/233)
 

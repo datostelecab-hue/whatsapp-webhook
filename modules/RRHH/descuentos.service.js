@@ -112,17 +112,44 @@ async function crear({ conductorId, origen, importe, fecha, motivo } = {}, quien
 }
 
 // ── Decidir ────────────────────────────────────────────────────────────────
-/** APROBAR: entra en la nómina de su mes. El combustible, con el visto bueno de Legal. */
-async function aprobar(id, { vistoLegal, nota } = {}, quien = {}) {
+/**
+ * El importe con el que se aprueba: el que trae o el que corrige quien aprueba
+ * (Camilo, 17/12/2026: «que Diana, al aceptar un descuento de nómina que viene de
+ * Recaudación, pueda cambiar el valor y aprobar, porque puede que Mercedes se
+ * equivoque»). Vale para cualquier origen. Solo mientras está por aprobar: todavía
+ * no se ha descontado nada, así que el saldo es el importe y cambian los dos.
+ * → { importe, corregido }
+ */
+function importeAlAprobar(d, importe) {
+  if (importe == null || String(importe).trim() === '') return { importe: Number(d.importe), corregido: false };
+  const euros = importeDe(importe);
+  if (!(euros > 0)) throw error('El importe tiene que ser mayor que cero');
+  return { importe: euros, corregido: Math.round(euros * 100) !== Math.round(Number(d.importe) * 100) };
+}
+const eurosTexto = n => `${Number(n).toFixed(2).replace('.', ',')} €`;
+
+/**
+ * APROBAR: entra en la nómina de su mes. El combustible, con el visto bueno de Legal.
+ * Con `importe`, se aprueba por esa cantidad (corrige la que se apuntó): el libro
+ * guarda el antes y el después.
+ */
+async function aprobar(id, { vistoLegal, nota, importe } = {}, quien = {}) {
   await exigir(quien, CLAVE_APROBAR, 'Aprobar descuentos es de quien tiene la llave «Descuentos · aprobar»');
-  const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'descuentos', accion: 'cambio', motivo: 'Descuento aprobado' }, async cli => {
+  const d0 = await cargar(null, id);
+  const nuevo = importeAlAprobar(d0, importe);
+  const motivo = nuevo.corregido
+    ? `Descuento aprobado con el importe corregido: de ${eurosTexto(d0.importe)} a ${eurosTexto(nuevo.importe)}`
+    : 'Descuento aprobado';
+  const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'descuentos', accion: 'cambio', motivo }, async cli => {
     const d = await cargar(cli, id);
     if (d.estado !== 'pendiente') throw error('Solo se aprueba el que está por aprobar', 409);
+    if (Number(d.importe) !== Number(d0.importe)) throw error('El importe de este descuento acaba de cambiar: vuelve a abrirlo', 409);
     const legal = texto(vistoLegal, 500);
     if (d.origen === 'combustible' && legal.length < 3) throw error('La sustracción de combustible necesita el visto bueno de Legal: di quién lo dio y cuándo');
     await repo.cambiar(cli, d.id, { estado: 'aprobado', aprobado_at: 'now', aprobado_por: quien.usuarioId,
+      ...(nuevo.corregido ? { importe: nuevo.importe, saldo: nuevo.importe } : {}),
       ...(legal ? { visto_legal: legal } : {}), ...(texto(nota) ? { nota: texto(nota) } : {}) });
-    return { estado: 'aprobado' };
+    return { estado: 'aprobado', importe: nuevo.importe, corregido: nuevo.corregido, antes: nuevo.corregido ? Number(d.importe) : null };
   });
   avisarCambio();
   return r;
@@ -381,13 +408,14 @@ async function comprobarCrear({ conductorId, origen, importe, fecha, motivo } = 
     fecha: dia, periodo, mes: mesDe(periodo), estado: aprueba ? 'aprobado' : 'pendiente' };
 }
 
-/** Lo que mira `aprobar`. → el descuento */
-async function comprobarAprobar(id, { vistoLegal } = {}, quien = {}) {
+/** Lo que mira `aprobar`. → el descuento, con el importe con el que se aprobaría (`importeNuevo`, `corregido`) */
+async function comprobarAprobar(id, { vistoLegal, importe } = {}, quien = {}) {
   await exigir(quien, CLAVE_APROBAR, 'Aprobar descuentos es de quien tiene la llave «Descuentos · aprobar»');
   const d = await cargar(null, id);
   if (d.estado !== 'pendiente') throw error('Solo se aprueba el que está por aprobar', 409);
   if (d.origen === 'combustible' && texto(vistoLegal, 500).length < 3) throw error('La sustracción de combustible necesita el visto bueno de Legal: di quién lo dio y cuándo');
-  return { ...d, mes: mesDe(d.periodo) };
+  const nuevo = importeAlAprobar(d, importe);
+  return { ...d, mes: mesDe(d.periodo), importeNuevo: nuevo.importe, corregido: nuevo.corregido };
 }
 
 /** Lo que mira `anular`. → el descuento */

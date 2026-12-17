@@ -350,7 +350,7 @@ async function actualizar(id, datos = {}, quien = {}) {
 // no una aprobación.
 const aprobarVac = require('../../services/aprobarVacaciones');
 const aFuturo = require('../../services/vacacionesAFuturo');
-const { dosDiasLibra } = require('../Vacaciones/libranzas');
+const { diasLibra } = require('../Vacaciones/libranzas');
 const codigo = x => String(x && typeof x === 'object' ? x.valor : (x || ''));
 const sonVacaciones = x => codigo(x) === aprobarVac.ESTADO;
 const vacacionesParaLaPantalla = quien => aprobarVac.paraLaPantalla((quien || {}).usuarioId);
@@ -474,7 +474,7 @@ const editarAusencia = async (id, filaId, datos, quien) => {
   if (t) {
     aFuturo.validarCambio(t, { desde: (datos || {}).desde, hasta: (datos || {}).hasta });
     // Los dos días que libra (db/233), solo mientras no hayan empezado.
-    if ((datos || {}).libraDias !== undefined) aFuturo.validarLibra(t, dosDiasLibra(datos.libraDias));
+    if ((datos || {}).libraDias !== undefined) aFuturo.validarLibra(t, diasLibra(datos.libraDias));
   }
   return con.editarAusencia(Number(id), Number(filaId), datos, quien);
 };
@@ -856,7 +856,7 @@ async function comprobarEdicionAusencia(id, filaId, datos = {}, quien = {}) {
   const t = await vacacionesDe(id, filaId, quien);
   if (t) {
     aFuturo.validarCambio(t, { desde: datos.desde, hasta: datos.hasta });
-    if (datos.libraDias !== undefined) aFuturo.validarLibra(t, dosDiasLibra(datos.libraDias));
+    if (datos.libraDias !== undefined) aFuturo.validarLibra(t, diasLibra(datos.libraDias));
   }
   const r = await con.comprobarEdicionAusencia(Number(id), Number(filaId), datos);
   return { antes: tramoLeido(r.fila), cambios: r.cambios, sinCambios: !!r.sinCambios, desde: r.desde, hasta: r.hasta };
