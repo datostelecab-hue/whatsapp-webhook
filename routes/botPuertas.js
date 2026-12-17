@@ -390,6 +390,8 @@ async function handleTemplateButton(phone, label, contextoId = null) {
   // Se acepta cualquier etiqueta razonable del botón ("Ver mis turnos", "Ver detalle",
   // "Ver horario"…) para no depender del texto exacto con el que se aprobó la plantilla.
   if (/TURNO|DETALLE|HORARIO|SEMANA/.test(l)) {
+    // Quien ya usa el portal ve sus turnos allí (17/12/2026, services/fichajeBot.js).
+    if (await fichajeBot.alPortalSiLoUsa(phone).catch(() => false)) return;
     // Botón "Ver mis turnos" del aviso → se manda el detalle en TEXTO LIBRE (bien formateado).
     console.log(`📅 [Turnos] Botón "ver turnos" de ${phone}`);
     await enviarTurnos(phone);

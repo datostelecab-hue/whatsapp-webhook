@@ -258,6 +258,8 @@ Si no se sabe su nombre, **el turno no se abre**: fichar sin nombre dejaría un 
 
 ## Los dos flujos del WhatsApp
 
+**Desde el 17/12/2026, el conductor que ha entrado alguna vez al portal ya no tiene este flujo:** el bot le manda al portal, y solo le atiende «Sigo en el coche» de la pregunta de las 14 h. Ver [[Portal de conductores#Quien entra al portal se queda sin el bot (17/12/2026)]].
+
 **El conductor (turno), desde el 28/09/2026.** Saludo con su nombre de pila → escribe la matrícula (todo junto) → se vincula el vehículo (hasta el 13/11/2026, «empieza el turno») y le salen siempre los mismos botones: *Abrir puertas · Cerrar puertas · Entregar coche* y *Código de lavado · Ver mis turnos · Desvincular vehículo*. Si escribe otra matrícula con el turno abierto, **no se cambia solo**: se le pide que termine primero (cambiar de coche es cerrar un turno —y quizá bloquear un motor— y abrir otro). Si el desbloqueo falla, le sale un botón **Reintentar** antes del panel (y la palabra `desbloquear` hace lo mismo). Probado de punta a punta con `Scripts de análisis/simular-bot-conductor.js` (todo en memoria).
 
 **Ver sus turnos sin empezar turno (13/10/2026).** Camilo: *«déjales la opción siempre de ver turnos sin necesidad de iniciar el turno o escribir alguna matrícula, siempre y cuando estén en la base»*. Un conductor preguntó «Cuales es mi turno» y le volvió el saludo. Ahora:

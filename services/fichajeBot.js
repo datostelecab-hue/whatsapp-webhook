@@ -59,6 +59,44 @@ const avisoSinMapon = w => '\n🔧 Ahora mismo no puedo tocar el motor ni las pu
   `ajeno a Telecab. ${w.apuntadoIgual} Si el coche no arranca o no puedes entrar, comunícate con Tráfico.`;
 const NO_DISPONIBLE = falta => `ℹ️ Por el momento esta opción no está disponible: Barcelona aún no tiene ${falta}.`;
 
+// QUIEN YA USA EL PORTAL (17/12/2026). Camilo: «si el conductor ha entrado al
+// portal de conductores, ya no puede volver a vincular vehículos o desvincular
+// por medio de WhatsApp. El WhatsApp le va a decir que se vaya a su portal y allá
+// haga todas las gestiones, que él ya no tiene habilitado nada en el bot».
+//   · Basta con haber entrado UNA vez (una sesión en portal_sesion).
+//   · Solo el conductor con ficha: la oficina no entra al portal, Barcelona aún
+//     no lo tiene, y a quien solo le queda cerrar algo (ya de baja: el portal no
+//     le deja entrar) el bot se lo sigue cerrando.
+//   · Lo ÚNICO que se le sigue atendiendo es «Sigo en el coche», la respuesta a la
+//     pregunta de las 14 h: el portal no lo tiene, y sin contestar el coche se le
+//     desvincularía y se le bloquearía el motor (Camilo, 17/12/2026).
+//   · Lo que escribe sigue llegando al chat de /whatsapp: la oficina lo ve.
+const PORTAL = (process.env.PORTAL_URL || 'https://conductorestelecab.es').replace(/\/+$/, '');
+
+async function usaElPortal(p) {
+  if (!p || p.tipo !== 'turno' || p.soloCerrar || !p.conductorId || deOtraSede(p)) return false;
+  try { return await require('../modules/Portal/portal.repo').haEntrado(p.conductorId); }
+  catch (e) {
+    // Ante la duda, el bot como siempre: que nadie se quede sin poder coger un coche.
+    console.error('⚠️ [FICHAJE] no se pudo saber si usa el portal:', e.message);
+    return false;
+  }
+}
+
+const textoAlPortal = p => `👋 ${p && p.pila ? `¡Hola, ${p.pila}! ` : '¡Hola! '}` +
+  'Ya usas el *portal de conductores*, así que por WhatsApp ya no tienes nada habilitado.\n\n' +
+  'Todas tus gestiones se hacen allí: vincular y desvincular el vehículo, abrir y cerrar las puertas, ' +
+  `entregar el coche, el código de lavado, tus turnos y tus horas.\n\n👉 ${PORTAL}\n\n` +
+  'Si tienes algún problema, comunícate con Tráfico.';
+
+/** Si ese número es de alguien que ya usa el portal, se le manda allí. Devuelve true si se le ha mandado. */
+async function alPortalSiLoUsa(telefono, p) {
+  const quien = p === undefined ? await fichaje.participa(telefono) : p;
+  if (!(await usaElPortal(quien))) return false;
+  await enviarTexto(telefono, textoAlPortal(quien));
+  return true;
+}
+
 // Los botones del panel del conductor llevan LOS MISMOS ids que el panel de
 // puertas de siempre: un botón de un mensaje viejo del chat sigue valiendo.
 const BTN_ABRIR = 'abrir_puertas';
@@ -465,15 +503,23 @@ async function avisarAlQueRecibe(telefono, r) {
   if (!r || !r.pasa || !r.pasa.ok) return;
   const t = r.turno, m = r.pasa.motor || {};
   const pila = (await fichaje.participa(telefono) || {}).pila || 'Tu compañero';
+  const porQue = `${pila} dice que no lo tiene y en BOLT ${(r.bolt && r.bolt.porque) === 'ahora' ? 'lo llevas tú' : 'fuiste el último con él'}`;
   try {
+    // Si quien lo recibe ya usa el portal, sin los botones del bot.
+    if (await usaElPortal(await fichaje.participa(r.pasa.telefono))) {
+      const sinMotor = r.pasa.bloqueoActivo && !m.hecho
+        ? `\n\n🔒 *ATENCIÓN: el motor NO se ha desbloqueado* (_${m.motivo || 'motivo desconocido'}_). Si no arranca, avisa a Tráfico.` : '';
+      await enviarTexto(r.pasa.telefono, `🔗 *Te he vinculado el ${t.matricula}*: ${porQue}. Si no lo tienes tú, avisa a Tráfico.` +
+        `${sinMotor}\n\nEl coche lo gestionas en tu portal: ${PORTAL}`);
+      return;
+    }
     if (r.pasa.bloqueoActivo && !m.hecho) {
       await enviarBotones(r.pasa.telefono,
         `🔒 *ATENCIÓN: el motor del ${t.matricula} NO se ha desbloqueado*\n_${m.motivo || 'motivo desconocido'}_\n\n` +
         'Pulsa *Reintentar* en un momento; si sigue igual, avisa a Tráfico.', [{ id: BTN_MOTOR, titulo: '🔓 Reintentar' }]);
     }
     await panelTurno(r.pasa.telefono, r.pasa.turno,
-      `🔗 *Te he vinculado el ${t.matricula}*: ${pila} dice que no lo tiene y en BOLT ${r.bolt.porque === 'ahora' ? 'lo llevas tú' : 'fuiste el último con él'}. ` +
-      'Si no lo tienes tú, avisa a Tráfico.', r.pasa.vehiculo);
+      `🔗 *Te he vinculado el ${t.matricula}*: ${porQue}. Si no lo tienes tú, avisa a Tráfico.`, r.pasa.vehiculo);
   } catch (e) { console.error('⚠️ [FICHAJE] no le llegó el aviso al compañero:', e.message); }
 }
 
@@ -680,6 +726,7 @@ async function panel(telefono, cabecera) {
 async function manejarTexto(telefono, texto) {
   const p = await fichaje.participa(telefono);
   if (!p) return false;
+  if (await alPortalSiLoUsa(telefono, p)) return true;
   return textoCoche(telefono, String(texto || '').trim(), p);
 }
 
@@ -715,6 +762,9 @@ async function manejarBoton(telefono, buttonId) {
   const delPanel = DEL_PANEL.has(id);
   if (!id.startsWith('turno_') && !delPanel) return false;
   const p = await fichaje.participa(telefono);
+
+  // Quien ya usa el portal: todo allí, menos «Sigo en el coche» (ver arriba).
+  if (id !== BTN_SIGO && (await alPortalSiLoUsa(telefono, p))) return true;
 
   // Con los ids de siempre, abrir/cerrar, lavado y turnos son del conductor; la
   // oficina los pulsa en el panel de puertas, con el coche que escribió allí.
@@ -761,19 +811,27 @@ const PREGUNTA_PORQUE = {
   'parado-poco': '',
 };
 
-/** La pregunta de las 14 h. `a`: { turno, porque, sinMotor }. */
+/**
+ * La pregunta de las 14 h. `a`: { turno, porque, sinMotor, portal }. A quien ya
+ * usa el portal (`portal`), solo «Sigo en el coche»: lo demás, en el portal.
+ */
 function textoPregunta(a) {
   const t = a.turno;
   const pila = pilaDe(t);
   const w = W(t.tipo);
+  const siAcabaste = a.portal
+    ? `Si ya has acabado, o el coche no lo tienes tú, desvincúlalo en tu portal: ${PORTAL}`
+    : `Si ya has acabado, aparca, apaga el coche y pulsa *${w.boton}*.${a.sinNoLoTengo ? '' : ' ' + PISTA_NOLOTENGO}`;
   return `👋 ${pila ? pila + ', l' : 'L'}levas más de ${fichaje.MAX_HORAS_TURNO} h ${w.conElAbierto(t.matricula)}` +
     `${PREGUNTA_PORQUE[a.porque] || ''}. ¿Sigues en el coche?\n\n` +
-    'Si sigues, pulsa *Sigo en el coche* y lo dejo como está. ' +
-    `Si ya has acabado, aparca, apaga el coche y pulsa *${w.boton}*.${a.sinNoLoTengo ? '' : ' ' + PISTA_NOLOTENGO}\n\n` +
+    `Si sigues, pulsa *Sigo en el coche* y lo dejo como está. ${siAcabaste}\n\n` +
     `Si no contestas y el coche se queda parado y apagado, ${w.cerrareTu}${a.sinMotor ? '' : ' y bloquearé el motor'}.`;
 }
 
-/** Lo que se le dice cuando el repaso le ha cerrado el turno. `a`: { turno, motor, sinSaber, tope }. */
+/** Cómo se vuelve a coger el coche: por aquí, o en el portal si ya lo usa. */
+const otraVezEn = (w, portal) => (portal ? `vuelve a vincularlo en tu portal: ${PORTAL}` : `escríbeme la matrícula ${w.otraVez}`);
+
+/** Lo que se le dice cuando el repaso le ha cerrado el turno. `a`: { turno, motor, sinSaber, tope, portal }. */
 function textoCerrado(a) {
   const t = a.turno;
   const pila = pilaDe(t);
@@ -787,7 +845,7 @@ function textoCerrado(a) {
       : `llevaba más de ${fichaje.MAX_HORAS_TURNO} h ${w.abiertoAdj} y el coche estaba parado y apagado`;
   const he = w.heCerrado(t.matricula);
   return `🔴 ${pila ? pila + ', ' + he : he.charAt(0).toUpperCase() + he.slice(1)}: ${porque}.${motor}\n\n` +
-    `Si sigues con él, escríbeme la matrícula ${w.otraVez}.`;
+    `Si sigues con él, ${otraVezEn(w, a.portal)}.`;
 }
 
 /**
@@ -801,17 +859,20 @@ async function repasarTurnosLargos() {
   for (const a of acciones) {
     let r = null;
     try {
+      const portal = await usaElPortal(await fichaje.participa(a.turno.telefono));
       if (a.tipo === 'preguntar') {
         c.preguntados++;
         // «No tengo yo el coche», solo en los coches de Madrid: de Barcelona no hay BOLT aquí.
         const ajena = await otraSede.sedeAjena({ matricula: a.turno.matricula, unitId: a.turno.unitId }).catch(() => null);
-        r = await enviarBotones(a.turno.telefono, textoPregunta({ ...a, sinNoLoTengo: !!ajena }),
-          [{ id: BTN_SIGO, titulo: '✅ Sigo en el coche' }, { id: BTN_TERMINAR, titulo: W(a.turno.tipo).terminar },
-            ...(ajena ? [] : [botonNoLoTengo(a.turno.matricula)])]);
+        const sigoBoton = { id: BTN_SIGO, titulo: '✅ Sigo en el coche' };
+        r = await enviarBotones(a.turno.telefono, textoPregunta({ ...a, sinNoLoTengo: !!ajena, portal }),
+          portal ? [sigoBoton]
+            : [sigoBoton, { id: BTN_TERMINAR, titulo: W(a.turno.tipo).terminar },
+              ...(ajena ? [] : [botonNoLoTengo(a.turno.matricula)])]);
       } else {
         c.cerrados++;
         if (a.motor && a.motor.hecho) c.bloqueados++;
-        r = await enviarTexto(a.turno.telefono, textoCerrado(a));
+        r = await enviarTexto(a.turno.telefono, textoCerrado({ ...a, portal }));
       }
     } catch (e) { r = { ok: false, error: e.message }; }
     if (r && r.ok === false) {
@@ -835,21 +896,27 @@ async function sigo(telefono) {
     await enviarTexto(telefono, '❌ Ahora mismo no he podido apuntarlo. Inténtalo de nuevo en un momento.');
     return;
   }
+  // Quien ya usa el portal pulsa esto (es lo único que el bot le atiende), pero
+  // lo que se le contesta no lleva los botones del bot: lo demás, en el portal.
+  const p = await fichaje.participa(telefono);
+  const portal = await usaElPortal(p);
   if (!r.ok && r.motivo === 'cerrando') {
     const wc = W(r.turno.tipo);
     return enviarTexto(telefono, `🔴 Justo acabo de ${wc.cerrarEl(r.turno.matricula)}: ` +
-      `el coche estaba parado y apagado. Si sigues con él, escríbeme la matrícula ${wc.otraVez}.`);
+      `el coche estaba parado y apagado. Si sigues con él, ${otraVezEn(wc, portal)}.`);
   }
   if (!r.ok) {
-    const p = await fichaje.participa(telefono);
+    if (portal) return enviarTexto(telefono, textoAlPortal(p));
     return panel(telefono, `${W(p && p.tipo).ninguno} Si vas a coger el coche, escríbeme la matrícula.`);
   }
   // Lo que pasa al acabar la prórroga, tal cual: en marcha se le vuelve a
   // preguntar, pero parado y apagado se cierra sin preguntar más.
   const w = W(r.turno.tipo);
-  return panel(telefono, `👍 Perfecto, ${w.sigueOk(r.turno.matricula)}. ` +
+  const ok = `👍 Perfecto, ${w.sigueOk(r.turno.matricula)}. ` +
     `Dentro de ${r.horas} h, si sigue ${w.abiertoAdj}: con el coche en marcha te lo volveré a preguntar, ` +
-    `y con el coche parado y apagado ${w.loCerrare}. Cuando acabes, pulsa *${w.boton}*.`);
+    `y con el coche parado y apagado ${w.loCerrare}.`;
+  if (portal) return enviarTexto(telefono, `${ok} Cuando acabes, desvincúlalo en tu portal: ${PORTAL}`);
+  return panel(telefono, `${ok} Cuando acabes, pulsa *${w.boton}*.`);
 }
 
 /**
@@ -1063,4 +1130,4 @@ async function cerrar(telefono) {
 
 // avisarAlQueEntrega: también cuando el coche se vincula desde el portal de conductores (20/11/2026).
 // avisarAlQueRecibe: también desde el portal, en «No tengo yo el coche» (26/11/2026).
-module.exports = { manejarTexto, manejarBoton, panel, panelSiParticipa, botonDeTurno, repasarTurnosLargos, textoPregunta, textoCerrado, avisarAlQueEntrega, avisarAlQueRecibe };
+module.exports = { manejarTexto, manejarBoton, panel, panelSiParticipa, botonDeTurno, repasarTurnosLargos, textoPregunta, textoCerrado, avisarAlQueEntrega, avisarAlQueRecibe, alPortalSiLoUsa, PORTAL };

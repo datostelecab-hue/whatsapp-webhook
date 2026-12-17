@@ -213,7 +213,19 @@ async function cuentasBolt(conductorId) {
   return r.rows.map(x => String(x.externo_id));
 }
 
+/**
+ * ¿Ha entrado alguna vez al portal? Basta una sesión, aunque ya esté cerrada o
+ * caducada. Quien ha entrado ya no tiene el bot de WhatsApp (17/12/2026): ver
+ * services/fichajeBot.js, «Quien ya usa el portal».
+ */
+async function haEntrado(conductorId) {
+  if (!conductorId) return false;
+  const r = await db.consulta(
+    'SELECT EXISTS (SELECT 1 FROM portal_sesion WHERE conductor_id = $1::bigint) AS si', [conductorId]);
+  return !!(r.rows[0] && r.rows[0].si);
+}
+
 module.exports = {
   porDni, porId, contrato, justificantesDe, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
-  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt,
+  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, haEntrado,
 };

@@ -123,6 +123,19 @@ Camilo eligió pasar al portal las tres cosas que se quedaban en WhatsApp. Las m
 - **«No tengo yo el coche»**: `fichaje.noLoTengo`. Se le desvincula sin tocar el motor y, si en BOLT lo lleva otro de la plantilla, el coche pasa a ese, al que se avisa por WhatsApp (`fichajeBot.avisarAlQueRecibe`, sacado del bot para que lo usen los dos). Si sale él conectado en BOLT con ese coche, no se desvincula y se dice. Si se queda sin nadie, se dice por qué.
 - **«Pedir un código de lavado»** (Ballenoil, con coche o sin él, mientras se repartan; solo Madrid): `lavadoBallenoil.solicitar`. El código en grande y los pasos, sin el formato de WhatsApp. Dos seguidos dan el mismo.
 
+## Quien entra al portal se queda sin el bot (17/12/2026)
+
+Camilo: *«si el conductor ha entrado al portal de conductores, ya no puede volver a vincular vehículos o desvincular por medio de WhatsApp. El WhatsApp le va a decir que se vaya a su portal y allá haga todas las gestiones, que él ya no tiene habilitado nada en el bot»*.
+
+- **Basta con haber entrado una vez**: una fila en `portal_sesion`, aunque esté cerrada o caducada (`portal.repo.haEntrado`).
+- **Escriba lo que escriba o pulse lo que pulse** del coche (matrícula, desvincular, puertas, entregar, «no lo tengo», lavado, turnos, también el botón «Ver mis turnos» de la plantilla del aviso de turnos), el bot le contesta que ya usa el portal, que por WhatsApp no tiene nada habilitado, y le da el enlace (`PORTAL_URL`, por defecto https://conductorestelecab.es). No se vincula ni se desvincula nada.
+- **Lo único que se le sigue atendiendo es «Sigo en el coche»**, la respuesta a la pregunta de las 14 h. El portal no lo tiene y, sin contestar, el coche se le desvincularía y se le bloquearía el motor (Camilo lo eligió así). Esa pregunta le llega con ese único botón; para desvincular o si no lo tiene, el enlace al portal. Al cerrársele el coche a las 14 h, «vuelve a vincularlo en tu portal» en vez de «escríbeme la matrícula».
+- Si le pasan el coche por «No tengo yo el coche», el aviso le llega sin los botones del bot, con el enlace al portal (y, si el motor no se soltó, que avise a Tráfico).
+- **Siguen con el bot**: la oficina (no entra al portal), Barcelona (aún no lo tiene) y quien ya no está de alta pero tiene un coche vinculado (el portal no le deja entrar; el bot se lo deja cerrar). Si la base no contesta, el bot sigue como siempre.
+- Lo que escriben se sigue guardando en el chat de [[WhatsApp chat|/whatsapp]]: la oficina lo ve y puede contestarles. Las respuestas a plantillas (la cita del taller) no cambian.
+
+Código: `services/fichajeBot.js` («Quien ya usa el portal»), `routes/botPuertas.js` (botón de la plantilla de turnos). Pruebas: `test/bot-portal.test.js`.
+
 ## Mi coche: ubicación en vivo y las cinco fotos (23/11/2026)
 
 Camilo: *«en el apartado del coche que le toca, tiene que poner "Ver ubicación en vivo". Que le aparezca el estado tal cual, si está rodando, si está parado y bloqueado, si está fichado por alguien, etc. Pero que pueda ver dónde está»*. Y: *«cuando termine el turno, el sistema le pedirá 5 fotos (…) las fotos tendrán que ser obligatorias para cerrar el turno, ojo, es una transición, así que todavía se puede terminar el turno por WhatsApp sin pedir fotos, pero en la app tiene que ser obligatorio»*.
