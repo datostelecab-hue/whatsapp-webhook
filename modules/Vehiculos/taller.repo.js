@@ -22,6 +22,7 @@
 
 const db = require('../../services/db');
 const { SEDE_FLOTA } = require('../../services/nucleo');
+const importes = require('../../services/importe');
 
 /** Cada cuántos km toca revisión, si el coche no dice otra cosa. */
 const INTERVALO = Number(process.env.TALLER_KM_REVISION) || 15000;
@@ -115,10 +116,8 @@ function aIso(v) {
 
 /** Euros escritos como sea ("1.234,50", "1234.5") → céntimos. */
 function aCentimos(v) {
-  if (v == null || v === '') return null;
-  const n = Number(String(v).replace(/\s/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
-  if (!Number.isFinite(n) || n < 0) throw new Error('El coste no es un número válido');
-  return Math.round(n * 100);
+  // La pieza de la casa (services/importe): null si viene vacío, error claro si no se entiende.
+  return importes.aCentimos(v, { nombre: 'El coste' });
 }
 
 // ============================================================

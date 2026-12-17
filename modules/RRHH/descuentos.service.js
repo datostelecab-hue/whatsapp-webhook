@@ -21,6 +21,7 @@ const permisos = require('../../services/permisos');
 const contadores = require('../../services/contadores');
 const adjuntos = require('../../services/adjuntos');
 const calendario = require('../../services/calendario');
+const importes = require('../../services/importe');
 const parametros = require('../../services/parametros');
 const tareasProgramadas = require('../../services/tareasProgramadas');
 const db = require('../../services/db');
@@ -53,7 +54,8 @@ const error = (msg, status = 400) => Object.assign(new Error(msg), { status });
 const texto = (v, max = 2000) => String(v == null ? '' : v).trim().slice(0, max);
 const esIso = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const dosDec = n => Math.round(Number(n) * 100) / 100;
-const importeDe = v => dosDec(String(v == null ? '' : v).replace(/\./g, (m, i, s) => (s.indexOf(',') >= 0 ? '' : m)).replace(',', '.'));
+/** Lo tecleado («620,54», «1.620,54 €»…) → euros, con la pieza de la casa (services/importe). */
+const importeDe = v => { const e = importes.aEuros(v); if (e == null) throw error('Falta el importe'); return e; };
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const mesDe = p => `${MESES[Number(p.slice(5, 7)) - 1]} de ${p.slice(0, 4)}`;
 

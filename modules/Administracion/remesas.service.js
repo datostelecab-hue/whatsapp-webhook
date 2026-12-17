@@ -48,6 +48,7 @@ const permisos = require('../../services/permisos');
 const cripto = require('../../services/cripto');
 const contadores = require('../../services/contadores');
 const adjuntos = require('../../services/adjuntos');
+const importes = require('../../services/importe');
 
 const CLAVE_APROBAR = '/recaudacion/remesas/aprobar';
 const ADMIN_TOTAL = ['superadmin', 'desarrollador'];
@@ -67,11 +68,13 @@ const esDia = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !Number.isNaN(
 const txt = (v, max) => { const s = String(v == null ? '' : v).trim().replace(/\s+/g, ' '); return s ? s.slice(0, max) : null; };
 const euros = c => (c / 100).toFixed(2).replace('.', ',');
 
-/** Céntimos de «12,50», «12.5», 12.5. null si no es un importe. */
+/**
+ * Céntimos de «12,50», «12.5», «1.234,50 €», 12.5, con la pieza de la casa
+ * (services/importe). null si no es un importe: así el Excel se salta las filas
+ * de títulos. El formulario usa `importes.aCentimos`, que dice qué no entiende.
+ */
 function aCentimos(v) {
-  if (v == null || v === '') return null;
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
-  return Number.isFinite(n) ? Math.round(n * 100) : null;
+  try { return importes.aCentimos(v); } catch (_) { return null; }
 }
 
 /** Un IBAN limpio (sin espacios, en mayúsculas) o null; lanza si no lo parece. */
@@ -165,8 +168,9 @@ async function leerDatos(cli, d, { parcial = false } = {}) {
     if (!o.conductorId && !parcial) throw error('Elige el conductor');
   }
   if (!parcial || 'importe' in d) {
-    o.importeCent = aCentimos(d.importe);
-    if (!o.importeCent || o.importeCent <= 0) throw error('El importe tiene que ser mayor que cero');
+    o.importeCent = importes.aCentimos(d.importe);
+    if (o.importeCent == null) throw error('Falta el importe');
+    if (o.importeCent <= 0) throw error('El importe tiene que ser mayor que cero');
     if (o.importeCent > 500000) throw error('¿Más de 5.000 €? Revisa el importe');
   }
   if (!parcial || 'fecha' in d) {

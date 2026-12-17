@@ -31,6 +31,7 @@
 
 const dbModulo = require('../../services/db');
 const sedeFicha = require('../../services/repo/sedeFicha');
+const importes = require('../../services/importe');
 // La fórmula del efectivo, la misma que la relectura de pedidos (11/12/2026).
 const EF = require('../../services/repo/efectivoBolt');
 
@@ -342,11 +343,14 @@ function crear(cfg) {
     return { centimos, desglose: Object.keys(limpio).length ? limpio : null };
   }
 
-  /** Euros (texto del formulario o número) a céntimos, sin sustos de coma flotante. */
+  /**
+   * Euros (texto del formulario o número) a céntimos, con la pieza de la casa
+   * (services/importe): «620,54», «1.620,54», «620,54 €»… y un error claro si no.
+   */
   function aCentimos(v) {
-    const s = String(v == null ? '' : v).trim().replace(',', '.');
-    if (!/^\d+(\.\d{1,2})?$/.test(s)) throw new Error('El importe tiene que ser un número de euros, con dos decimales como mucho');
-    return Math.round(Number(s) * 100);
+    const c = importes.aCentimos(v);
+    if (c == null) throw new Error('Falta el importe');
+    return c;
   }
 
   // ── LECTURA ────────────────────────────────────────────────────────────────
@@ -1876,7 +1880,7 @@ function crear(cfg) {
       if (!m) { sinCasar.push({ linea, porque: 'no se ve el importe' }); continue; }
       const nombre = m[1].trim();
       let importe;
-      try { importe = aCentimos(m[2].replace(/\.(?=\d{3}\b)/g, '').replace(',', '.')); }
+      try { importe = aCentimos(m[2]); }
       catch (_) { sinCasar.push({ linea, porque: 'el importe no se entiende' }); continue; }
       const c = porNombre.get(llave(nombre));
       if (c === null) { ambiguos.push({ linea, porque: 'hay dos conductores con ese nombre' }); continue; }

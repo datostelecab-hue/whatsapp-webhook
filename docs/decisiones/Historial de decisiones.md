@@ -1,11 +1,25 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-16
+actualizado: 2026-12-17
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-17 · Los importes en euros se leen con una sola pieza
+
+En Recaudación, el «Descuento de nómina» le contestó a RR. HH. «el importe tiene que ser mayor que cero» con un importe bueno. Cada pantalla leía los euros a su manera:
+- Con «€» o con un espacio, fallaba.
+- Algunos los leía mal sin avisar: «620.54,» salía como 62.054 € y «6,20.54» como 6,21 €.
+
+Ahora todas leen con `services/importe.js`:
+- Lo usan Recaudación, Descuentos, Remesas, Inventario y Taller.
+- Acepta «620,54», «1.620,54», «620,54 €», «620.54» o «620'54».
+- Si hay coma y punto, el último es el decimal.
+- Lo que no entiende lo dice («Escríbelo así: 620,54») en lugar de inventarse otra cifra.
+
+Cualquier casilla nueva de euros pasa por esta pieza. Para el comprobador de capas es núcleo: una función pura que puede usar cualquier capa.
 
 ## 2026-12-16 · El logo real de Telecab, y Navidad en las piezas globales
 

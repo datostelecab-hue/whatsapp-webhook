@@ -265,6 +265,10 @@ const CAPA_DECLARADA = new Map([
   // repositorio del chat, el webhook y el envío: es suelo, no un servicio que
   // decida, igual que `formato`.
   ['services/whatsappChat',      'nucleo'],
+  // Leer un importe en euros tal como se teclea («620,54 €», «1.620,54») (17/12/2026):
+  // una función pura, sin base ni red ni reglas de negocio. La usan repositorios
+  // (Recaudación, Inventario, Taller) y servicios (Descuentos, Remesas): es suelo.
+  ['services/importe',           'nucleo'],
 ]);
 
 /** Los require() de un fichero, ya clasificados por capa. */

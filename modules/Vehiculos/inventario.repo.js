@@ -20,6 +20,7 @@
 
 const db = require('../../services/db');
 const { SEDE_FLOTA } = require('../../services/nucleo');
+const importes = require('../../services/importe');
 
 const TIPOS_MOV = [
   { codigo: 'entrada', etiqueta: 'Entrada' },
@@ -41,10 +42,8 @@ function cantidadDe(v) {
 
 /** Euros escritos como sea («1.234,50», «12.5») → céntimos. */
 function aCentimos(v) {
-  if (v == null || v === '') return null;
-  const n = Number(String(v).replace(/\s|€/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
-  if (!Number.isFinite(n) || n < 0) throw new Error('El precio no es un número válido');
-  return Math.round(n * 100);
+  // La pieza de la casa (services/importe): null si viene vacío, error claro si no se entiende.
+  return importes.aCentimos(v, { nombre: 'El precio' });
 }
 
 /** dd/mm/aaaa o aaaa-mm-dd → 'aaaa-mm-dd', leída por componentes (nunca new Date(cadena)). */
