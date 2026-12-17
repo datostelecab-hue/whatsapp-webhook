@@ -1330,14 +1330,6 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta, soltar 
   const p = (await q(
     `SELECT p.id, p.vehiculo_id, p.slot, s.rol, s.turno_id, s.orden_ct,
             v.matricula, t.codigo AS turno_codigo, t.etiqueta AS turno,
-            COALESCE(
-              (SELECT array_agg(vdd.dia_semana ORDER BY vdd.dia_semana)
-                 FROM vehiculo_descanso vd
-                 JOIN vehiculo_descanso_dia vdd ON vdd.descanso_id = vd.id
-                WHERE vd.vehiculo_id = p.vehiculo_id
-                  AND (vd.turno_id IS NULL OR vd.turno_id = s.turno_id)
-                  AND vd.desde <= CURRENT_DATE AND (vd.hasta IS NULL OR vd.hasta >= CURRENT_DATE)),
-              '{}') AS descanso,
             EXISTS (SELECT 1 FROM vehiculo_sin_ct x
                      WHERE x.vehiculo_id = p.vehiculo_id AND (x.hasta IS NULL OR x.hasta >= CURRENT_DATE)) AS sin_ct
        FROM plaza p
@@ -1357,7 +1349,26 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta, soltar 
   let fin = masDias(entra, 6);
   if (/^\d{4}-\d{2}-\d{2}$/.test(hasta || '') && hasta < fin) fin = hasta;
 
-  // Los días que va a trabajar en ESTA matrícula.
+  // El descanso del coche (o el de ese fijo, en un coche sin correturnos) DÍA A
+  // DÍA en la ventana, no el de hoy (17/12/2026). Con el de hoy, cambiar el
+  // descanso desde el lunes que viene y poner al fijo desde ese lunes fallaba:
+  // le contaba los días que el coche descansaba ANTES del cambio y chocaba con
+  // el correturnos que ya cubría los nuevos (1210MJY, de L M a S D).
+  const descansos = p.rol === 'CT' ? [] : (await q(
+    `SELECT to_char(vd.desde, 'YYYY-MM-DD') AS desde, to_char(vd.hasta, 'YYYY-MM-DD') AS hasta,
+            array_agg(vdd.dia_semana ORDER BY vdd.dia_semana) AS dias
+       FROM vehiculo_descanso vd
+       JOIN vehiculo_descanso_dia vdd ON vdd.descanso_id = vd.id
+      WHERE vd.vehiculo_id = $1
+        AND (vd.turno_id IS NULL OR vd.turno_id = $2)
+        AND vd.desde <= $4::date AND (vd.hasta IS NULL OR vd.hasta >= $3::date)
+      GROUP BY vd.id, vd.desde, vd.hasta`, [p.vehiculo_id, p.turno_id, entra, fin])).rows;
+  const descansoDel = d => new Set(descansos
+    .filter(r => r.desde <= d && (!r.hasta || r.hasta >= d))
+    .flatMap(r => (r.dias || []).map(Number)));
+
+  // Los días que va a trabajar en ESTA matrícula. Para un fijo, los de la
+  // semana en que entra; el bucle de abajo mira además el descanso de cada día.
   let laborales;
   if (p.rol === 'CT') {
     laborales = Array.isArray(dias) && dias.length
@@ -1365,9 +1376,10 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta, soltar 
       : ((await q('SELECT dias_sugeridos FROM v_plaza_ct_sugerida WHERE plaza_id = $1', [plazaId]))
           .rows[0] || {}).dias_sugeridos || [];
   } else {
-    const descanso = new Set((p.descanso || []).map(Number));
+    const descanso = descansoDel(entra);
     laborales = [1, 2, 3, 4, 5, 6, 7].filter(d => !descanso.has(d));
   }
+  const trabajaEl = (d, dow) => (p.rol === 'CT' ? laborales.includes(dow) : !descansoDel(d).has(dow));
 
   // TODO lo que hace falta, en una consulta: lo que ya cubre ESA persona en la
   // ventana (choques) y quién cubre ESE coche y turno (el que habría que
@@ -1409,7 +1421,7 @@ async function comprobarPlan({ plazaId, conductorId, dias, desde, hasta, soltar 
   const filas = [];
   for (let d = entra; d <= fin; d = masDias(d, 1)) {
     const dow = isodow(d);
-    if (!laborales.includes(dow)) continue;
+    if (!trabajaEl(d, dow)) continue;
     const delDia = cob.rows.filter(r => r.dia === d && !sueltas.has(String(r.asignacion_id)));
 
     // ¿Ya está en OTRO COCHE ese día? Lo imposible es llevar dos coches, no

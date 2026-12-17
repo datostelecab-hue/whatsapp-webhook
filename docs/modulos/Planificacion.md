@@ -135,6 +135,8 @@ Ojo con quién **no** cuenta como ocupante: el que tiene esa MISMA plaza. Poners
 
 Trabajar en la propia libranza **sí vale** —un correturnos vive de eso—; lo que se mira es que ese día no le toque estar en otro sitio.
 
+**Los días de un fijo salen del descanso de cada día de esa semana, no del de hoy** (17/12/2026). Hasta entonces se leía el descanso vigente HOY. Al replanificar desde el lunes siguiente, el 1210MJY pasó de descansar L M a descansar S D, y su correturnos ya cubría S D desde ese lunes. Al poner al fijo nuevo desde el lunes, la comprobación le contaba el sábado y decía que el coche ya lo llevaba el correturnos, para que se planificara «a la fuerza». Ahora se lee el descanso de cada día de la ventana; prueba en `test/ia-herramientas-planificador_cambios.test.js`.
+
 La pantalla pregunta antes de guardar, pero `guardar()` vuelve a comprobarlo: la API también se puede llamar a pelo.
 
 ### Cubrir una ausencia sin quitar la plaza

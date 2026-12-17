@@ -310,6 +310,34 @@ test('planificar_conductor: nadie lleva dos coches; con mover: true suelta el su
   assert.deepEqual((await asignaciones(h.consulta, C.plaza[0])).map(f => [f.conductor_id, f.desde]), [[ids.ana, L]]);
 }));
 
+test('planificar_conductor: el fijo libra el descanso de ESA semana, no el de hoy (el coche cambia de L M a S D el lunes)', () => conBase(async h => {
+  // 17/12/2026, 1210MJY: el descanso pasaba de L M a S D el lunes y el correturnos
+  // ya cubría S D desde ese lunes. Al poner al fijo desde el lunes, la comprobación
+  // leía el descanso de HOY (L M), le contaba el sábado y decía que el coche ya lo
+  // llevaba el correturnos.
+  const { L, C, ids, una } = await montar(h);
+  const quien = quienCon(await h.fabrica.usuario());
+  const descanso = async (desde, hasta, dias) => {
+    const d = await una('INSERT INTO vehiculo_descanso (vehiculo_id, desde, hasta) VALUES ($1, $2, $3) RETURNING id', [C.id, desde, hasta]);
+    for (const x of dias) await h.consulta('INSERT INTO vehiculo_descanso_dia (descanso_id, dia_semana) VALUES ($1, $2)', [d.id, x]);
+  };
+  await descanso(sumar(L, -14), sumar(L, -1), [1, 2]);
+  await descanso(L, null, [6, 7]);
+  const ct = await una('INSERT INTO asignacion (plaza_id, conductor_id, desde) VALUES ($1, $2, $3) RETURNING id', [C.plaza[2], ids.gil, L]);
+  for (const x of [6, 7]) await h.consulta('INSERT INTO asignacion_dia (asignacion_id, dia_semana) VALUES ($1, $2)', [ct.id, x]);
+
+  const p = await preparar('planificar_conductor', { conductor_id: ids.dani, matricula: 'CAM3PRB', puesto: 'fijo_dia', desde: L }, quien);
+  assert.doesNotMatch(p.resumen, /a la fuerza|aparta/, 'nadie a quien apartar: el sábado y el domingo los libra');
+  await ejecutar('planificar_conductor', p.datos, quien);
+  assert.deepEqual((await asignaciones(h.consulta, C.plaza[0])).map(f => [f.conductor_id, f.desde, f.hasta]), [[ids.dani, L, null]]);
+
+  // Y lo que sale de verdad esa semana: Dani de lunes a viernes, Gil el fin de semana.
+  const cob = (await h.consulta(
+    `SELECT to_char(dia, 'YYYY-MM-DD') AS dia, conductor_id::int AS c FROM f_cobertura($1::date, $2::date, TRUE)
+      WHERE vehiculo_id = $3 AND turno_id = 1 ORDER BY dia`, [L, sumar(L, 6), C.id])).rows;
+  assert.deepEqual(cob.map(r => [r.dia, r.c]), [0, 1, 2, 3, 4, 5, 6].map(n => [sumar(L, n), n < 5 ? ids.dani : ids.gil]));
+}));
+
 test('planificar_conductor: el coche ocupado desde otra plaza solo A LA FUERZA, con motivo; queda el relevo', () => conBase(async h => {
   const { L, A, ids } = await montar(h);
   const u = await h.fabrica.usuario();
