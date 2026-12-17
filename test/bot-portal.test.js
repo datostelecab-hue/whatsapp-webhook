@@ -25,6 +25,7 @@ const bot = require('../services/fichajeBot');
 
 const TEL_PORTAL = '34600555001';
 const TEL_SIN = '34600555002';
+const TEL_OFI = '34600555003';
 const FUNCIONES = ['participa', 'estado', 'iniciar', 'terminar', 'confirmarSigue', 'revisarTurnosLargos'];
 const reales = {};
 let personas, tocado;
@@ -40,10 +41,13 @@ beforeEach(() => {
 });
 afterEach(() => { FUNCIONES.forEach(n => { fichaje[n] = reales[n]; }); });
 
-/** Dos conductores de alta: uno ha entrado al portal y el otro no. */
+/** Dos conductores de alta, con su teléfono: uno ha entrado al portal y el otro no. */
 async function dosConductores({ consulta, fabrica }) {
   const ana = await fabrica.conductor({ nombre: 'ANA' });
   const beto = await fabrica.conductor({ nombre: 'BETO' });
+  for (const [c, tel] of [[ana, TEL_PORTAL], [beto, TEL_SIN]]) {
+    await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal) VALUES ($1, $2, 'manual', TRUE)`, [c.id, '+' + tel]);
+  }
   await consulta(`INSERT INTO portal_sesion (conductor_id, huella, caduca_at, cerrada_at)
                   VALUES ($1, repeat('a', 64), now() - interval '1 day', now() - interval '2 days')`, [ana.id]);
   personas[TEL_PORTAL] = { tipo: 'turno', nombre: 'ANA', pila: 'Ana', conductorId: ana.id, sede: 'madrid' };
@@ -88,15 +92,32 @@ test('quien no ha entrado al portal: el bot como siempre', () => conBase(async b
   assert.deepEqual(tocado, ['iniciar'], 'su matrícula sí vincula');
 }));
 
-test('la oficina y a quien solo le queda cerrar algo (ya de baja) siguen con el bot', () => conBase(async base => {
+test('la oficina sin ficha y quien solo tiene que cerrar algo (ya de baja) siguen con el bot', () => conBase(async base => {
   const { ana } = await dosConductores(base);
   personas[TEL_PORTAL] = { tipo: 'turno', nombre: 'ANA', pila: 'Ana', conductorId: ana.id, soloCerrar: true };
   await bot.manejarTexto(TEL_PORTAL, 'hola');
   assert.ok(!alPortal(enviados[0]), 'de baja no entra al portal: el bot le deja cerrar');
   enviados = [];
-  personas[TEL_PORTAL] = { tipo: 'viaje', nombre: 'ANA', pila: 'Ana', conductorId: null, usuarioId: 1 };
+  personas[TEL_OFI] = { tipo: 'viaje', nombre: 'Oficina', pila: 'Ofi', conductorId: null, usuarioId: 1 };
+  await bot.manejarTexto(TEL_OFI, 'hola');
+  assert.ok(!enviados.some(alPortal), 'la oficina, sin ficha de conductor, no tiene portal');
+}));
+
+test('va por el teléfono: si es de un conductor que ya entró al portal, al portal aunque también sea de la oficina', () => conBase(async base => {
+  // Como Camilo: su número es el de su usuario («coge coches») y el de la ficha de pruebas, que ya entró.
+  await dosConductores(base);
+  personas[TEL_PORTAL] = { tipo: 'viaje', nombre: 'Camilo', pila: 'Camilo', conductorId: null, usuarioId: 7 };
+  assert.equal(await bot.manejarTexto(TEL_PORTAL, '1234PRB'), true);
+  assert.equal(enviados.length, 1);
+  assert.ok(alPortal(enviados[0]), enviados[0].texto);
+  assert.deepEqual(tocado, [], 'no empieza ningún viaje');
+
+  // Si su contrato ya acabó, el portal no le deja entrar: el bot como siempre.
+  enviados = [];
+  await base.consulta(`UPDATE conductor_periodo_empleo SET baja = current_date - 1
+                        WHERE conductor_id = (SELECT conductor_id FROM conductor_telefono WHERE sufijo9 = right($1, 9))`, [TEL_PORTAL]);
   await bot.manejarTexto(TEL_PORTAL, 'hola');
-  assert.ok(!enviados.some(alPortal), 'la oficina no tiene portal');
+  assert.ok(!enviados.some(alPortal));
 }));
 
 test('14 h: a quien usa el portal, solo «Sigo en el coche»; lo demás, en el portal', () => conBase(async base => {

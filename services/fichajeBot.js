@@ -64,18 +64,22 @@ const NO_DISPONIBLE = falta => `ℹ️ Por el momento esta opción no está disp
 // por medio de WhatsApp. El WhatsApp le va a decir que se vaya a su portal y allá
 // haga todas las gestiones, que él ya no tiene habilitado nada en el bot».
 //   · Basta con haber entrado UNA vez (una sesión en portal_sesion).
-//   · Solo el conductor con ficha: la oficina no entra al portal, Barcelona aún
-//     no lo tiene, y a quien solo le queda cerrar algo (ya de baja: el portal no
-//     le deja entrar) el bot se lo sigue cerrando.
+//   · VA POR EL TELÉFONO: si el número es de un conductor que ha entrado al portal
+//     y todavía puede entrar, se le manda allí aunque ese número sea también de
+//     alguien de la oficina con «coge coches». Camilo, probándolo con su número:
+//     «yo no necesito ningún botón de apagar coches; que automáticamente vea que
+//     ya inicié sesión en el portal y me diga váyase para el portal».
+//   · Siguen con el bot quien no tiene ficha (la oficina, Barcelona) y quien solo
+//     tiene que cerrar algo (ya de baja: el portal no le deja entrar).
 //   · Lo ÚNICO que se le sigue atendiendo es «Sigo en el coche», la respuesta a la
 //     pregunta de las 14 h: el portal no lo tiene, y sin contestar el coche se le
 //     desvincularía y se le bloquearía el motor (Camilo, 17/12/2026).
 //   · Lo que escribe sigue llegando al chat de /whatsapp: la oficina lo ve.
 const PORTAL = (process.env.PORTAL_URL || 'https://conductorestelecab.es').replace(/\/+$/, '');
 
-async function usaElPortal(p) {
-  if (!p || p.tipo !== 'turno' || p.soloCerrar || !p.conductorId || deOtraSede(p)) return false;
-  try { return await require('../modules/Portal/portal.repo').haEntrado(p.conductorId); }
+async function usaElPortal(telefono, p) {
+  if (!p || p.soloCerrar) return false;
+  try { return await require('../modules/Portal/portal.repo').haEntradoPorTelefono(telefono); }
   catch (e) {
     // Ante la duda, el bot como siempre: que nadie se quede sin poder coger un coche.
     console.error('⚠️ [FICHAJE] no se pudo saber si usa el portal:', e.message);
@@ -92,7 +96,7 @@ const textoAlPortal = p => `👋 ${p && p.pila ? `¡Hola, ${p.pila}! ` : '¡Hola
 /** Si ese número es de alguien que ya usa el portal, se le manda allí. Devuelve true si se le ha mandado. */
 async function alPortalSiLoUsa(telefono, p) {
   const quien = p === undefined ? await fichaje.participa(telefono) : p;
-  if (!(await usaElPortal(quien))) return false;
+  if (!(await usaElPortal(telefono, quien))) return false;
   await enviarTexto(telefono, textoAlPortal(quien));
   return true;
 }
@@ -506,7 +510,7 @@ async function avisarAlQueRecibe(telefono, r) {
   const porQue = `${pila} dice que no lo tiene y en BOLT ${(r.bolt && r.bolt.porque) === 'ahora' ? 'lo llevas tú' : 'fuiste el último con él'}`;
   try {
     // Si quien lo recibe ya usa el portal, sin los botones del bot.
-    if (await usaElPortal(await fichaje.participa(r.pasa.telefono))) {
+    if (await usaElPortal(r.pasa.telefono, await fichaje.participa(r.pasa.telefono))) {
       const sinMotor = r.pasa.bloqueoActivo && !m.hecho
         ? `\n\n🔒 *ATENCIÓN: el motor NO se ha desbloqueado* (_${m.motivo || 'motivo desconocido'}_). Si no arranca, avisa a Tráfico.` : '';
       await enviarTexto(r.pasa.telefono, `🔗 *Te he vinculado el ${t.matricula}*: ${porQue}. Si no lo tienes tú, avisa a Tráfico.` +
@@ -859,7 +863,7 @@ async function repasarTurnosLargos() {
   for (const a of acciones) {
     let r = null;
     try {
-      const portal = await usaElPortal(await fichaje.participa(a.turno.telefono));
+      const portal = await usaElPortal(a.turno.telefono, await fichaje.participa(a.turno.telefono));
       if (a.tipo === 'preguntar') {
         c.preguntados++;
         // «No tengo yo el coche», solo en los coches de Madrid: de Barcelona no hay BOLT aquí.
@@ -899,7 +903,7 @@ async function sigo(telefono) {
   // Quien ya usa el portal pulsa esto (es lo único que el bot le atiende), pero
   // lo que se le contesta no lleva los botones del bot: lo demás, en el portal.
   const p = await fichaje.participa(telefono);
-  const portal = await usaElPortal(p);
+  const portal = await usaElPortal(telefono, p);
   if (!r.ok && r.motivo === 'cerrando') {
     const wc = W(r.turno.tipo);
     return enviarTexto(telefono, `🔴 Justo acabo de ${wc.cerrarEl(r.turno.matricula)}: ` +

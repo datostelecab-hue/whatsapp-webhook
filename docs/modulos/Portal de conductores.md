@@ -127,11 +127,12 @@ Camilo eligió pasar al portal las tres cosas que se quedaban en WhatsApp. Las m
 
 Camilo: *«si el conductor ha entrado al portal de conductores, ya no puede volver a vincular vehículos o desvincular por medio de WhatsApp. El WhatsApp le va a decir que se vaya a su portal y allá haga todas las gestiones, que él ya no tiene habilitado nada en el bot»*.
 
-- **Basta con haber entrado una vez**: una fila en `portal_sesion`, aunque esté cerrada o caducada (`portal.repo.haEntrado`).
+- **Basta con haber entrado una vez**: una fila en `portal_sesion`, aunque esté cerrada o caducada.
+- **Va por el teléfono** (`portal.repo.haEntradoPorTelefono`): si el número es de un conductor que ha entrado al portal y todavía puede entrar, se le manda allí aunque ese mismo número sea también de alguien de la oficina con «coge coches». Camilo, al probarlo con su número: *«yo no necesito ningún botón de apagar coches; que automáticamente vea que ya inicié sesión en el portal y me diga váyase para el portal»*.
 - **Escriba lo que escriba o pulse lo que pulse** del coche (matrícula, desvincular, puertas, entregar, «no lo tengo», lavado, turnos, también el botón «Ver mis turnos» de la plantilla del aviso de turnos), el bot le contesta que ya usa el portal, que por WhatsApp no tiene nada habilitado, y le da el enlace (`PORTAL_URL`, por defecto https://conductorestelecab.es). No se vincula ni se desvincula nada.
 - **Lo único que se le sigue atendiendo es «Sigo en el coche»**, la respuesta a la pregunta de las 14 h. El portal no lo tiene y, sin contestar, el coche se le desvincularía y se le bloquearía el motor (Camilo lo eligió así). Esa pregunta le llega con ese único botón; para desvincular o si no lo tiene, el enlace al portal. Al cerrársele el coche a las 14 h, «vuelve a vincularlo en tu portal» en vez de «escríbeme la matrícula».
 - Si le pasan el coche por «No tengo yo el coche», el aviso le llega sin los botones del bot, con el enlace al portal (y, si el motor no se soltó, que avise a Tráfico).
-- **Siguen con el bot**: la oficina (no entra al portal), Barcelona (aún no lo tiene) y quien ya no está de alta pero tiene un coche vinculado (el portal no le deja entrar; el bot se lo deja cerrar). Si la base no contesta, el bot sigue como siempre.
+- **Siguen con el bot**: quien no tiene ficha de conductor con ese número (la oficina, Barcelona) y quien ya no está de alta pero tiene un coche vinculado (el portal no le deja entrar; el bot se lo deja cerrar). Si la base no contesta, el bot sigue como siempre.
 - Lo que escriben se sigue guardando en el chat de [[WhatsApp chat|/whatsapp]]: la oficina lo ve y puede contestarles. Las respuestas a plantillas (la cita del taller) no cambian.
 
 Código: `services/fichajeBot.js` («Quien ya usa el portal»), `routes/botPuertas.js` (botón de la plantilla de turnos). Pruebas: `test/bot-portal.test.js`.

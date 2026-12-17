@@ -214,18 +214,25 @@ async function cuentasBolt(conductorId) {
 }
 
 /**
- * ¿Ha entrado alguna vez al portal? Basta una sesión, aunque ya esté cerrada o
- * caducada. Quien ha entrado ya no tiene el bot de WhatsApp (17/12/2026): ver
- * services/fichajeBot.js, «Quien ya usa el portal».
+ * ¿Ese teléfono es de un conductor que ha entrado alguna vez al portal y que
+ * todavía puede entrar? Basta una sesión, aunque ya esté cerrada o caducada.
+ * Va por el teléfono, no por la persona: el bot de WhatsApp solo tiene el número,
+ * y quien ha entrado ya no tiene el bot (17/12/2026; ver services/fichajeBot.js,
+ * «Quien ya usa el portal»).
  */
-async function haEntrado(conductorId) {
-  if (!conductorId) return false;
+async function haEntradoPorTelefono(telefono) {
+  const t9 = String(telefono || '').replace(/\D/g, '').slice(-9);
+  if (t9.length < 9) return false;
   const r = await db.consulta(
-    'SELECT EXISTS (SELECT 1 FROM portal_sesion WHERE conductor_id = $1::bigint) AS si', [conductorId]);
+    `SELECT EXISTS (
+       SELECT 1 FROM conductor_telefono t
+         JOIN conductor c ON c.id = t.conductor_id
+        WHERE t.sufijo9 = $1 AND t.vigente_hasta IS NULL AND ${PUEDE_ENTRAR}
+          AND EXISTS (SELECT 1 FROM portal_sesion s WHERE s.conductor_id = c.id)) AS si`, [t9]);
   return !!(r.rows[0] && r.rows[0].si);
 }
 
 module.exports = {
   porDni, porId, contrato, justificantesDe, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
-  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, haEntrado,
+  nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, haEntradoPorTelefono,
 };
