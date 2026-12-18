@@ -33,12 +33,10 @@
 // todoturno); las que le sobran se quedan en blanco. Así cada tabla es la de la
 // pantalla («una columna por casilla») y la hoja sigue siendo una rejilla.
 //
-// Los colores, los de los Excel de turnos de la casa (rendimiento.excel.js):
-// fijo de día azul, fijo de noche caqui, CT de día verde, CT de noche morado y
-// el todoturno gris claro; los huecos en rojo y lo que libra en gris. Las
-// reglas (quién libra, quién cubre, qué es hueco) las decide el servidor en el
-// tablero (barcelona.service + barcelona.plan): aquí no se calcula ninguna,
-// solo se pinta lo que llega.
+// Las celdas de la gente, en blanco (23/11/2026), y sin el estado del día
+// (18/12/2026: ni «libra hoy», ni «cubre hoy», ni huecos). Las reglas (quién
+// libra, quién cubre) las decide el servidor en el tablero (barcelona.service +
+// barcelona.plan): aquí no se calcula ninguna, solo se pinta lo que llega.
 
 const ExcelJS = require('exceljs');
 const E = require('../../services/excelEstilo');
@@ -52,7 +50,7 @@ const MESES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'se
 // Sin colores de turno (23/11/2026, Camilo): las celdas en blanco y las cabeceras
 // y los títulos, oscuros. El estado lo dice el color de la letra.
 const BLANCO = 'FFFFFFFF';
-const NEGRO = 'FF1F2430', GRIS = 'FF6B7280', ROJO = 'FFC00000', AMBAR = 'FF9C5A00', VIOLETA = 'FF5B3FA8', CLARO = 'FFC9CED6';
+const NEGRO = 'FF1F2430', GRIS = 'FF6B7280', AMBAR = 'FF9C5A00', CLARO = 'FFC9CED6';
 
 // La tarjeta «Sin zona» de la pantalla (los cuadrantes sin zona y los coches sin
 // cuadrante). La pantalla la manda como zona=libres; 'sin' y 'sin-zona' (su
@@ -281,9 +279,10 @@ async function generar({ tablero, zona, q, ahora } = {}) {
   const T = tablero || {};
   const reloj = enMadrid(ahora);
   const dia = esIso(T.fecha) ? T.fecha : reloj.iso;
-  const hoy = esIso(T.hoy) ? T.hoy : reloj.iso;
-  // «libra hoy» un sábado que no es hoy mentiría: «libra el S 07/11».
-  const cuando = dia === hoy ? 'hoy' : `el ${DIAS_LETRA[isodow(dia) - 1]} ${ddmm(dia)}`;
+  // SIN EL ESTADO DEL DÍA (18/12/2026). Camilo: «lo de librar hoy, lo de que
+  // está cubriendo hoy, que libra hoy, que eso es un hueco, no me importa. Quita
+  // eso». El Excel dice quién está en cada plaza, qué días libra y qué cubre cada
+  // CT en la semana; ni «libra hoy», ni «cubre hoy», ni huecos, ni sus cifras.
   const vista = filtrar(T, { zona, q });
   const nCT = Math.max(0, ...vista.grupos.flatMap(g => g.cuadrantes.map(x => columnasCT(x.cu))));
   const N = ANCHOS.length + nCT;
@@ -315,9 +314,6 @@ async function generar({ tablero, zona, q, ahora } = {}) {
   const sub = [
     zonaTxt,
     plural(n(r.coches), 'coche'),
-    `${n(r.cubiertos)} / ${n(r.turnos)} turnos cubiertos`,
-    plural(n(r.huecos), 'hueco'),
-    `${n(r.libran)} ${n(r.libran) === 1 ? 'libra' : 'libran'} (el coche no sale)`,
     `${sinPlaza} sin plaza${vista.clave ? ' en Barcelona' : ''}`,
     // Con el buscador puesto, el Excel no lo tiene todo: se dice.
     ...(vista.buscado ? [`solo lo que coincide con «${vista.buscado}»`] : []),
@@ -329,9 +325,7 @@ async function generar({ tablero, zona, q, ahora } = {}) {
   ws.getRow(2).height = sub.length > anchoTotal * 1.1 ? 32 : 19;
   ws.mergeCells(3, 1, 3, N);
   const ley = ws.getCell(3, 1);
-  ley.value = 'Colores: ☀ fijo de día azul · ☾ fijo de noche caqui · ☀ CT de día verde · ☾ CT de noche morado · CT todoturno gris · ' +
-    'en rojo, los huecos (el turno tiene que salir y no lo lleva nadie) · «libra» en gris: ese turno el coche no sale, es lo ' +
-    'planificado. Cada casilla de CT es del cuadrante entero: cubre los días que libran sus fijos y libra los que no cubre.';
+  ley.value = 'Cada casilla de CT es del cuadrante entero: cubre los días que libran sus fijos y libra los que no cubre.';
   ley.font = { size: 9, italic: true, color: { argb: E.TENUE } };
   ley.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
   ws.getRow(3).height = ley.value.length > anchoTotal * 1.15 ? 30 : 18;
@@ -441,46 +435,13 @@ async function generar({ tablero, zona, q, ahora } = {}) {
     return t;
   }
 
-  /**
-   * Cómo está el turno de un fijo ese día (`turnos` del tablero, que decide el
-   * servidor), con las palabras de la pantalla (lineaTurno): «libra hoy · lo
-   * cubre el CT», «libra hoy · hueco» (la casilla está vacía), «libra hoy» (no
-   * hay casilla de ese turno: el coche no sale) o «hueco hoy» (sin fijo). En el
-   * Excel no hay ayuda al pasar el ratón: quien cubre va entre paréntesis.
-   */
-  function estadoTurno(c, turno, cu) {
-    const st = (c.turnos || {})[turno];
-    const fijo = (c.plazas || {})[turno === 'dia' ? 'fijoDia' : 'fijoNoche'];
-    // Un coche desactivado (o que ya no es de la sede) no sale: su turno sin
-    // nadie no es un hueco que cubrir, y tampoco cuenta en las cifras.
-    if (c.activo === false && st === 'hueco') return { texto: `no sale · ${c.enBolt ? 'coche desactivado' : 'ya no es de la sede'}`, tono: 'libra' };
-    if (st === 'libra') return { texto: `libra ${cuando}`, tono: 'libra' };
-    if (st === 'cubre-ct' || (st === 'trabaja' && fijo && fijo.libraHoy)) {
-      const casillas = casillasDe(cu);
-      const k = casillas.find(x => x.hoy && x.hoy.matricula === c.matricula && x.hoy.turno === turno)
-        || casillas.find(x => x.jornada === turno || x.jornada === 'todoturno');
-      return { texto: `libra ${cuando} · lo cubre el CT${k && k.persona ? ` (${k.persona.nombre})` : ''}`, tono: 'ct' };
-    }
-    if (st === 'hueco') {
-      // La libranza es de la plaza (matrícula y turno): libra aunque no tenga fijo.
-      const libra = (((c.descansoTurno || {})[turno]) || []).map(Number).includes(isodow(dia)) || !!(fijo && fijo.libraHoy);
-      return { texto: libra ? `libra ${cuando} · hueco` : `hueco ${cuando}`, tono: 'hueco' };
-    }
-    return null;
-  }
-
-  /** La celda de un fijo: la persona (o «Sin conductor») y el estado del día; hueco en rojo, libra en gris. */
-  function celdaFijo(c, turno, cu) {
+  /** La celda de un fijo: la persona (o «Sin conductor») y los días que libra. Sin el estado del día (18/12/2026). */
+  function celdaFijo(c, turno) {
     const t = texto();
     const p = (c.plazas || {})[turno === 'dia' ? 'fijoDia' : 'fijoNoche'];
     const dias = diasTexto(((c.descansoTurno || {})[turno]) || []);
     if (p) persona(t, p, { sub: dias ? 'libra ' + dias : 'no libra' });
     else t.linea('Sin conductor', { size: 10, italic: true, color: { argb: GRIS } });
-    const st = estadoTurno(c, turno, cu);
-    if (st) {
-      const color = st.tono === 'hueco' ? ROJO : st.tono === 'ct' ? VIOLETA : GRIS;
-      t.linea(st.texto, { bold: true, color: { argb: color } });
-    }
     // Las celdas de la gente, en BLANCO (23/11/2026, Camilo: «quita los colores
     // (…) solo deja los colores de fondo de los títulos y sus fuentes, pero las
     // celdas de los conductores, todas en blanco ya que ahora se pintan»). El
@@ -491,9 +452,8 @@ async function generar({ tablero, zona, q, ahora } = {}) {
   /**
    * La casilla de CT, con los textos de la pantalla (celdaCasilla): la persona
    * (o «Sin asignar»), lo que coge («cubre: L 1111AAA · M 2222BBB»; en la
-   * todoturno, cada plaza con su turno), lo que libra (los días que no coge
-   * nada) y el estado del día: «cubre hoy 1111AAA de día», «libra hoy» o, vacía,
-   * el hueco que deja («hueco hoy · 1111AAA de noche»).
+   * todoturno, cada plaza con su turno) y lo que libra (los días que no coge
+   * nada). Sin el estado del día (18/12/2026).
    */
   function celdaCasilla(k) {
     const t = texto();
@@ -531,9 +491,6 @@ async function generar({ tablero, zona, q, ahora } = {}) {
       t.linea(`Todavía no coge nada: ${k.jornada === 'todoturno' ? 'ningún fijo' : `ningún fijo de ${nombreTurno(k.jornada)}`} del cuadrante libra.`,
         { italic: true, color: { argb: GRIS } });
     }
-    if (k.hoy && p) t.linea(`cubre ${cuando} ${k.hoy.matricula} de ${nombreTurno(k.hoy.turno)}`, { bold: true, color: { argb: VIOLETA } });
-    else if (k.hoy) t.linea(`hueco ${cuando} · ${k.hoy.matricula} de ${nombreTurno(k.hoy.turno)}`, { bold: true, color: { argb: ROJO } });
-    else if (p) t.linea(`libra ${cuando}`, { bold: true, color: { argb: GRIS } });
     return { t, fill: null, nota: p ? notaPromedio(p) : null };   // en blanco (23/11/2026)
   }
 
@@ -555,8 +512,8 @@ async function generar({ tablero, zona, q, ahora } = {}) {
       const piezas = [
         { t: celdaMatricula(c), fill: null },   // en blanco (23/11/2026); «apagado» lo dice la letra
         { t: celdaDescanso(c) },
-        celdaFijo(c, 'dia', cu),
-        celdaFijo(c, 'noche', cu),
+        celdaFijo(c, 'dia'),
+        celdaFijo(c, 'noche'),
       ];
       piezas.forEach((x, i) => poner(f, i + 1, { valor: x.t.valor(), fill: x.fill, nota: x.nota }));
       ws.getRow(f).height = Math.max(30, ...piezas.map((x, i) => x.t.alto(ANCHOS[i])));
@@ -585,8 +542,7 @@ async function generar({ tablero, zona, q, ahora } = {}) {
   }
   vista.grupos.forEach(g => {
     const k = vista.cuenta(g.clave);
-    tituloZona(vista.nombreZona(g.clave),
-      `${plural(k.coches, 'coche')} · ${plural(k.cuadrantes, 'cuadrante')}${k.huecos ? ` · ${plural(k.huecos, 'hueco')} ${cuando}` : ''}`);
+    tituloZona(vista.nombreZona(g.clave), `${plural(k.coches, 'coche')} · ${plural(k.cuadrantes, 'cuadrante')}`);
     g.cuadrantes.forEach(({ cu, coches }) => {
       f++;
       titulo([

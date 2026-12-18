@@ -34,9 +34,12 @@ function igual(nombre, real, esperado) {
   console.log((ok ? 'OK   ' : 'FALLA') + ' ' + nombre + (ok ? '' : '\n      esperado ' + JSON.stringify(esperado) + '\n      real     ' + JSON.stringify(real)));
 }
 const contiene = (nombre, texto, trozos) => igual(nombre, trozos.filter(t => !String(texto).includes(t)), []);
+// Lo que NO tiene que salir (18/12/2026: ni «libra hoy», ni «cubre hoy», ni huecos).
+const sinNada = (nombre, texto, trozos) => igual(nombre, trozos.filter(t => String(texto).includes(t)), []);
+const DEL_DIA = ['libra hoy', 'cubre hoy', 'hueco', 'lo cubre el CT', 'no sale ·', 'libra el V'];
 
 // ── El tablero de mentira: viernes 06/11/2026 ────────────────────────────────
-// Dos zonas; C1 con casilla de día (Ana) y de noche (vacía: hueco hoy), C2 con
+// Dos zonas; C1 con casilla de día (Ana) y de noche (vacía), C2 con
 // una todoturno (Eva), C3 sin casillas, C4 sin zona y vacío; dos coches libres
 // (uno sin dar de alta en BOLT, otro desactivado) y dos personas sin plaza.
 const FECHA = '2026-11-06';
@@ -136,8 +139,11 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
   igual('apaisada, A4, a una página de ancho', [h.ws.pageSetup.orientation, h.ws.pageSetup.paperSize, h.ws.pageSetup.fitToPage, h.ws.pageSetup.fitToWidth, h.ws.pageSetup.fitToHeight],
     ['landscape', 9, true, 1, 0]);
   contiene('la banda: qué y el día largo', h.en(1, 1).texto, ['PLANIFICADOR · BARCELONA · viernes 6 de noviembre de 2026']);
-  contiene('la banda: zona, cifras y cuándo se exportó (hora de Madrid)', h.en(2, 1).texto,
-    ['Todas las zonas', '5 coches', '5 / 9 turnos cubiertos', '4 huecos', '1 libra (el coche no sale)', '2 sin plaza', 'Exportado el 06/11/2026 a las 17:30']);
+  contiene('la banda: zona, coches, sin plaza y cuándo se exportó (hora de Madrid)', h.en(2, 1).texto,
+    ['Todas las zonas', '5 coches', '2 sin plaza', 'Exportado el 06/11/2026 a las 17:30']);
+  sinNada('la banda, sin las cifras del día (cubiertos, huecos, libran)', h.en(2, 1).texto, ['turnos cubiertos', 'hueco', 'libra']);
+  sinNada('la leyenda, sin huecos ni «libra» del día', h.en(3, 1).texto, ['hueco', 'en rojo', 'en gris']);
+  sinNada('en toda la hoja, nada del estado del día', h.celdas.map(c => c.texto).join(' | '), DEL_DIA);
   igual('sin buscador no dice «solo lo que coincide»', h.en(2, 1).texto.includes('coincide'), false);
   igual('seis columnas: las cuatro fijas y dos de CT (la todoturno ocupa dos)', h.ws.getColumn(7).width == null && h.ws.getColumn(6).width > 0, true);
 
@@ -154,38 +160,35 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
     ['Matrícula', 'Descanso', '☀ Fijo día', '☾ Fijo noche', '☀ CT día', '☾ CT noche']);
   igual('C1: la casilla de día, UNA celda en las dos filas del cuadrante', h.merges.includes(`E${f1}:E${f1 + 1}`), true);
   igual('C1: la casilla de noche, también', h.merges.includes(`F${f1}:F${f1 + 1}`), true);
-  contiene('C1 ☀ CT día: la persona, su promedio, lo que cubre, lo que libra y hoy', h.en(f1, 5).texto,
-    ['Ana', '9,4 h', '600000001', 'desde 02/11', 'cubre: L 1111AAA · M 2222BBB', 'libra: X J V S D', 'libra hoy']);
-  contiene('C1 ☾ CT noche vacía: «Sin asignar», lo que cubriría y el hueco de hoy', h.en(f1, 6).texto,
-    ['Sin asignar', 'casilla desde 06/11', 'cubre: V 1111AAA · S 2222BBB', 'libra: L M X J D', 'hueco hoy · 1111AAA de noche']);
-  igual('la casilla de día va en verde y la de noche en morado', [fondo(h.ws.getCell(`E${f1}`)), fondo(h.ws.getCell(`F${f1}`))], ['FFE2EFDA', 'FFE4DFEC']);
+  contiene('C1 ☀ CT día: la persona, su promedio, lo que cubre y lo que libra', h.en(f1, 5).texto,
+    ['Ana', '9,4 h', '600000001', 'desde 02/11', 'cubre: L 1111AAA · M 2222BBB', 'libra: X J V S D']);
+  contiene('C1 ☾ CT noche vacía: «Sin asignar», lo que cubriría y lo que libra', h.en(f1, 6).texto,
+    ['Sin asignar', 'casilla desde 06/11', 'cubre: V 1111AAA · S 2222BBB', 'libra: L M X J D']);
+  igual('las casillas, en blanco (23/11/2026)', [fondo(h.ws.getCell(`E${f1}`)), fondo(h.ws.getCell(`F${f1}`))], [null, null]);
   igual('la nota de la casilla lleva el desglose del promedio', String(h.ws.getCell(`E${f1}`).note || '').includes('Ana · promedio de noviembre: 9,4 h por día'), true);
   contiene('el descanso: sol y luna', h.en(f1, 2).texto, ['☀ libra L', '☾ libra V']);
   contiene('fijo de día que trabaja', h.en(f1, 3).texto, ['Beto', '600000002', 'libra L · desde 02/11']);
-  contiene('fijo de noche que libra con la casilla vacía: «libra hoy · hueco»', h.en(f1, 4).texto, ['Caro', 'libra V', 'libra hoy · hueco']);
-  igual('… en rojo', fondo(h.ws.getCell(`D${f1}`)), 'FFFDE2E2');
-  igual('el fijo de día va en azul', fondo(h.ws.getCell(`C${f1}`)), 'FFDDEBF7');
+  contiene('fijo de noche: la persona y los días que libra, sin el estado del día', h.en(f1, 4).texto, ['Caro', 'libra V']);
+  igual('los fijos, en blanco (23/11/2026)', [fondo(h.ws.getCell(`C${f1}`)), fondo(h.ws.getCell(`D${f1}`))], [null, null]);
   contiene('cuenta desactivada: tachada y avisada', h.en(f1 + 1, 3).texto, ['Dani', 'ya no está activa en BOLT']);
   igual('… tachada', !!h.ws.getCell(`C${f1 + 1}`).value.richText[0].font.strike, true);
-  contiene('turno sin fijo: «Sin conductor» y «hueco hoy»', h.en(f1 + 1, 4).texto, ['Sin conductor', 'hueco hoy']);
+  contiene('turno sin fijo: «Sin conductor»', h.en(f1 + 1, 4).texto, ['Sin conductor']);
 
   // ── C2: la todoturno, en dos columnas combinadas.
   const f2 = h.coche('5555EEE').fila;
   igual('C2: la cabecera «CT todoturno», sin icono, en dos columnas', [h.en(f2 - 1, 5).texto, h.merges.includes(`E${f2 - 1}:F${f2 - 1}`)], ['CT todoturno', true]);
   igual('C2: la casilla todoturno, una celda en E:F', h.merges.includes(`E${f2}:F${f2}`), true);
-  contiene('C2 todoturno: cada plaza con su turno y hoy a quién cubre', h.en(f2, 5).texto,
-    ['Eva', '8,2 h · oct', 'desde 02/11', 'cubre: V 5555EEE (día) · D 5555EEE (noche)', 'libra: L M X J S', 'cubre hoy 5555EEE de día']);
-  igual('la todoturno, en gris claro', fondo(h.ws.getCell(`E${f2}`)), 'FFE5E7EB');
-  contiene('fijo que libra y lo cubre la casilla: «libra hoy · lo cubre el CT»', h.en(f2, 3).texto, ['Fran', 'libra hoy · lo cubre el CT (Eva)']);
+  contiene('C2 todoturno: cada plaza con su turno', h.en(f2, 5).texto,
+    ['Eva', '8,2 h · oct', 'desde 02/11', 'cubre: V 5555EEE (día) · D 5555EEE (noche)', 'libra: L M X J S']);
+  contiene('fijo de la todoturno: la persona y lo que libra', h.en(f2, 3).texto, ['Fran']);
   contiene('fijo sin teléfono', h.en(f2, 4).texto, ['Gema', 'sin teléfono']);
   contiene('el título del cuadrante', h.buscar('C2 · Eixample').texto, ['C2 · Eixample', '1 coche', 'CT: todoturno']);
 
   // ── C3: sin casillas, la tabla se queda en cuatro columnas.
   const f3 = h.coche('6666FFF').fila;
   igual('C3 sin casillas: cuatro columnas en su cabecera', [h.en(f3 - 1, 4).texto, h.en(f3 - 1, 5).texto], ['☾ Fijo noche', '']);
-  contiene('C3: el fijo libra y no hay casilla: «libra hoy» (el coche no sale)', h.en(f3, 3).texto, ['Hugo', 'N/E', 'libra hoy']);
-  igual('… en gris, no en rojo', fondo(h.ws.getCell(`C${f3}`)), 'FFF3F4F6');
-  igual('C3 sin fijo de noche: hueco en rojo', [h.en(f3, 4).texto.includes('hueco hoy'), fondo(h.ws.getCell(`D${f3}`))], [true, 'FFFDE2E2']);
+  contiene('C3: el fijo sin casilla de CT', h.en(f3, 3).texto, ['Hugo', 'N/E']);
+  contiene('C3 sin fijo de noche: «Sin conductor», sin hueco ni rojo', h.en(f3, 4).texto, ['Sin conductor']);
   const f4 = h.buscar('Cuadrante vacío').fila;
   contiene('C4 vacío, sin zona, con su casilla al lado', h.en(f4, 5).texto, ['Lola', 'Todavía no coge nada: ningún fijo de día del cuadrante libra.']);
 
@@ -193,7 +196,6 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
   contiene('libre sin dar de alta en BOLT', h.coche('4444DDD').texto, ['No está dado de alta en BOLT']);
   const fd = h.coche('3333CCC');
   contiene('libre desactivado', fd.texto, ['desactivado en BOLT']);
-  contiene('un coche desactivado no tiene huecos: «no sale»', h.en(fd.fila, 3).texto, ['no sale · coche desactivado']);
   const fsp = h.buscar('SIN PLAZA').fila;
   const sp = h.celdas.filter(c => c.fila > fsp).map(c => c.texto).join(' | ');
   contiene('«Sin plaza», por nombre, con teléfono y promedio', sp, ['Nombre', 'Teléfono', 'Promedio', 'Juan', '600000010', '9,4 h', '13 días que salió · 1 ausencia', 'Kike', 'N/E', 'menos de 5 días']);
@@ -223,8 +225,9 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
     igual(`filtro: ${nombre}`, x.matriculas, esperado);
   }
   const z1 = await leer({ tablero: T, zona: '1' });
-  contiene('con una zona, la banda da las cifras de sus coches', z1.en(2, 1).texto,
-    ['Zona Eixample', '3 coches', '4 / 6 turnos cubiertos', '2 huecos', '0 libran', '2 sin plaza en Barcelona']);
+  contiene('con una zona, la banda da sus coches', z1.en(2, 1).texto,
+    ['Zona Eixample', '3 coches', '2 sin plaza en Barcelona']);
+  sinNada('… sin las cifras del día', z1.en(2, 1).texto, ['turnos cubiertos', 'hueco', 'libran']);
   igual('con una zona no salen los libres', z1.buscar('CUADRANTES LIBRES').fila, 0);
   const sin = await leer({ tablero: T, zona: 'libres' });
   contiene('«Sin zona» lleva el cuadrante sin zona', sin.buscar('C4').texto + ' ' + sin.buscar('Cuadrante vacío').texto, ['C4 · sin zona', 'Cuadrante vacío']);
@@ -244,7 +247,7 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
 
   // ═══════ OTRO DÍA Y TABLEROS RAROS ═══════
   const manana = await leer({ tablero: { ...T, hoy: '2026-11-05' } });
-  contiene('mirando otro día no dice «hoy»: «el V 06/11»', manana.en(f1, 4).texto, ['libra el V 06/11 · hueco']);
+  sinNada('mirando otro día tampoco sale el estado del día', manana.celdas.map(c => c.texto).join(' | '), DEL_DIA);
   // Una plaza repetida (las escrituras no la dejan, pero si llega se avisa) y
   // una casilla que se quita más adelante.
   const rep = tableroDePrueba();
@@ -253,26 +256,25 @@ const fondo = celda => (celda && celda.fill && celda.fill.fgColor ? celda.fill.f
   kDia.hasta = '2026-11-30';
   const rp = await leer({ tablero: rep });
   contiene('plaza repetida: se avisa en la casilla', rp.en(rp.coche('1111AAA').fila, 5).texto, ['ojo: el L coge 1111AAA y 2222BBB a la vez', 'desde 02/11 · hasta 30/11']);
-  // La libranza es de la plaza: sin fijo, el día que libra con la casilla vacía
-  // también es «libra hoy · hueco» (como lineaTurno de la pantalla).
+  // Sin fijo, el día que libra la plaza: «Sin conductor» y nada más (18/12/2026).
   const sinFijo = tableroDePrueba();
   sinFijo.coches[0].descansoTurno.noche = [6];
   sinFijo.coches[1].descansoTurno.noche = [5];
   const sf = await leer({ tablero: sinFijo });
-  contiene('turno sin fijo el día que libra la plaza: «libra hoy · hueco»', sf.en(sf.coche('2222BBB').fila, 4).texto, ['Sin conductor', 'libra hoy · hueco']);
+  contiene('turno sin fijo el día que libra la plaza: «Sin conductor»', sf.en(sf.coche('2222BBB').fila, 4).texto, ['Sin conductor']);
+  sinNada('… sin «libra hoy · hueco»', sf.en(sf.coche('2222BBB').fila, 4).texto, DEL_DIA);
   const vacio = await leer({ tablero: {} });
   contiene('un tablero vacío no rompe', vacio.celdas.map(c => c.texto).join(' | '), ['PLANIFICADOR · BARCELONA', 'Todavía no hay coches de Barcelona', 'Todos tienen plaza.']);
   const falta = await leer({ tablero: { faltaMigracion: 'db/236', fecha: FECHA } });
   contiene('sin la migración, se dice cuál', falta.celdas.map(c => c.texto).join(' | '), ['Falta aplicar la migración db/236 (en Migraciones)']);
-  // La forma de antes (CT por coche, sin casillas): no rompe, y el fijo que
-  // libra con su CT trabajando dice que lo cubre el CT.
+  // La forma de antes (CT por coche, sin casillas): no rompe.
   const viejo = tableroDePrueba();
   viejo.cuadrantes.forEach(cu => { delete cu.casillas; });
   viejo.coches[2].turnos.dia = 'trabaja';
   viejo.coches[2].plazas.ctDia = P('Eva', '600000005');
   const v = await leer({ tablero: viejo });
   igual('la forma de antes no rompe y no inventa casillas', [v.matriculas.length, v.celdas.some(c => /^(☀ CT día|☾ CT noche|CT todoturno)$/.test(c.texto))], [6, false]);
-  contiene('… y «lo cubre el CT»', v.en(v.coche('5555EEE').fila, 3).texto, ['libra hoy · lo cubre el CT']);
+  sinNada('… y no dice «lo cubre el CT»', v.en(v.coche('5555EEE').fila, 3).texto, DEL_DIA);
 
   // El ejemplo para mirarlo.
   const carpeta = process.argv[2];
