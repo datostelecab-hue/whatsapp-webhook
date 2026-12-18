@@ -26,17 +26,17 @@ A cada persona se le pone su puesto («Cambiar el puesto», en su ficha), y **de
 | Puesto | Área | Reporta a | Quién (17/11/2026) | Funciones |
 |---|---|---|---|---|
 | CEO | Dirección (la dirige) | — | Fernando | ve todos los tableros, ve los expedientes, caja (suplente y testigo) |
-| Dirección de operaciones | Dirección | CEO | Ignacio | supervisor, dirección, aprueba y reparte las tareas, ve todos los tableros, expedientes, multas escaladas, caja, combustible, reintegros por encima del tope, pólizas. Dirige RR. HH., Selección, Legal, Administración y Sistemas |
+| Dirección de operaciones | Dirección | CEO | Ignacio | supervisor, dirección, aprueba y reparte las tareas, ve todos los tableros, expedientes, multas escaladas, caja, combustible, reintegros por encima del tope, pólizas, reaprueba las J (db/334). Dirige RR. HH., Selección, Legal, Administración y Sistemas |
 | Dirección de Barcelona | Dirección | CEO | Carlos | — |
-| Administración de personal y nómina | RR. HH. | Dirección de operaciones | Diana | nómina, cartas (consulta), desactiva por baja voluntaria |
+| Administración de personal y nómina | RR. HH. | Dirección de operaciones | Diana | nómina, cartas (consulta), desactiva por baja voluntaria, reaprueba las J de RR. HH. (db/334) |
 | Selección y ETT | Selección | Dirección de operaciones | Víctor | desactiva por fin de ETT |
-| Legal | Legal | Dirección de operaciones | Laura | expedientes, desactiva por suspensión o despido, J de RR. HH. |
+| Legal | Legal | Dirección de operaciones | Laura | expedientes, desactiva por suspensión o despido (las J de RR. HH., hasta db/334) |
 | Administración | Administración | Dirección de operaciones | Daiane | combustible, multas, caja, documentación de coches, reintegros |
 | Captación, documentación y altas | Administración | Dirección de operaciones | Mercedes | cartas (consulta) |
-| Jefe de planificación | Planificación (la dirige) | Dirección de operaciones | William | supervisor, sustituciones, J de Tráfico, BOLT y Por compañero, −J |
-| Jefe de control | Control (la dirige) | Dirección de operaciones | Ángel y Lorenzo | supervisor |
+| Jefe de planificación | Planificación (la dirige) | Dirección de operaciones | William | supervisor, sustituciones, −J, reaprueba las J (db/334; hasta entonces, las J de Tráfico, BOLT y Por compañero) |
+| Jefe de control | Control (la dirige) | Dirección de operaciones | Ángel y Lorenzo | supervisor. Ángel, a mano: la primera aprobación de todas las J (db/334) |
 | Controlador | Control | Jefe de control | Karen, Gabriel y Gabriela | — |
-| Responsable de taller | Taller (la dirige) | Dirección de operaciones | Óscar (Guti, sin usuario) | taller, J de Taller |
+| Responsable de taller | Taller (la dirige) | Dirección de operaciones | Óscar (Guti, sin usuario) | taller (las J de Taller, hasta db/334) |
 | Desarrollo y sistemas | Sistemas | Dirección de operaciones | Camilo | — |
 
 Sale de los descriptivos de puesto y los ciclos de trabajo de RR. HH., Administración y Flota (11 y 12/11/2026) y de lo que contestó Camilo el 17/11/2026.
@@ -125,7 +125,7 @@ Desde el 16/11/2026 un **área es el destino de los [[Avisos]]**: «todos los pe
 
 > **Desde el 16/11/2026 (db/251):** dos funciones nuevas del [[Tablero de tareas]], `tareas_aprueba` (aprueba las tareas que se piden a mano) y `tareas_asigna` (asigna las tarjetas de los tickets), las dos de Ignacio.
 >
-> **Y desde db/252 (1c del tablero):** quién lleva las J de cada tipo y las −J: `j_trafico`, `j_bolt`, `j_companero` y `menos_j` (William), `j_taller` (Óscar) y `j_rrhh` (Laura). A su titular le nace la tarjeta de cada J pendiente de su tipo; aprobarla sigue siendo de quien tenga la llave `/justificantes`.
+> **Y desde db/252 (1c del tablero):** quién lleva las J de cada tipo y las −J: `j_trafico`, `j_bolt`, `j_companero` y `menos_j` (William), `j_taller` (Óscar) y `j_rrhh` (Laura). A su titular le nace la tarjeta de cada J pendiente de su tipo; aprobarla sigue siendo de quien tenga la llave `/justificantes`. Las J salieron del tablero el 17/11 (db/261), y **desde db/334 (18/12/2026) esas cinco funciones dicen quién da la primera aprobación** de cada tipo (hoy, el jefe de control Ángel, a mano). Dos funciones nuevas dicen quién reaprueba: `j_reaprueba` (Ignacio y William, por su puesto) y `j_reaprueba_rrhh` (Diana). Ver [[Control#Las dos aprobaciones de las J (18/12/2026, db/334)]].
 
 ## Lo que trae db/248
 

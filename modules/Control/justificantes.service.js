@@ -1,9 +1,10 @@
 // ============================================================
 // JUSTIFICANTES · SERVICIO — la cola de aprobación de las J
 // ============================================================
-// Las J nacen PENDIENTES desde el cockpit o desde las campañas, y aquí el área
-// responsable las aprueba o las rechaza: una J de tráfico la aprueba Tráfico,
-// una de RRHH la aprueba RRHH.
+// Las J nacen PENDIENTES desde el cockpit o desde las campañas, y aquí se
+// aprueban o se rechazan. DESDE db/334 (18/12/2026) HAY DOS APROBACIONES: la
+// primera (con ella la J cuenta) y la reaprobación, la de encima. Quién hace
+// cada una lo dicen las funciones de Organización: ver services/aprobacionJ.js.
 //
 // ── LO QUE HAY QUE SABER ────────────────────────────────────────────────────
 //
@@ -11,10 +12,11 @@
 //   mira. La APROBADA es la única que entra en bitácora y en nómina; la
 //   RECHAZADA es una alerta para volver a llamar, no un silencio.
 //
-// · EL MÓDULO NO ATA TIPOS A ROLES, a propósito. Quién entra a esta pantalla lo
-//   decide el desarrollador en `/usuarios` con la clave '/justificantes'. Ese
-//   reparto lo eligen ellos y cambia: hoy lo aprueba una persona, mañana un
-//   departamento entero.
+// · EL MÓDULO NO ATA TIPOS A PERSONAS, a propósito. Quién entra a esta
+//   pantalla lo decide el desarrollador en `/usuarios` con la clave
+//   '/justificantes'; quién aprueba y quién reaprueba cada tipo, la función de
+//   Organización (db/334). Ese reparto lo eligen ellos y cambia: hoy lo aprueba
+//   una persona, mañana un departamento entero.
 //
 // · RECHAZAR ANULA POR EL CIRCUITO DE SIEMPRE —fuera de bitácora y de los
 //   reportes— con quién y por qué. El que la puso tiene que poder saberlo.
@@ -30,6 +32,7 @@
 // entrando al repositorio de Control.
 
 const repo = require('../../services/repo/justificantes');
+const aprobacionJ = require('../../services/aprobacionJ');
 const menosJ = require('../../services/repo/menosJ');
 const kmj = require('../../services/repo/kmJustificacion');
 const permisos = require('../../services/permisos');
@@ -67,6 +70,9 @@ async function pendientesTodas() {
   return { ...porTipo, [MENOS_J]: n, [KM]: km };
 }
 
+/** Lo que puede hacer quien mira (db/334): para enseñarle solo sus botones. */
+const quePuede = quien => (quien && quien.id ? aprobacionJ.quePuede(quien.id) : { aprueba: [], reaprueba: [] });
+
 /**
  * LA COLA con lo que hace falta para pintarla de una vez: las filas del filtro,
  * cuántas pendientes hay por tipo (los contadores de las pestañas) y las
@@ -91,23 +97,27 @@ async function cola({ estado, tipo, desde, hasta } = {}, quien = null) {
     ]);
     return { filas, pendientes, cuentas, menosJ: true };
   }
-  const [filas, pendientes, cuentas] = await Promise.all([
+  const [filas, pendientes, porReaprobar, cuentas, puede] = await Promise.all([
     repo.listar({ estado: estado || 'pendiente', tipo: tipo || undefined, desde, hasta }),
     pendientesTodas(),
+    repo.porReaprobarPorTipo(),
     repo.cuentas({ desde, hasta }),
+    quePuede(quien),
   ]);
   // Las J «Por compañero» que ya llevan la −J de quien lo causó: a esas no se
   // les vuelve a ofrecer.
   const conMenos = await menosJ.deJustificantes(filas.filter(f => f.tipo === 'companero').map(f => f.id));
   filas.forEach(f => { if (f.tipo === 'companero') f.conMenosJ = conMenos.has(f.id); });
-  return { filas, pendientes, cuentas };
+  return { filas, pendientes, porReaprobar, cuentas, puede, reaprobarDesde: repo.REAPROBAR_DESDE };
 }
 
-const aprobar = (id, usuarioId) => repo.aprobar(id, { usuarioId });
-const rechazar = (id, usuarioId, motivo) => repo.rechazar(id, { usuarioId, motivo });
+// Las dos aprobaciones (db/334): quién puede cada cosa lo decide aprobacionJ.
+const aprobar = (id, usuarioId) => aprobacionJ.aprobar(id, usuarioId);
+const reaprobar = (id, usuarioId) => aprobacionJ.reaprobar(id, usuarioId);
+const rechazar = (id, usuarioId, motivo) => aprobacionJ.rechazar(id, usuarioId, motivo);
 
 /** Rehacerla con las horas buenas. Los datos nuevos llegan en el cuerpo. */
-const rehacer = (id, usuarioId, datos) => repo.rehacer(id, { ...(datos || {}), usuarioId });
+const rehacer = (id, usuarioId, datos) => aprobacionJ.rehacer(id, usuarioId, datos);
 
 /** Cerrarla sin rehacerla: se llamó, se habló y no hay horas que justificar. */
 const cerrar = (id, usuarioId, nota) => repo.cerrar(id, { usuarioId, nota });
@@ -133,6 +143,20 @@ async function exigirKm(quien) {
 async function aprobarKm(id, quien) { await exigirKm(quien); return kmj.aprobar(id, { usuarioId: quien.id }); }
 async function rechazarKm(id, quien, motivo) { await exigirKm(quien); return kmj.rechazar(id, { usuarioId: quien.id, motivo }); }
 kmj.avisarCambios(() => contadores.cambio('km_justificados'));
+repo.avisarCambios(() => contadores.cambio('j_por_aprobar'));
+
+// EL NÚMERO DEL MENÚ de las J (db/334): las que le esperan a quien mira, las
+// pendientes de los tipos que aprueba y las por reaprobar de los que reaprueba.
+// Sin la llave de la pantalla, ninguno: no se cuenta lo que no puede abrir.
+contadores.registrarFuente('j_por_aprobar', {
+  async contar(q) {
+    if (!q || !q.id) return {};
+    if (Array.isArray(q.permisos) && !q.permisos.includes(CLAVE_J)) return {};
+    const n = await aprobacionJ.cuantasPara(q.id);
+    if (!n) return {};
+    return { 'justificantes.j': { n, tono: 'aviso', titulo: `${n} ${n === 1 ? 'J te espera' : 'J te esperan'} para aprobar o reaprobar` } };
+  },
+});
 
 // El número del menú, para quien las aprueba.
 contadores.registrarFuente('km_justificados', {
@@ -152,7 +176,9 @@ const unaMenosJ = id => menosJ.una(id);
 
 module.exports = {
   unaJ, unaMenosJ,
-  TIPOS_J, CASUISTICAS_MENOS_J, cola, aprobar, rechazar, rehacer, cerrar, reabrir,
+  TIPOS_J, CASUISTICAS_MENOS_J, cola, aprobar, reaprobar, rechazar, rehacer, cerrar, reabrir,
+  // Lo que una persona puede hacer con las J (db/334): { aprueba: [tipos], reaprueba: [tipos] }.
+  quePuedeJ: usuarioId => aprobacionJ.quePuede(usuarioId),
   ponerMenosJ, aprobarMenosJ, rechazarMenosJ, personasMenosJ,
   ponerKm, aprobarKm, rechazarKm, apruebaKm,
 };

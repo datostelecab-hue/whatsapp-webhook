@@ -327,13 +327,13 @@ async function decidir({ ids, estado, nota, desde, hasta, tipoPermiso, motivoExc
       if (String(horas == null ? '' : horas).trim() === '' || !Number.isFinite(h) || h < 0 || h > 24) {
         throw error('Di cuántas horas se le justifican (entre 0 y 24, por ejemplo 8)');
       }
-      const jRepo = require('../../services/repo/justificantes');
+      // Nace aprobada por quien la confirma, en los pasos que le tocan (db/334,
+      // services/aprobacionJ.js): el jefe de control, la primera aprobación;
+      // quien además reaprueba, las dos. Sin la función, espera a quien la tiene.
+      const aprobacionJ = require('../../services/aprobacionJ');
       for (const f of deTrafico_) {
-        const j = await jRepo.guardarPorId({ conductorId: f.conductor_id, diaIso: f.dia, horas: h,
+        await aprobacionJ.guardar({ conductorId: f.conductor_id, diaIso: f.dia, horas: h,
           observacion: `Ausencia justificada por Tráfico: ${n}`, tipo: 'trafico', usuarioId: quien.usuarioId, origen: 'ausencias' });
-        try { await jRepo.aprobar(j.justificanteId, { usuarioId: quien.usuarioId, origen: 'ausencias' }); } catch (e) {
-          if (!/no está pendiente/.test(e.message)) throw e;   // ya estaba aprobada con lo mismo
-        }
       }
     }
     const r = await libro.conFirma({ usuarioId: quien.usuarioId, origen: 'ausencias', accion: 'cambio',

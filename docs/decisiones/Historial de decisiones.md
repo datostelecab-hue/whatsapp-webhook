@@ -7,6 +7,23 @@ actualizado: 2026-12-18
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-18 · Las J pasan dos aprobaciones
+
+*«Todas las justificaciones que haga Gabriel, Gabriela y Karen, que son los de tráfico, que pasen para justificar a Ángel. Desde bitácora, desde control, da igual (…) Las que haga Ángel van a ser aprobadas por el mismo Ángel (…) Luego de que Ángel las apruebe, toca reaprobar por encima de él (…) Ignacio y William»* (Camilo).
+
+En el chat, el mismo día, Camilo completó el reparto:
+- El jefe de control da la **primera aprobación de todas las J**: Tráfico, BOLT, Por compañero, Taller y RR. HH.
+- La **reaprobación** de las de RR. HH. es de Diana; la de las demás, de William o Ignacio.
+- La J **cuenta en la bitácora y en la nómina con la primera aprobación**. La reaprobación la confirma o la rechaza; rechazada, sale.
+- Diciembre entra en el flujo nuevo. Lo que ya aprobó William cuenta como reaprobado, y lo demás espera la reaprobación.
+
+Lo que decidí yo y queda a la vista para cambiarlo:
+- Quien reaprueba un tipo puede también aprobarlo directamente: queda aprobada y reaprobada.
+- Una J ya aprobada solo la rechaza quien la reaprueba.
+- La llave de /justificantes ya solo dice quién entra en la pantalla; aprobar lo dice la función de Organización. Gabriel tiene la llave, pero ya no aprueba.
+
+→ [[Control#Las dos aprobaciones de las J (18/12/2026, db/334)]]
+
 ## 2026-12-18 · Los turnos llegan al portal, y quien entra desde hoy va solo por el portal
 
 *«Que le solicite permisos de notificaciones para que cuando nosotros mandemos los turnos ya no se manden por WhatsApp, sino al portal de conductores. Por el momento se van a enviar por las dos vías (…) Todo aquel que esté de alta del 18 de diciembre en adelante, solamente portal de conductores»* (Camilo).

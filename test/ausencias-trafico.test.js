@@ -22,6 +22,9 @@ const conLlaves = async (consulta, fabrica, nombre, claves) => {
 test('desde el 26/11 decide Tráfico, y justificada pone su J ya aprobada con sus horas', () => conBase(async ({ consulta, fabrica }) => {
   const diana = await conLlaves(consulta, fabrica, 'Diana', ['/ausencias', '/ausencias/validar']);
   const william = await conLlaves(consulta, fabrica, 'William', ['/ausencias', '/ausencias/trafico']);
+  // La J nace aprobada por quien la confirma si le toca aprobarla (db/334):
+  // aquí, porque reaprueba las de Tráfico y puede aprobarlas directamente.
+  await consulta(`INSERT INTO usuario_funcion (usuario_id, funcion, nota) VALUES ($1, 'j_reaprueba', 'prueba')`, [william.usuarioId]);
   const c = await fabrica.conductor({ nombre: 'AUSENTE', apellidos: 'PRUEBA' });
   const ins = dia => consulta(`INSERT INTO ausencia_rrhh (conductor_id, dia, estado, detectada_el) VALUES ($1, $2, 'pendiente', $2) RETURNING id`, [c.id, dia])
     .then(r => String(r.rows[0].id));

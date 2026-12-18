@@ -57,7 +57,7 @@ Camilo: *«a partir de ayer, que empieza el corte del mes, tienen que confirmarl
 - **Quién**: **William y Ángel**. Tienen la llave `/ausencias/trafico` (y `/ausencias` para entrar) y la función «Confirma las ausencias de cada día (Tráfico)». La tarjeta diaria de las ausencias nuevas les nace a ellos. Las tarjetas que seguían abiertas desde el 27/11 se pasaron a William.
 - **Qué deciden**, en las ausencias **del 26/11 en adelante**:
   - **Injustificada**: absentismo, como siempre.
-  - **Justificada**: pide **las horas** (por defecto 8) y el motivo. **Su J de Tráfico nace ya aprobada** con esas horas, sin pasar por la cola de J, porque lo decidieron ellos. La J dice «Ausencia justificada por Tráfico: …».
+  - **Justificada**: pide **las horas** (por defecto 8) y el motivo. **Su J de Tráfico nace ya aprobada** con esas horas, sin pasar por la cola de J, porque lo decidieron ellos. Desde db/334 (18/12/2026) nace aprobada en los pasos que le tocan a quien la confirma: el jefe de control, la primera aprobación; William, también la reaprobación. Sin la función, espera en la cola como cualquier J ([[Control#Las dos aprobaciones de las J (18/12/2026, db/334)]]). La J dice «Ausencia justificada por Tráfico: …».
 - **Lo que sigue siendo de RR. HH.** (Diana, `/ausencias/validar`): las ausencias **de antes del 26/11** y **abrir una baja médica o un permiso**, sea del día que sea. Si Tráfico ve que es una baja, avisa a RR. HH.
 - El servidor no deja a cada uno decidir lo del otro: lo dice con el nombre y el día de la ausencia.
 - En los pendientes del día 20 (ítem 7), la tarjeta de ausencias sin validar va también a Tráfico.

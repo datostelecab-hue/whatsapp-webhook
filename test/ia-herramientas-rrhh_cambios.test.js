@@ -108,6 +108,10 @@ async function preparado(nombre, args, quien) {
 const falloIA = re => e => (e && e.paraLaIA === true && re.test(e.message)) || assert.fail(`se esperaba un fallo para la IA ${re}, llegó: ${e && e.stack}`);
 
 const cuenta = async (consulta, sql, params) => (await consulta(sql, params)).rows[0].n;
+
+/** Le da a una persona una función de Organización, a mano (las dos aprobaciones de las J, db/334). */
+const conFuncion = (consulta, u, funcion) =>
+  consulta(`INSERT INTO usuario_funcion (usuario_id, funcion, nota) VALUES ($1, $2, 'prueba')`, [u.id, funcion]);
 const mas = (d, n) => calendario.sumarDias(d, n);
 /** El primer lunes desde `d + n` días. */
 function lunesDesde(d, n) {
@@ -415,6 +419,8 @@ test('aplicar_ticket_ausencia: aprobar unas vacaciones pedidas por el formulario
 
 test('ausencias_por_validar y decidir_ausencias: cada uno lo suyo, la J de Tráfico con sus horas', () => conBase(async h => {
   const william = await persona(h, 'William', ['/ausencias', '/ausencias/trafico']);
+  // Su J nace aprobada porque le toca aprobarla (db/334): reaprueba las de Tráfico.
+  await conFuncion(h.consulta, william.u, 'j_reaprueba');
   const diana = await persona(h, 'Diana', ['/ausencias', '/ausencias/validar', '/plantilla']);
   const c = await h.fabrica.conductor({ nombre: 'AUSENTE', apellidos: 'PRUEBA' });
   const ins = dia => h.consulta(`INSERT INTO ausencia_rrhh (conductor_id, dia, estado, detectada_el, nota) VALUES ($1, $2, 'pendiente', $2, $3) RETURNING id`,
@@ -473,6 +479,9 @@ test('poner_j, j_por_aprobar, resolver_j y anular_j: sin la observación fuera, 
   assert.doesNotMatch(JSON.stringify(cola), /médico/);
 
   await assert.rejects(preparar('resolver_j', { j_ids: [Number(j.id)], decision: 'rechazar' }, aprueba.quien), falloIA(/motivo del rechazo/));
+  // Con la llave de la pantalla y sin la función, no la aprueba (db/334).
+  await assert.rejects(preparar('resolver_j', { j_ids: [Number(j.id)], decision: 'aprobar' }, aprueba.quien), falloIA(/no le toca/));
+  await conFuncion(h.consulta, aprueba.u, 'j_trafico');
   const a = await preparado('resolver_j', { j_ids: [Number(j.id)], decision: 'aprobar' }, aprueba.quien);
   assert.match(a.resumen, /Aprobar 1 J: JOTA PRUEBA el \d\d\/\d\d \(7,5 h\)/);
   const hecho = await ejecutar('resolver_j', a.datos, aprueba.quien);
@@ -481,6 +490,19 @@ test('poner_j, j_por_aprobar, resolver_j y anular_j: sin la observación fuera, 
   await assert.rejects(preparar('resolver_j', { j_ids: [Number(j.id)], decision: 'aprobar' }, aprueba.quien), falloIA(/no está pendiente/));
   // Si entre preparar y confirmar ya la aprobó otro, lo dice.
   await assert.rejects(ejecutar('resolver_j', a.datos, aprueba.quien), falloIA(/No se ha hecho ninguna/));
+
+  // La reaprobación (db/334): ya cuenta y espera a quien la reaprueba.
+  const porRe = await leer('j_por_aprobar', { estado: 'reaprobar' }, aprueba.quien);
+  assert.ok(porRe.filas.some(f => f.id === String(j.id)), 'aprobada, espera la reaprobación');
+  assert.deepEqual(porRe.puedes, { aprueba: ['trafico'], reaprueba: [] });
+  await assert.rejects(preparar('resolver_j', { j_ids: [Number(j.id)], decision: 'reaprobar' }, aprueba.quien), falloIA(/no le toca/));
+  await assert.rejects(preparar('resolver_j', { j_ids: [Number(j.id)], decision: 'rechazar', motivo: 'No procede' }, aprueba.quien), falloIA(/es de quien la reaprueba/));
+  const encima = await persona(h, 'Encima', ['/justificantes']);
+  await conFuncion(h.consulta, encima.u, 'j_reaprueba');
+  const re = await preparado('resolver_j', { j_ids: [Number(j.id)], decision: 'reaprobar' }, encima.quien);
+  assert.match(re.resumen, /Reaprobar 1 J: JOTA PRUEBA .*ya contaban y quedan confirmadas/);
+  await ejecutar('resolver_j', re.datos, encima.quien);
+  assert.equal(Number((await h.consulta('SELECT reaprobado_por FROM justificante WHERE id = $1', [j.id])).rows[0].reaprobado_por), encima.u.id);
 
   // Anularla.
   const n = await preparado('anular_j', { conductor_id: c.id, dia, motivo: 'Se metió por error' }, trafico.quien);

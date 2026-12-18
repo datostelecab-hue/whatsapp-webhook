@@ -40,6 +40,8 @@ const { enDirecto } = require('./cockpit.service');
 const rutas = require('../../services/flotaViva/rutas');
 const llamadas = require('../../services/repo/llamadas');       // el "telefonito"
 const repoJust = require('../../services/repo/justificantes');  // justificar: PostgreSQL
+// Poner la J con las aprobaciones de quien la pone (db/334): la de quien la aprueba nace aprobada.
+const aprobacionJ = require('../../services/aprobacionJ');
 const menosJ = require('../../services/repo/menosJ');            // la −J (db/227)
 const kmj = require('../../services/repo/kmJustificacion');      // los km por fuera de la J (db/268)
 const marcas = require('./marcas.repo');                         // «No saldrá» y «Traza por Slack»
@@ -381,7 +383,7 @@ async function justificarEnDirecto(b, usuario, usuarioId) {
   const dia = diaDe(b.dia);
   const km = kmj.leerKm(b.km);
   const quien = (usuario && usuario.id) || usuarioId;
-  const r = await repoJust.guardarPorId({
+  const r = await aprobacionJ.guardar({
     conductorId: b.conductorId, diaIso: dia,
     horas: horasLimpias(b.horas),
     observacion: b.observacion,

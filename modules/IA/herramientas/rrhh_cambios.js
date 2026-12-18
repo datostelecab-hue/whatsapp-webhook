@@ -31,8 +31,8 @@
 //   poner una J                                poner_j                        /bitacora/justificar
 //   quitar (anular) la J de un día             anular_j                       /bitacora/justificar
 //   poner una −J                               poner_menos_j                  /bitacora/justificar
-//   las que esperan aprobación                 j_por_aprobar                  /justificantes
-//   aprobar o rechazar J                       resolver_j                     /justificantes
+//   las que esperan aprobación o reaprobación  j_por_aprobar                  /justificantes
+//   aprobar, reaprobar o rechazar J            resolver_j                     /justificantes
 //   aprobar o rechazar una −J                  resolver_menos_j               /justificantes
 //   ── Fichaje de la oficina ────────────────────────────────────────────────
 //   mi semana (para elegir la jornada)         mis_fichajes                   libre: lo suyo
@@ -930,7 +930,8 @@ const ponerJ = {
   titulo: 'Poner una J (justificar horas de un día)',
   descripcion:
     'Justifica un día de un conductor de MADRID con horas, como «Justificar» en la Bitácora: las «horas» se SUMAN a las de BOLT de ese día (0 a 24; sin horas, la J va sin horas). ' +
-    'Pide «observacion» (qué pasó) y a quién se manda para aprobarla (Tráfico por defecto, RR. HH. o Taller): nace PENDIENTE y cuenta como presunta hasta que se apruebe en Justificantes. ' +
+    'Pide «observacion» (qué pasó) y a quién se manda para aprobarla (Tráfico por defecto, RR. HH. o Taller): nace PENDIENTE y cuenta como presunta hasta que se apruebe en Justificantes, ' +
+    'salvo que quien la pone sea quien la aprueba (su función de Organización): entonces nace aprobada. ' +
     'Si ese día ya tenía J, la sustituye (si estaba aprobada y cambia, vuelve a pendiente). Un día marcado a mano como libranza no se justifica. ' + CONFIRMA,
   ruta: ['POST', '/bitacora/api/justificar'],
   entrada: {
@@ -946,9 +947,12 @@ const ponerJ = {
     additionalProperties: false,
   },
   escribe: true,
-  async preparar(a) {
+  async preparar(a, quien) {
     const c = await conductorDeMadrid(a.conductor_id);
     const r = await legible(() => bitacora.comprobarJ({ conductorId: c.id, dia: a.dia, horas: a.horas, observacion: a.observacion, tipo: a.destino }));
+    // Las dos aprobaciones (db/334): la de quien la aprueba nace aprobada.
+    const puede = await legible(() => justificantes.quePuedeJ(quien && quien.usuarioId));
+    const nace = puede.aprueba.includes(r.tipo) ? 'que nace aprobada: la aprueba esta misma persona' : `para que la apruebe ${DESTINOS[r.tipo]}`;
     const h = r.horas == null ? 'sin horas' : `de ${num(r.horas)} h`;
     let antes = '';
     if (r.antes) {
@@ -956,14 +960,15 @@ const ponerJ = {
         (r.antes.estado === 'aprobada' ? ', que estaba aprobada y vuelve a pendiente si cambia' : '') + ')';
     }
     return {
-      resumen: frase(`Poner una J ${h} a ${c.quien} el ${dmy(a.dia)}, para que la apruebe ${DESTINOS[r.tipo]}${antes}.`),
+      resumen: frase(`Poner una J ${h} a ${c.quien} el ${dmy(a.dia)}, ${nace}${antes}.`),
       detalle: { dia: a.dia, horas: r.horas, aprueba: DESTINOS[r.tipo], antes: r.antes },
       datos: { conductorId: c.id, dia: a.dia, horas: r.horas, observacion: a.observacion, tipo: r.tipo },
     };
   },
   async ejecutar(d, quien) {
     const r = await legible(() => bitacora.justificar({ conductorId: d.conductorId, dia: d.dia, horas: d.horas, observacion: d.observacion, tipo: d.tipo }, quien.usuarioId));
-    return { hecho: `J puesta el ${dmy(d.dia)}: pendiente de aprobar.`, jId: String(r.justificanteId), volvioAPendiente: !!r.volvioAPendiente };
+    const como = r.reaprobada ? 'aprobada y reaprobada' : r.aprobada ? 'aprobada (ya cuenta)' : 'pendiente de aprobar';
+    return { hecho: `J puesta el ${dmy(d.dia)}: ${como}.`, jId: String(r.justificanteId), volvioAPendiente: !!r.volvioAPendiente };
   },
 };
 
@@ -1048,12 +1053,16 @@ const jPorAprobar = {
   titulo: 'J y −J pendientes de aprobar',
   descripcion:
     'La cola de Justificantes: las J pendientes de aprobar (de un tipo: tráfico, rrhh, bolt, taller, companero; o todas) o las −J («menos_j»), la más antigua primero, ' +
-    'con su id (para resolver_j y resolver_menos_j), la persona, el día, a quién va y las horas. Sin la observación ni el motivo (texto libre: se lee en el ERP). Solo lee.',
+    'con su id (para resolver_j y resolver_menos_j), la persona, el día, a quién va y las horas. Con estado «reaprobar», las J ya aprobadas (ya cuentan) que esperan la ' +
+    'segunda aprobación, la de encima (desde el 01/12/2026). «puedes» dice qué tipos aprueba y cuáles reaprueba la persona (sus funciones de Organización): ' +
+    'las demás no las puede resolver. Sin la observación ni el motivo (texto libre: se lee en el ERP). Solo lee.',
   ruta: ['GET', '/justificantes/api/cola'],
   entrada: {
     type: 'object',
     properties: {
       tipo: { type: 'string', enum: [...Object.keys(TIPOS_J), 'menos_j', 'todas'], default: 'todas', description: 'Qué J (o las −J).' },
+      estado: { type: 'string', enum: ['pendiente', 'reaprobar'], default: 'pendiente',
+        description: 'pendiente: por aprobar (la primera aprobación). reaprobar: aprobadas que esperan la reaprobación. Las −J, solo pendiente.' },
       desde: conDescripcion(ISO, 'Opcional: desde este día (AAAA-MM-DD).'),
       hasta: conDescripcion(ISO, 'Opcional: hasta este día (AAAA-MM-DD).'),
     },
@@ -1061,48 +1070,67 @@ const jPorAprobar = {
   },
   async ejecutar(a, quien) {
     const tipo = a.tipo === 'todas' ? undefined : a.tipo;
-    const r = await legible(() => justificantes.cola({ estado: 'pendiente', tipo, desde: a.desde, hasta: a.hasta }, { id: quien.usuarioId, rol: quien.rol }));
+    const estado = a.tipo !== 'menos_j' && a.estado === 'reaprobar' ? 'reaprobar' : 'pendiente';
+    const r = await legible(() => justificantes.cola({ estado, tipo, desde: a.desde, hasta: a.hasta }, { id: quien.usuarioId, rol: quien.rol }));
     const filas = a.tipo === 'menos_j'
       ? r.filas.map(f => ({ id: f.id, conductorId: f.conductorId, conductor: f.conductor, dia: f.dia, casuistica: f.etiqueta,
         horas: f.minutos != null ? Math.round(f.minutos / 6) / 10 : null, perjudicado: f.companero || null }))
       : r.filas.map(f => ({ id: f.id, conductorId: f.conductorId, conductor: f.conductor, dia: f.dia, aprueba: TIPOS_J[f.tipo] || f.tipo, horas: f.horas }));
     const x = recortar(filas, 150);
-    return { que: a.tipo === 'menos_j' ? 'menos_j' : 'j', pendientesPorTipo: r.pendientes, filas: x.filas, total: x.total, recortada: x.recortada };
+    return { que: a.tipo === 'menos_j' ? 'menos_j' : 'j', estado, pendientesPorTipo: r.pendientes,
+      ...(r.porReaprobar ? { porReaprobarPorTipo: r.porReaprobar } : {}), ...(r.puede ? { puedes: r.puede } : {}),
+      filas: x.filas, total: x.total, recortada: x.recortada };
   },
 };
 
 const resolverJ = {
   nombre: 'resolver_j',
-  titulo: 'Aprobar o rechazar J',
+  titulo: 'Aprobar, reaprobar o rechazar J',
   descripcion:
-    'Aprueba o rechaza J pendientes de la cola de Justificantes (sus ids, de j_por_aprobar), una o varias. Aprobada, sus horas entran en la Bitácora y en la nómina; ' +
-    'rechazada, se anula con quién y por qué («motivo», obligatorio) y queda la alerta para volver a llamar. Si alguna ya no está pendiente al hacerse, se dice cuál y las demás se hacen. ' + CONFIRMA,
+    'Aprueba, reaprueba o rechaza J de la cola de Justificantes (sus ids, de j_por_aprobar), una o varias. Aprobada (la primera aprobación), sus horas entran en la Bitácora y en la nómina; ' +
+    'reaprobada (la segunda, de una ya aprobada), queda confirmada; rechazada, se anula con quién y por qué («motivo», obligatorio), sale de la Bitácora y de la nómina, y queda la alerta para volver a llamar. ' +
+    'Cada persona solo puede con los tipos de su función de Organización («puedes» en j_por_aprobar). Si alguna no se puede al hacerse, se dice cuál y las demás se hacen. ' + CONFIRMA,
   ruta: ['POST', '/justificantes/api/1/aprobar'],
   entrada: {
     type: 'object',
     properties: {
       j_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, minItems: 1, maxItems: 30, uniqueItems: true, description: 'Los ids de las J.' },
-      decision: { type: 'string', enum: ['aprobar', 'rechazar'] },
+      decision: { type: 'string', enum: ['aprobar', 'reaprobar', 'rechazar'] },
       motivo: { type: 'string', minLength: 3, maxLength: 500, description: 'Obligatorio para rechazar: el que la puso tiene que saber por qué.' },
     },
     required: ['j_ids', 'decision'],
     additionalProperties: false,
   },
   escribe: true,
-  async preparar(a) {
+  async preparar(a, quien) {
     if (a.decision === 'rechazar' && !String(a.motivo || '').trim()) throw fallo('El motivo del rechazo es obligatorio: el que la puso tiene que saber por qué');
+    // Las dos aprobaciones (db/334): cada uno, con los tipos de su función.
+    const puede = await legible(() => justificantes.quePuedeJ(quien && quien.usuarioId));
     const js = [];
     for (const id of a.j_ids) {
       const j = await justificantes.unaJ(id);
       if (!j) throw fallo(`No hay ninguna J con el id ${id}.`);
-      if (a.decision === 'aprobar' && j.estado !== 'pendiente') throw fallo(`La J ${id} (${j.conductor}, ${dmy(j.dia)}) no está pendiente: está ${j.estado}.`);
-      if (a.decision === 'rechazar' && j.estado === 'rechazada') throw fallo(`La J ${id} (${j.conductor}, ${dmy(j.dia)}) ya está rechazada.`);
+      const deQuien = `La J ${id} (${j.conductor}, ${dmy(j.dia)})`;
+      if (a.decision === 'aprobar' && j.estado !== 'pendiente') throw fallo(`${deQuien} no está pendiente: está ${j.estado}.`);
+      if (a.decision === 'reaprobar' && !j.porReaprobar) throw fallo(`${deQuien} no está por reaprobar: ${j.estado === 'pendiente' ? 'aún no se aprobó' : j.reaprobada ? 'ya se reaprobó' : `está ${j.estado}`}.`);
+      if (a.decision === 'rechazar' && j.estado === 'rechazada') throw fallo(`${deQuien} ya está rechazada.`);
+      const tipo = TIPOS_J[j.tipo] || j.tipo;
+      if (a.decision === 'aprobar' && !puede.aprueba.includes(j.tipo)) throw fallo(`${deQuien} es de ${tipo}: aprobarla no le toca a esta persona (su función de Organización).`);
+      if (a.decision === 'reaprobar' && !puede.reaprueba.includes(j.tipo)) throw fallo(`${deQuien} es de ${tipo}: reaprobarla no le toca a esta persona (su función de Organización).`);
+      if (a.decision === 'rechazar' && !(j.estado === 'pendiente' ? puede.aprueba : puede.reaprueba).includes(j.tipo)) {
+        throw fallo(`${deQuien} es de ${tipo}: rechazarla no le toca a esta persona (${j.estado === 'pendiente' ? 'es de quien la aprueba' : 'ya está aprobada: es de quien la reaprueba'}).`);
+      }
       js.push(j);
     }
     const de = j => `${j.conductor} el ${dm(j.dia)}${j.horas != null ? ` (${num(j.horas)} h)` : ''}`;
+    const VERBO = { aprobar: 'Aprobar', reaprobar: 'Reaprobar', rechazar: 'Rechazar' };
+    const LUEGO = {
+      aprobar: '; sus horas entran en la Bitácora y la nómina.',
+      reaprobar: '; ya contaban y quedan confirmadas.',
+      rechazar: js.some(j => j.estado === 'aprobada') ? '; se anulan con el motivo y sus horas salen de la Bitácora y la nómina.' : '; se anulan con el motivo.',
+    };
     return {
-      resumen: frase(`${a.decision === 'aprobar' ? 'Aprobar' : 'Rechazar'} ${js.length} J: ${unos(js.map(de))}` +
-        (a.decision === 'aprobar' ? '; sus horas entran en la Bitácora y la nómina.' : '; se anulan con el motivo.')),
+      resumen: frase(`${VERBO[a.decision]} ${js.length} J: ${unos(js.map(de))}${LUEGO[a.decision]}`),
       detalle: { decision: a.decision, j: js.map(j => ({ id: j.id, conductorId: j.conductorId, conductor: j.conductor, dia: j.dia, horas: j.horas, tipo: TIPOS_J[j.tipo] || j.tipo, estado: j.estado })) },
       datos: { ids: js.map(j => j.id), decision: a.decision, motivo: a.motivo || null },
     };
@@ -1112,6 +1140,7 @@ const resolverJ = {
     for (const id of d.ids) {
       try {
         if (d.decision === 'aprobar') await justificantes.aprobar(id, quien.usuarioId);
+        else if (d.decision === 'reaprobar') await justificantes.reaprobar(id, quien.usuarioId);
         else await justificantes.rechazar(id, quien.usuarioId, d.motivo);
         hechas.push(id);
       } catch (e) {
@@ -1120,7 +1149,8 @@ const resolverJ = {
       }
     }
     if (!hechas.length) throw fallo(`No se ha hecho ninguna: ${fallidas.map(f => `J ${f.id}: ${f.error}`).join(' · ')}`);
-    return { hecho: `${hechas.length} J ${d.decision === 'aprobar' ? 'aprobada(s)' : 'rechazada(s)'}${fallidas.length ? `; ${fallidas.length} no (ver «fallidas»)` : ''}.`, hechas, fallidas };
+    const HECHAS = { aprobar: 'aprobada(s)', reaprobar: 'reaprobada(s)', rechazar: 'rechazada(s)' };
+    return { hecho: `${hechas.length} J ${HECHAS[d.decision] || d.decision}${fallidas.length ? `; ${fallidas.length} no (ver «fallidas»)` : ''}.`, hechas, fallidas };
   },
 };
 

@@ -2,7 +2,8 @@
 // JUSTIFICANTES — controlador
 // ============================================================
 // La pantalla de aprobación de las J. Quién entra lo decide el desarrollador en
-// /usuarios con la clave '/justificantes'; el módulo no ata tipos a roles.
+// /usuarios con la clave '/justificantes'; quién aprueba y quién reaprueba cada
+// tipo, su función de Organización (db/334, services/aprobacionJ.js).
 
 const express = require('express');
 const router = express.Router();
@@ -63,10 +64,15 @@ router.post('/api/menos-j/:id/aprobar', responde(async req =>
 router.post('/api/menos-j/:id/rechazar', responde(async req =>
   justificantes.rechazarMenosJ(req.params.id, await quien(req), (req.body || {}).motivo)));
 
-router.post('/api/:id/aprobar', responde(async req =>
+// Las dos aprobaciones (db/334): quién puede cada una lo dice su función de
+// Organización; sin ella, 403.
+router.post('/api/:id/aprobar', respondeCon(async req =>
   justificantes.aprobar(req.params.id, await quien(req))));
 
-router.post('/api/:id/rechazar', responde(async req =>
+router.post('/api/:id/reaprobar', respondeCon(async req =>
+  justificantes.reaprobar(req.params.id, await quien(req))));
+
+router.post('/api/:id/rechazar', respondeCon(async req =>
   justificantes.rechazar(req.params.id, await quien(req), (req.body || {}).motivo)));
 
 // Los dos finales de una J RECHAZADA. Sin ellos el caso se quedaba abierto para

@@ -32,6 +32,8 @@
 
 const repo = require('./bitacora.repo');
 const justificantes = require('../../services/repo/justificantes');
+// Poner la J con las aprobaciones de quien la pone (db/334): la de quien la aprueba nace aprobada.
+const aprobacionJ = require('../../services/aprobacionJ');
 const llamadas = require('../../services/repo/llamadas');
 const menosJ = require('../../services/repo/menosJ');
 
@@ -105,7 +107,7 @@ const ES_TIPO = new Set(justificantes.TIPOS_J.map(t => t.codigo));
 async function justificar({ conductorId, dia, horas, observacion, tipo }, usuarioId) {
   tipo = String(tipo == null ? '' : tipo).trim();
   if (tipo && !ES_TIPO.has(tipo)) throw new Error('Elige a quién se manda: Tráfico, RRHH o Taller.');
-  const r = await justificantes.guardarPorId({
+  const r = await aprobacionJ.guardar({
     conductorId, diaIso: dia,
     horas: (horas == null || horas === '') ? '' : Number(horas),
     observacion, tipo: tipo || 'trafico', usuarioId, origen: 'bitacora',

@@ -18,7 +18,7 @@
 const db = require('../db');
 
 const ACCIONES = {
-  poner: 'Puesta', editar: 'Editada', aprobar: 'Aprobada', rechazar: 'Rechazada', anular: 'Anulada',
+  poner: 'Puesta', editar: 'Editada', aprobar: 'Aprobada', reaprobar: 'Reaprobada', rechazar: 'Rechazada', anular: 'Anulada',
   cerrar: 'Cerrada', reabrir: 'Reabierta', borrar: 'Borrada', cambio: 'Cambiada',
 };
 

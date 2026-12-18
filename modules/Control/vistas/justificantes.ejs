@@ -6,9 +6,10 @@
         <i class="fa-solid fa-file-circle-check text-telecab-gold"></i> Justificantes
       </h1>
       <p class="text-sm text-telecab-muted mt-1">
-        Las J nacen <b class="text-sky-400">presuntas</b> y aquí las aprueba el área responsable: una de Tráfico la aprueba Tráfico,
-        una de RRHH la aprueba RRHH. <b class="text-emerald-400">Aprobada</b> es la única que cuenta horas en la bitácora;
-        <b class="text-red-400">rechazada</b> devuelve el día a tráfico y hay que volver a llamar.
+        Las J nacen <b class="text-sky-400">presuntas</b> y pasan dos aprobaciones. Con la primera ya cuentan horas en la bitácora
+        y en la nómina; después se <b class="text-amber-400">reaprueban</b>, por encima, y ahí todavía se pueden rechazar.
+        Quien la pone y la aprueba no espera a nadie en ese paso. Cada uno ve los botones de lo que le toca.
+        <b class="text-red-400">Rechazada</b> devuelve el día a tráfico y hay que volver a llamar.
         La <b class="text-telecab-text">−J</b> es otra cosa: constancia de un perjuicio a la empresa, con su pestaña;
         no toca horas, nómina ni letra, y solo cuenta aprobada.
       </p>
@@ -30,6 +31,7 @@
   <div id="j-estados" class="flex flex-wrap gap-2 mb-3"></div>
   <select id="j-estado" class="hidden" aria-label="Estado">
     <option value="pendiente">Pendientes</option>
+    <option value="reaprobar">Por reaprobar</option>
     <option value="aprobada">Aprobadas</option>
     <option value="rechazada">Rechazadas</option>
   </select>

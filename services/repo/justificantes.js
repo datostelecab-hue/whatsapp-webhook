@@ -27,6 +27,12 @@ const TIPOS_J = [
 ];
 const ES_TIPO_J = new Set(TIPOS_J.map(t => t.codigo));
 
+// LA REAPROBACIÓN (db/334, 18/12/2026): la segunda aprobación de una J, la de
+// encima. Quién aprueba y quién reaprueba lo decide services/aprobacionJ.js;
+// aquí solo se guarda. Vale para las J de este día en adelante (Camilo: «todas
+// las que sean desde diciembre»); las de antes no se reaprueban.
+const REAPROBAR_DESDE = '2026-12-01';
+
 // ── QUIEN GUARDA LAS J EN CACHÉ SE ENTERA DE QUE CAMBIAN (21/10/2026) ───────
 // La bitácora guarda su rejilla tres minutos y solo la tiraba al escribir desde
 // ella misma. Una J aprobada en /justificantes —la del 11/10 de Jorge Eduardo
@@ -48,8 +54,12 @@ function cambiaron() {
  * Guarda/actualiza el justificante del día y pone la 'J' en la bitácora, por
  * conductor_id ya resuelto. `diaIso` = 'AAAA-MM-DD'. `horas` = horas QUE SE
  * JUSTIFICAN (se SUMAN a las de BOLT), número o texto ("7,5" vale) o vacío.
+ *
+ * `aprueba` = { primera, reaprueba }: si QUIEN LA PONE es quien la aprueba
+ * (db/334), nace aprobada en esos pasos. Lo calcula services/aprobacionJ.js;
+ * sin él, nace pendiente, como siempre.
  */
-async function guardarPorId({ conductorId, diaIso, horas, observacion, tipo, usuarioId, origen }) {
+async function guardarPorId({ conductorId, diaIso, horas, observacion, tipo, usuarioId, origen, aprueba }) {
   observacion = (observacion || '').toString().trim();
   if (!observacion) throw new Error('La observación es obligatoria para justificar');
   // Sin tipo válido cae en 'trafico' (quien justifica desde el cockpit ES
@@ -89,20 +99,36 @@ async function guardarPorId({ conductorId, diaIso, horas, observacion, tipo, usu
     const antes = await cli.query(
       `SELECT aprobado_at FROM justificante
         WHERE conductor_id = $1 AND dia_operativo = $2::date AND anulado_at IS NULL`, [conductorId, diaIso]);
+    // LAS DOS APROBACIONES (db/334). Si quien la pone es quien la aprueba, nace
+    // aprobada en esos pasos ($7 la primera, $8 la reaprobación). Al editarla:
+    // si cambia algo, se vuelve a empezar (y aprobada por quien edita, si le
+    // toca); si no cambia nada, se queda lo que ya tenía y se añade lo que
+    // faltaba, si quien la guarda lo aprueba.
+    const a = aprueba || {};
+    const primera = !!(a.primera || a.reaprueba);
+    const reaprueba = !!a.reaprueba && diaIso >= REAPROBAR_DESDE;
+    const CAMBIA = `(justificante.horas_seg_momento, justificante.observacion, justificante.tipo)
+                    IS DISTINCT FROM (EXCLUDED.horas_seg_momento, EXCLUDED.observacion, EXCLUDED.tipo)`;
     const j = await cli.query(
-      `INSERT INTO justificante (conductor_id, dia_operativo, horas_seg_momento, observacion, tipo, usuario_id, escrito_en_bitacora)
-       VALUES ($1, $2::date, $3, $4, $5, $6, TRUE)
+      `INSERT INTO justificante (conductor_id, dia_operativo, horas_seg_momento, observacion, tipo, usuario_id, escrito_en_bitacora,
+                                 aprobado_at, aprobado_por, reaprobado_at, reaprobado_por)
+       VALUES ($1, $2::date, $3, $4, $5, $6, TRUE,
+               CASE WHEN $7 THEN now() END, CASE WHEN $7 THEN $6::int END,
+               CASE WHEN $8 THEN now() END, CASE WHEN $8 THEN $6::int END)
        ON CONFLICT (conductor_id, dia_operativo) WHERE anulado_at IS NULL
        DO UPDATE SET observacion = EXCLUDED.observacion,
                      horas_seg_momento = EXCLUDED.horas_seg_momento,
                      tipo = EXCLUDED.tipo,
-                     aprobado_at = CASE WHEN (justificante.horas_seg_momento, justificante.observacion, justificante.tipo)
-                                             IS DISTINCT FROM (EXCLUDED.horas_seg_momento, EXCLUDED.observacion, EXCLUDED.tipo)
-                                        THEN NULL ELSE justificante.aprobado_at END,
-                     aprobado_por = CASE WHEN (justificante.horas_seg_momento, justificante.observacion, justificante.tipo)
-                                              IS DISTINCT FROM (EXCLUDED.horas_seg_momento, EXCLUDED.observacion, EXCLUDED.tipo)
-                                         THEN NULL ELSE justificante.aprobado_por END
-       RETURNING id, aprobado_at`, [conductorId, diaIso, horasSeg, observacion, tipo, usuarioId || null]);
+                     aprobado_at = CASE WHEN ${CAMBIA} OR justificante.aprobado_at IS NULL
+                                        THEN EXCLUDED.aprobado_at ELSE justificante.aprobado_at END,
+                     aprobado_por = CASE WHEN ${CAMBIA} OR justificante.aprobado_at IS NULL
+                                         THEN EXCLUDED.aprobado_por ELSE justificante.aprobado_por END,
+                     reaprobado_at = CASE WHEN ${CAMBIA} OR justificante.reaprobado_at IS NULL
+                                          THEN EXCLUDED.reaprobado_at ELSE justificante.reaprobado_at END,
+                     reaprobado_por = CASE WHEN ${CAMBIA} OR justificante.reaprobado_at IS NULL
+                                           THEN EXCLUDED.reaprobado_por ELSE justificante.reaprobado_por END
+       RETURNING id, aprobado_at, reaprobado_at`,
+      [conductorId, diaIso, horasSeg, observacion, tipo, usuarioId || null, primera && !!usuarioId, reaprueba && !!usuarioId]);
     const justId = j.rows[0].id;
     // Para decírselo a quien la editó: estaba aprobada y ahora hay que aprobarla otra vez.
     const volvioAPendiente = !!(antes.rows[0] && antes.rows[0].aprobado_at && !j.rows[0].aprobado_at);
@@ -113,7 +139,8 @@ async function guardarPorId({ conductorId, diaIso, horas, observacion, tipo, usu
        ON CONFLICT (conductor_id, dia_operativo)
        DO UPDATE SET marca = 'J', marca_manual = TRUE, justificante_id = EXCLUDED.justificante_id`,
       [conductorId, diaIso, justId]);
-    return { ok: true, conductorId, justificanteId: justId, enBitacora: true, volvioAPendiente };
+    return { ok: true, conductorId, justificanteId: justId, enBitacora: true, volvioAPendiente,
+      aprobada: !!j.rows[0].aprobado_at, reaprobada: !!j.rows[0].reaprobado_at };
   });
   cambiaron();
   return res;
@@ -210,6 +237,16 @@ async function anularPorId({ conductorId, diaIso, usuarioId, motivo, origen }) {
 // sin columna de estado: pendiente (ni aprobado ni anulado), aprobada
 // (aprobado_at) y rechazada (anulado_at, el circuito de anular de siempre,
 // ahora con quién y por qué).
+//
+// DESDE db/334 HAY DOS APROBACIONES. La primera (aprobado_at) es la de
+// siempre: con ella la J cuenta en la bitácora y en la nómina. La segunda, la
+// REAPROBACIÓN (reaprobado_at), la hace alguien por encima y solo confirma o
+// rechaza. En la cola, «por reaprobar» son las aprobadas desde REAPROBAR_DESDE
+// sin reaprobar, y «aprobada» las que ya no esperan a nadie.
+const SQL_POR_REAPROBAR = `j.aprobado_at IS NOT NULL AND j.anulado_at IS NULL AND j.reaprobado_at IS NULL
+                           AND j.dia_operativo >= DATE '${REAPROBAR_DESDE}'`;
+const SQL_APROBADA_DEL_TODO = `j.aprobado_at IS NOT NULL AND j.anulado_at IS NULL
+                               AND (j.reaprobado_at IS NOT NULL OR j.dia_operativo < DATE '${REAPROBAR_DESDE}')`;
 
 /** La cola del módulo: por estado y tipo, la más antigua primero. */
 async function listar({ estado = 'pendiente', tipo, desde, hasta, limite = 300 } = {}) {
@@ -217,7 +254,8 @@ async function listar({ estado = 'pendiente', tipo, desde, hasta, limite = 300 }
   const args = [];
   const p = v => { args.push(v); return '$' + args.length; };
   if (estado === 'pendiente') cond.push('j.aprobado_at IS NULL AND j.anulado_at IS NULL');
-  else if (estado === 'aprobada') cond.push('j.aprobado_at IS NOT NULL AND j.anulado_at IS NULL');
+  else if (estado === 'reaprobar') cond.push(SQL_POR_REAPROBAR);
+  else if (estado === 'aprobada') cond.push(SQL_APROBADA_DEL_TODO);
   else if (estado === 'rechazada') cond.push('j.anulado_at IS NOT NULL');
   if (tipo && ES_TIPO_J.has(tipo)) cond.push(`j.tipo = ${p(tipo)}`);
   if (/^\d{4}-\d{2}-\d{2}$/.test(desde || '')) cond.push(`j.dia_operativo >= ${p(desde)}::date`);
@@ -227,10 +265,12 @@ async function listar({ estado = 'pendiente', tipo, desde, hasta, limite = 300 }
     `SELECT j.id, j.conductor_id, j.dia_operativo::text AS dia, j.tipo,
             j.horas_seg_momento, j.observacion, j.creado_at,
             j.aprobado_at, j.anulado_at, j.anulado_motivo,
-            j.cerrada_at, j.cerrada_nota,
+            j.cerrada_at, j.cerrada_nota, j.reaprobado_at,
+            (${SQL_POR_REAPROBAR}) AS por_reaprobar,
             COALESCE(NULLIF(btrim(c.nombre_bolt), ''), btrim(c.nombre || ' ' || COALESCE(c.apellidos, ''))) AS conductor,
             COALESCE(uc.nombre, '')  AS puesta_por,
             COALESCE(ua.nombre, '')  AS aprobada_por,
+            COALESCE(ur.nombre, '')  AS reaprobada_por,
             COALESCE(un.nombre, '')  AS rechazada_por,
             COALESCE(ucr.nombre, '') AS cerrada_por,
             -- ¿SE REHIZO? Otra J del mismo conductor y el mismo día, creada
@@ -264,16 +304,17 @@ async function listar({ estado = 'pendiente', tipo, desde, hasta, limite = 300 }
        JOIN conductor c ON c.id = j.conductor_id
        LEFT JOIN usuario uc  ON uc.id  = j.usuario_id
        LEFT JOIN usuario ua  ON ua.id  = j.aprobado_por
+       LEFT JOIN usuario ur  ON ur.id  = j.reaprobado_por
        LEFT JOIN usuario un  ON un.id  = j.anulado_por
        LEFT JOIN usuario ucr ON ucr.id = j.cerrada_por
       WHERE ${cond.join(' AND ')}
-      -- LA COLA de pendientes va de la más VIEJA a la más nueva: es una cola, y
-      -- lo que lleva tres días esperando se atiende primero. Aprobadas y
-      -- rechazadas son un ARCHIVO y van al revés: con 341 aprobadas y un tope
-      -- de 300, ordenar hacia delante enseñaba las de agosto y escondía las de
-      -- esta semana, que son las que se buscan.
-      ORDER BY j.dia_operativo ${estado === 'pendiente' ? 'ASC' : 'DESC'},
-               j.creado_at ${estado === 'pendiente' ? 'ASC' : 'DESC'}
+      -- LA COLA de pendientes (y la de por reaprobar) va de la más VIEJA a la
+      -- más nueva: es una cola, y lo que lleva tres días esperando se atiende
+      -- primero. Aprobadas y rechazadas son un ARCHIVO y van al revés: con 341
+      -- aprobadas y un tope de 300, ordenar hacia delante enseñaba las de agosto
+      -- y escondía las de esta semana, que son las que se buscan.
+      ORDER BY j.dia_operativo ${['pendiente', 'reaprobar'].includes(estado) ? 'ASC' : 'DESC'},
+               j.creado_at ${['pendiente', 'reaprobar'].includes(estado) ? 'ASC' : 'DESC'}
       LIMIT ${Math.min(Number(limite) || 300, 1000)}`, args);
 
   return r.rows.map(x => {
@@ -287,6 +328,9 @@ async function listar({ estado = 'pendiente', tipo, desde, hasta, limite = 300 }
       observacion: x.observacion || '',
       puestaPor: x.puesta_por, creadoAt: x.creado_at,
       aprobadaPor: x.aprobada_por, aprobadoAt: x.aprobado_at,
+      // La segunda aprobación (db/334): `porReaprobar` = aprobada, cuenta, y
+      // espera a que la reaprueben.
+      reaprobadaPor: x.reaprobada_por, reaprobadoAt: x.reaprobado_at, porReaprobar: !!x.por_reaprobar,
       rechazadaPor: x.rechazada_por, anuladoAt: x.anulado_at, anuladoMotivo: x.anulado_motivo || '',
       cerradaPor: x.cerrada_por, cerradaAt: x.cerrada_at, cerradaNota: x.cerrada_nota || '',
       rehechaEn: x.rehecha_en ? String(x.rehecha_en) : null,
@@ -310,16 +354,68 @@ async function pendientesPorTipo() {
   return m;
 }
 
-/** Aprueba una J pendiente. Idempotente no: dos aprobaciones son un error. */
-async function aprobar(id, { usuarioId, origen = 'justificantes' } = {}) {
+/** Cuántas esperan la reaprobación de cada tipo (db/334), para las pestañas. */
+async function porReaprobarPorTipo() {
+  const r = await db.consulta(
+    `SELECT j.tipo, count(*)::int n FROM justificante j WHERE ${SQL_POR_REAPROBAR} GROUP BY 1`);
+  const m = {};
+  TIPOS_J.forEach(t => { m[t.codigo] = 0; });
+  r.rows.forEach(x => { m[x.tipo] = x.n; });
+  return m;
+}
+
+/**
+ * Cuántas le esperan a alguien (el número del menú): las pendientes de los
+ * tipos que aprueba y las por reaprobar de los que reaprueba (db/334).
+ */
+async function cuantasPara({ aprueba = [], reaprueba = [] } = {}) {
+  const ap = aprueba.filter(t => ES_TIPO_J.has(t));
+  const re = reaprueba.filter(t => ES_TIPO_J.has(t));
+  if (!ap.length && !re.length) return 0;
+  const r = await db.consulta(
+    `SELECT count(*)::int AS n FROM justificante j
+      WHERE (j.aprobado_at IS NULL AND j.anulado_at IS NULL AND j.tipo = ANY($1::text[]))
+         OR (${SQL_POR_REAPROBAR} AND j.tipo = ANY($2::text[]))`, [ap, re]);
+  return r.rows[0].n;
+}
+
+/**
+ * Aprueba una J pendiente (la primera aprobación). Idempotente no: dos
+ * aprobaciones son un error. `tipo`: si viene, solo si la J sigue siendo de ese
+ * tipo (quién puede aprobarla se decidió por él). `reaprobar`: quien aprueba
+ * es también quien reaprueba, y la deja aprobada del todo (db/334).
+ */
+async function aprobar(id, { usuarioId, origen = 'justificantes', tipo = null, reaprobar = false } = {}) {
   const r = await db.transaccion(async cli => {
     await firmar(cli, { usuarioId, origen, accion: 'aprobar' });
     return cli.query(
-      `UPDATE justificante SET aprobado_at = now(), aprobado_por = $2
+      `UPDATE justificante SET aprobado_at = now(), aprobado_por = $2,
+              reaprobado_at = CASE WHEN $4 AND dia_operativo >= DATE '${REAPROBAR_DESDE}' THEN now() END,
+              reaprobado_por = CASE WHEN $4 AND dia_operativo >= DATE '${REAPROBAR_DESDE}' THEN $2::bigint END
         WHERE id = $1 AND aprobado_at IS NULL AND anulado_at IS NULL
-        RETURNING id`, [Number(id), usuarioId || null]);
+          AND ($3::text IS NULL OR tipo = $3::text)
+        RETURNING id, reaprobado_at`, [Number(id), usuarioId || null, tipo, !!reaprobar]);
   });
   if (!r.rows.length) throw new Error('Esa J no está pendiente (ya se aprobó, se rechazó, o no existe)');
+  cambiaron();
+  return { ok: true, id: String(id), reaprobada: !!r.rows[0].reaprobado_at };
+}
+
+/**
+ * LA REAPROBACIÓN (db/334): la segunda aprobación, la de encima. La J ya
+ * cuenta desde la primera; esto lo confirma. Solo las aprobadas, vivas, sin
+ * reaprobar y desde REAPROBAR_DESDE. `tipo`, como en aprobar.
+ */
+async function reaprobar(id, { usuarioId, origen = 'justificantes', tipo = null } = {}) {
+  const r = await db.transaccion(async cli => {
+    await firmar(cli, { usuarioId, origen, accion: 'reaprobar' });
+    return cli.query(
+      `UPDATE justificante j SET reaprobado_at = now(), reaprobado_por = $2
+        WHERE j.id = $1 AND ${SQL_POR_REAPROBAR}
+          AND ($3::text IS NULL OR j.tipo = $3::text)
+        RETURNING j.id`, [Number(id), usuarioId || null, tipo]);
+  });
+  if (!r.rows.length) throw new Error('Esa J no está por reaprobar (aún no se aprobó, ya se reaprobó, se rechazó, o no existe)');
   cambiaron();
   return { ok: true, id: String(id) };
 }
@@ -329,15 +425,15 @@ async function aprobar(id, { usuarioId, origen = 'justificantes' } = {}) {
  * siempre (quita la marca de la bitácora), así que rechazar deja el día como
  * si la J no hubiera existido — que es lo que significa rechazarla.
  */
-async function rechazar(id, { usuarioId, motivo, origen = 'justificantes' } = {}) {
+async function rechazar(id, { usuarioId, motivo, origen = 'justificantes', tipo = null } = {}) {
   motivo = String(motivo || '').trim();
   if (!motivo) throw new Error('El motivo del rechazo es obligatorio: el que la puso tiene que saber por qué');
   const res = await db.transaccion(async cli => {
     await firmar(cli, { usuarioId, origen, accion: 'rechazar' });
     const r = await cli.query(
       `UPDATE justificante SET anulado_at = now(), anulado_por = $2, anulado_motivo = $3
-        WHERE id = $1 AND anulado_at IS NULL
-        RETURNING id, conductor_id, dia_operativo`, [Number(id), usuarioId || null, motivo]);
+        WHERE id = $1 AND anulado_at IS NULL AND ($4::text IS NULL OR tipo = $4::text)
+        RETURNING id, conductor_id, dia_operativo`, [Number(id), usuarioId || null, motivo, tipo]);
     if (!r.rows.length) throw new Error('Esa J ya está anulada o no existe');
     const j = r.rows[0];
     await quitarMarcaJ(cli, j.conductor_id, j.dia_operativo, j.id);
@@ -355,7 +451,7 @@ async function rechazar(id, { usuarioId, motivo, origen = 'justificantes' } = {}
  * ("¿por qué se rechazó la primera?"). La rechazada se queda donde está y deja
  * de pedir llamada sola, porque ya hay una J posterior para ese día.
  */
-async function rehacer(id, { horas, observacion, tipo, usuarioId } = {}) {
+async function rehacer(id, { horas, observacion, tipo, usuarioId, aprueba } = {}) {
   const r = await db.consulta(
     `SELECT conductor_id, dia_operativo::text AS dia, horas_seg_momento, observacion, tipo,
             anulado_at, cerrada_at
@@ -373,6 +469,8 @@ async function rehacer(id, { horas, observacion, tipo, usuarioId } = {}) {
     observacion: String(observacion || '').trim() || j.observacion,
     tipo: tipo || j.tipo,
     usuarioId, origen: 'justificantes',
+    // Quien la rehace puede ser quien la aprueba (db/334): lo decide el servicio.
+    aprueba: typeof aprueba === 'function' ? await aprueba(tipo || j.tipo, j.dia) : aprueba,
   });
   return { ok: true, id: String(id), nueva: String(res.justificanteId) };
 }
@@ -419,7 +517,8 @@ async function cuentas({ desde, hasta } = {}) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(hasta || '')) cond.push(`dia_operativo <= ${p(hasta)}::date`);
   const r = await db.consulta(
     `SELECT count(*) FILTER (WHERE aprobado_at IS NULL AND anulado_at IS NULL)::int AS pendiente,
-            count(*) FILTER (WHERE aprobado_at IS NOT NULL AND anulado_at IS NULL)::int AS aprobada,
+            count(*) FILTER (WHERE ${SQL_POR_REAPROBAR})::int AS reaprobar,
+            count(*) FILTER (WHERE ${SQL_APROBADA_DEL_TODO})::int AS aprobada,
             count(*) FILTER (WHERE anulado_at IS NOT NULL)::int                       AS rechazada,
             count(*) FILTER (WHERE anulado_at IS NOT NULL AND cerrada_at IS NULL
                                AND NOT EXISTS (SELECT 1 FROM justificante j2
@@ -432,7 +531,7 @@ async function cuentas({ desde, hasta } = {}) {
        FROM justificante j WHERE ${cond.join(' AND ')}`, args);
   const x = r.rows[0];
   return {
-    pendiente: x.pendiente, aprobada: x.aprobada, rechazada: x.rechazada, abiertas: x.abiertas,
+    pendiente: x.pendiente, reaprobar: x.reaprobar, aprobada: x.aprobada, rechazada: x.rechazada, abiertas: x.abiertas,
     horasAprobadas: Math.round(Number(x.h_aprobadas) * 10) / 10,
     horasPendientes: Math.round(Number(x.h_pendientes) * 10) / 10,
   };
@@ -469,7 +568,7 @@ async function una(id) {
   if (!Number.isSafeInteger(n) || n <= 0) return null;
   const r = await db.consulta(
     `SELECT j.id, j.conductor_id, j.dia_operativo::text AS dia, j.tipo, j.horas_seg_momento,
-            j.aprobado_at, j.anulado_at,
+            j.aprobado_at, j.anulado_at, j.reaprobado_at, (${SQL_POR_REAPROBAR}) AS por_reaprobar,
             COALESCE(NULLIF(btrim(c.nombre_bolt), ''), btrim(c.nombre || ' ' || COALESCE(c.apellidos, ''))) AS conductor
        FROM justificante j JOIN conductor c ON c.id = j.conductor_id
       WHERE j.id = $1`, [n]);
@@ -479,11 +578,13 @@ async function una(id) {
     id: String(x.id), conductorId: String(x.conductor_id), conductor: x.conductor, dia: x.dia, tipo: x.tipo,
     horas: x.horas_seg_momento != null ? Math.round(x.horas_seg_momento / 360) / 10 : null,
     estado: x.anulado_at ? 'rechazada' : (x.aprobado_at ? 'aprobada' : 'pendiente'),
+    // La segunda aprobación (db/334): aprobada, cuenta, y espera a que la reaprueben.
+    porReaprobar: !!x.por_reaprobar, reaprobada: !!x.reaprobado_at,
   };
 }
 
 module.exports = {
-  guardarPorId, anularPorId, leerPorFecha, TIPOS_J, avisarCambios,
-  listar, pendientesPorTipo, aprobar, rechazar, rehacer, cerrar, reabrir, cuentas,
+  guardarPorId, anularPorId, leerPorFecha, TIPOS_J, avisarCambios, REAPROBAR_DESDE,
+  listar, pendientesPorTipo, porReaprobarPorTipo, cuantasPara, aprobar, reaprobar, rechazar, rehacer, cerrar, reabrir, cuentas,
   delDia, una,
 };

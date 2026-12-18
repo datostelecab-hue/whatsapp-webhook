@@ -19,11 +19,20 @@
   const hora = ts => (ts ? new Date(ts).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
   let tipo = '';          // '' = todos
-  let filas = [], pendientes = {}, cuentas = {};
+  let filas = [], pendientes = {}, porReaprobar = {}, cuentas = {};
+  // LAS DOS APROBACIONES (db/334): lo que puede hacer quien mira, por tipo de J.
+  // Lo dice el servidor por sus funciones de Organización; solo se le enseñan
+  // sus botones (y el servidor lo vuelve a mirar al pulsarlos).
+  let puede = { aprueba: [], reaprueba: [] };
+  const apruebo = t => (puede.aprueba || []).includes(t);
+  const reapruebo = t => (puede.reaprueba || []).includes(t);
 
   const ESTADOS = [
     { id: 'pendiente', etq: 'Presuntas', icono: 'fa-hourglass-half',
       clase: 'border-sky-500/40 text-sky-300', on: 'bg-sky-500/20 border-sky-500 text-sky-200' },
+    // La segunda aprobación (db/334): ya cuentan, y esperan a que las reaprueben.
+    { id: 'reaprobar', etq: 'Por reaprobar', icono: 'fa-user-check', soloJ: true,
+      clase: 'border-amber-500/40 text-amber-300', on: 'bg-amber-500/20 border-amber-500 text-amber-200' },
     { id: 'aprobada', etq: 'Aprobadas', icono: 'fa-circle-check',
       clase: 'border-emerald-500/40 text-emerald-300', on: 'bg-emerald-500/20 border-emerald-500 text-emerald-200' },
     { id: 'rechazada', etq: 'Rechazadas', icono: 'fa-circle-xmark',
@@ -33,7 +42,7 @@
   function pintarEstados() {
     const sel = $('#j-estado').value;
     const esMenos = tipo === MENOS_J || tipo === KM;
-    $('#j-estados').innerHTML = ESTADOS.map(e => {
+    $('#j-estados').innerHTML = ESTADOS.filter(e => !(esMenos && e.soloJ)).map(e => {
       const on = e.id === sel;
       const n = cuentas[e.id];
       const abiertas = e.id === 'rechazada' ? (cuentas.abiertas || 0) : 0;
@@ -68,8 +77,11 @@
   }
 
   function pintarTabs() {
-    // «Todas» son las J: la −J va en su pestaña y no suma aquí.
-    const total = Object.entries(pendientes).reduce((a, [k, n]) => a + (k === MENOS_J || k === KM ? 0 : n), 0);
+    // «Todas» son las J: la −J va en su pestaña y no suma aquí. En «Por
+    // reaprobar», cada pestaña cuenta las que esperan la reaprobación.
+    const enReaprobar = $('#j-estado').value === 'reaprobar';
+    const cuenta = cod => (enReaprobar && cod !== MENOS_J && cod !== KM ? porReaprobar[cod] : pendientes[cod]) || 0;
+    const total = TIPOS.reduce((a, t) => a + cuenta(t.codigo), 0);
     const tab = (cod, txt, n) => {
       const on = tipo === cod;
       return '<button data-tipo="' + cod + '" class="px-3.5 py-2 rounded-xl text-sm font-semibold border transition ' +
@@ -80,18 +92,23 @@
         '</button>';
     };
     $('#j-tabs').innerHTML = tab('', 'Todas', total) +
-      TIPOS.map(t => tab(t.codigo, t.etiqueta, pendientes[t.codigo] || 0)).join('') +
+      TIPOS.map(t => tab(t.codigo, t.etiqueta, cuenta(t.codigo))).join('') +
       '<span class="w-px bg-telecab-border mx-1"></span>' + tab(MENOS_J, '−J · Perjuicios', pendientes[MENOS_J] || 0) +
       tab(KM, 'KM · Banco de KM', pendientes[KM] || 0);
     $('#j-tabs').querySelectorAll('[data-tipo]').forEach(b =>
-      b.addEventListener('click', () => { tipo = b.dataset.tipo; cargar(); }));
+      b.addEventListener('click', () => {
+        tipo = b.dataset.tipo;
+        // La −J y los KM no tienen reaprobación: se vuelve a sus pendientes.
+        if ((tipo === MENOS_J || tipo === KM) && $('#j-estado').value === 'reaprobar') $('#j-estado').value = 'pendiente';
+        cargar();
+      }));
   }
 
   function pintarLista() {
     const estado = $('#j-estado').value;
     if (!filas.length) {
       $('#j-lista').innerHTML = '<p class="px-4 py-10 text-center text-sm text-telecab-muted">' +
-        (estado === 'pendiente' ? 'Nada pendiente. Al día.' : 'Nada con ese filtro.') + '</p>';
+        (estado === 'pendiente' || estado === 'reaprobar' ? 'Nada pendiente. Al día.' : 'Nada con ese filtro.') + '</p>';
       return;
     }
     if (tipo === MENOS_J) return pintarMenosJ();
@@ -115,6 +132,8 @@
           '<div class="text-xs text-telecab-muted mt-0.5">«' + esc(j.observacion) + '»</div>' +
           '<div class="text-[11px] text-telecab-muted/80 mt-0.5">puesta por <b>' + esc(j.puestaPor || '¿?') + '</b> el ' + hora(j.creadoAt) +
             (j.estado === 'aprobada' ? ' · <span class="text-telecab-green">aprobada por ' + esc(j.aprobadaPor || 'de oficio') + '</span>' : '') +
+            (j.estado === 'aprobada' && j.reaprobadoAt ? ' · <span class="text-telecab-green">reaprobada por ' + esc(j.reaprobadaPor || '¿?') + '</span>' : '') +
+            (j.porReaprobar ? ' · <span class="text-amber-400">a la espera de la reaprobación</span>' : '') +
             (j.estado === 'rechazada' ? ' · <span class="text-telecab-red">rechazada por ' + esc(j.rechazadaPor || '¿?') +
               ' el ' + hora(j.anuladoAt) +
               (j.anuladoMotivo ? ': «' + esc(j.anuladoMotivo) + '»' : '') + '</span>' : '') +
@@ -143,9 +162,16 @@
             ? '<button data-menosj class="px-3 h-8 rounded-lg bg-telecab-card2 border border-telecab-border text-telecab-text text-xs font-semibold hover:border-telecab-red hover:text-telecab-red" ' +
                 'title="Poner una −J a quien lo causó: constancia de un perjuicio a la empresa">−J a quien lo causó</button>'
             : '') +
-          (j.estado === 'pendiente'
-            ? '<button data-ok aria-label="' + esc('Aprobar la J de ' + (j.conductor || '')) + '" class="px-3 h-8 rounded-lg bg-telecab-green/15 border border-telecab-green/40 text-telecab-green text-xs font-semibold"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Aprobar</button>' +
-              '<button data-no aria-label="' + esc('Rechazar la J de ' + (j.conductor || '')) + '" class="px-3 h-8 rounded-lg bg-telecab-red/10 border border-telecab-red/40 text-telecab-red text-xs font-semibold"><i class="fa-solid fa-xmark mr-1" aria-hidden="true"></i>Rechazar</button>'
+          (j.estado === 'pendiente' && apruebo(j.tipo)
+            ? '<button data-ok aria-label="' + esc('Aprobar la J de ' + (j.conductor || '')) + '" class="px-3 h-8 rounded-lg bg-telecab-green/15 border border-telecab-green/40 text-telecab-green text-xs font-semibold"><i class="fa-solid fa-check mr-1" aria-hidden="true"></i>Aprobar</button>'
+            : '') +
+          (j.porReaprobar && reapruebo(j.tipo)
+            ? '<button data-reok aria-label="' + esc('Reaprobar la J de ' + (j.conductor || '')) + '" class="px-3 h-8 rounded-lg bg-telecab-green/15 border border-telecab-green/40 text-telecab-green text-xs font-semibold" ' +
+                'title="Ya cuenta: con esto queda confirmada"><i class="fa-solid fa-check-double mr-1" aria-hidden="true"></i>Reaprobar</button>'
+            : '') +
+          // Rechazar: una pendiente, quien la aprueba; una ya aprobada, quien la reaprueba.
+          ((j.estado === 'pendiente' && apruebo(j.tipo)) || (j.porReaprobar && reapruebo(j.tipo))
+            ? '<button data-no aria-label="' + esc('Rechazar la J de ' + (j.conductor || '')) + '" class="px-3 h-8 rounded-lg bg-telecab-red/10 border border-telecab-red/40 text-telecab-red text-xs font-semibold"><i class="fa-solid fa-xmark mr-1" aria-hidden="true"></i>Rechazar</button>'
             : '') +
           (j.estado === 'rechazada' && !j.rehechaEn
             ? '<button data-rehacer class="px-3 h-8 rounded-lg bg-telecab-gold/15 border border-telecab-gold/40 text-telecab-gold text-xs font-semibold" ' +
@@ -165,6 +191,7 @@
       const j = filas.find(x => x.id === el.dataset.jid);
       const liga = (sel, fn) => { const b = el.querySelector(sel); if (b) b.addEventListener('click', () => fn(j, b)); };
       liga('[data-ok]', aprobar);
+      liga('[data-reok]', reaprobar);
       liga('[data-no]', rechazar);
       liga('[data-rehacer]', rehacer);
       liga('[data-cerrar]', cerrar);
@@ -352,10 +379,20 @@
     } catch (e) { Dialogo.aviso({ titulo: 'No se ha podido', texto: e.message, tono: 'error' }); }
   }
 
+  /** LA REAPROBACIÓN (db/334): la J ya cuenta; con esto queda confirmada. */
+  async function reaprobar(j, boton) {
+    try {
+      await Api.pedir('/justificantes/api/' + j.id + '/reaprobar', { metodo: 'POST', boton });
+      cargar();
+    } catch (e) { Dialogo.aviso({ titulo: 'No se ha podido', texto: e.message, tono: 'error' }); }
+  }
+
   async function rechazar(j) {
     const v = await Dialogo.formulario('Rechazar la J de ' + j.conductor, [
       { id: 'motivo', etiqueta: 'Por qué se rechaza', tipo: 'texto-largo', obligatorio: true },
-    ], { nota: 'Rechazarla la ANULA: ese día vuelve a contar como no justificado, y quien la puso (' +
+    ], { nota: (j.estado === 'aprobada'
+           ? 'Ya estaba aprobada y contando: rechazarla la ANULA, sus horas salen de la bitácora y de la nómina, '
+           : 'Rechazarla la ANULA: ') + 'ese día vuelve a contar como no justificado, y quien la puso (' +
          (j.puestaPor || '¿?') + ') verá el motivo.' });
     if (!v || !String(v.motivo || '').trim()) return;
     try {
@@ -428,6 +465,8 @@
       const r = await fetch('/justificantes/api/cola?' + q).then(x => x.json());
       if (r.status !== 'ok') throw new Error(r.msg || 'Error');
       filas = r.filas; pendientes = r.pendientes || {}; cuentas = r.cuentas || {};
+      if (r.porReaprobar) porReaprobar = r.porReaprobar;
+      if (r.puede) puede = r.puede;
       if (r.km) apruebaKm = !!r.aprueba;
       pintarEstados(); pintarTabs(); pintarLista();
     } catch (e) {
@@ -445,7 +484,7 @@
   // Se puede llegar con la pestaña puesta: /justificantes?estado=rechazada, que
   // es a donde apunta la alerta "Justificación rechazada".
   const q0 = new URLSearchParams(location.search);
-  if (['pendiente', 'aprobada', 'rechazada'].includes(q0.get('estado'))) $('#j-estado').value = q0.get('estado');
+  if (['pendiente', 'reaprobar', 'aprobada', 'rechazada'].includes(q0.get('estado'))) $('#j-estado').value = q0.get('estado');
   if (q0.get('tipo') === MENOS_J || q0.get('tipo') === KM || TIPOS.some(t => t.codigo === q0.get('tipo'))) tipo = q0.get('tipo');
   if (/^\d{4}-\d{2}-\d{2}$/.test(q0.get('dia') || '')) { $('#j-desde').value = q0.get('dia'); $('#j-hasta').value = q0.get('dia'); }
   cargar();

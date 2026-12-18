@@ -38,19 +38,25 @@ const FUNCIONES = [
     descripcion: 'Cada ticket nuevo crea su tarjeta «por asignar», y le pone responsable y plazo. Ignacio (16/11/2026).' },
   { codigo: 've_todos_los_tableros', etiqueta: 'Ve el tablero de todos', item: 1, varias: true,
     descripcion: 'En el «Tablero del equipo» ve el de toda la oficina, no solo el de su área.' },
-  // Las colas del tablero (1c, 16/11/2026): cada J nace como tarjeta a nombre del
-  // titular de la función de su tipo; sin titular, «por asignar». Aprobar la J
-  // sigue siendo de quien tenga la llave '/justificantes'.
-  { codigo: 'j_trafico', etiqueta: 'Lleva las J de Tráfico', item: 1, varias: true,
-    descripcion: 'Le nace en el tablero la tarjeta de cada J de Tráfico pendiente. William (16/11/2026).' },
-  { codigo: 'j_bolt', etiqueta: 'Lleva las J de BOLT', item: 1, varias: true,
-    descripcion: 'Le nace en el tablero la tarjeta de cada J de BOLT pendiente. William (16/11/2026).' },
-  { codigo: 'j_companero', etiqueta: 'Lleva las J «Por compañero»', item: 1, varias: true,
-    descripcion: 'Le nace en el tablero la tarjeta de cada J por compañero pendiente. William (16/11/2026).' },
-  { codigo: 'j_taller', etiqueta: 'Lleva las J de Taller', item: 1, varias: true,
-    descripcion: 'Le nace en el tablero la tarjeta de cada J de Taller pendiente. Óscar (16/11/2026).' },
-  { codigo: 'j_rrhh', etiqueta: 'Lleva las J de RR. HH.', item: 1, varias: true,
-    descripcion: 'Le nace en el tablero la tarjeta de cada J de RR. HH. pendiente.' },
+  // LAS DOS APROBACIONES DE LAS J (db/334, 18/12/2026; services/aprobacionJ.js).
+  // Hasta aquí estas cinco eran las colas del tablero (1c, 16/11/2026), que las J
+  // dejaron el 17/11 (db/261), y aprobar era de quien tuviera la llave
+  // '/justificantes'. Ahora la función decide quién aprueba cada tipo, y la llave
+  // solo quién entra en la pantalla.
+  { codigo: 'j_trafico', etiqueta: 'Aprueba las J de Tráfico', item: 1, varias: true,
+    descripcion: 'La primera aprobación: con ella la J cuenta en la bitácora y en la nómina. Las suyas nacen aprobadas (18/12/2026).' },
+  { codigo: 'j_bolt', etiqueta: 'Aprueba las J de BOLT', item: 1, varias: true,
+    descripcion: 'La primera aprobación: con ella la J cuenta en la bitácora y en la nómina. Las suyas nacen aprobadas (18/12/2026).' },
+  { codigo: 'j_companero', etiqueta: 'Aprueba las J «Por compañero»', item: 1, varias: true,
+    descripcion: 'La primera aprobación: con ella la J cuenta en la bitácora y en la nómina. Las suyas nacen aprobadas (18/12/2026).' },
+  { codigo: 'j_taller', etiqueta: 'Aprueba las J de Taller', item: 1, varias: true,
+    descripcion: 'La primera aprobación: con ella la J cuenta en la bitácora y en la nómina. Las suyas nacen aprobadas (18/12/2026).' },
+  { codigo: 'j_rrhh', etiqueta: 'Aprueba las J de RR. HH.', item: 1, varias: true,
+    descripcion: 'La primera aprobación: con ella la J cuenta en la bitácora y en la nómina. Las suyas nacen aprobadas (18/12/2026).' },
+  { codigo: 'j_reaprueba', etiqueta: 'Reaprueba las J (Tráfico, BOLT, Por compañero y Taller)', item: 1, varias: true,
+    descripcion: 'La segunda aprobación, la de encima: la J ya cuenta y aquí se confirma o se rechaza (rechazada, sale de la bitácora y de la nómina). Puede aprobar también directamente (18/12/2026).' },
+  { codigo: 'j_reaprueba_rrhh', etiqueta: 'Reaprueba las J de RR. HH.', item: 1, varias: true,
+    descripcion: 'La segunda aprobación de las J de RR. HH.: la J ya cuenta y aquí se confirma o se rechaza. Puede aprobar también directamente (18/12/2026).' },
   { codigo: 'menos_j', etiqueta: 'Lleva las −J', item: 1, varias: true,
     descripcion: 'Le nace en el tablero la tarjeta de cada −J pendiente. William (16/11/2026).' },
   // El chat (ítem 2, db/256): «solo los roles autorizados crean canales». De
@@ -152,6 +158,19 @@ async function quienes(codigo, { conSuplentes = true } = {}) {
       if (!ya || (ya.suplente && !f.suplente)) porId.set(f.usuario_id, { id: f.usuario_id, nombre: f.nombre, suplente: f.suplente });
     });
   return [...porId.values()].sort((a, b) => Number(a.suplente) - Number(b.suplente));
+}
+
+/**
+ * Todas las funciones de una persona (titular o suplente), de una lectura: un
+ * Set de códigos. Bloqueada o sin id, ninguna. Para quien pregunta por varias a
+ * la vez (las dos aprobaciones de las J, services/aprobacionJ.js).
+ */
+async function funcionesDe(usuarioId) {
+  const id = entero(usuarioId);
+  if (!id) return new Set();
+  return new Set((await repo.funciones())
+    .filter(f => Number(f.usuario_id) === id && f.estado !== 'bloqueado')
+    .map(f => f.funcion));
 }
 
 /** ¿La tiene esta persona (titular o suplente)? Ante cualquier duda, no. */
@@ -622,7 +641,7 @@ async function comprobarQuitarFuncion(asignacionId, motivo) {
 
 module.exports = {
   comprobarPuesto, comprobarFuncion, comprobarQuitarFuncion,
-  FUNCIONES, funcion, quienes, tiene, exigir, superiorDe, superioresDe, equipo, excepcionesDeLlaves,
+  FUNCIONES, funcion, quienes, funcionesDe, tiene, exigir, superiorDe, superioresDe, equipo, excepcionesDeLlaves,
   organigrama, ficha, ponerArea, ponerPuesto, darFuncion, quitarFuncion,
   deArea, areasDeAvisos, etiquetaDeArea,
 };

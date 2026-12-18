@@ -93,6 +93,32 @@ Los **backfills** de `/flota-viva/api/*` piden rol de desarrollador o superadmin
 
 **Las justificaciones de KM (18/11/2026, db/268)**: /justificantes tiene también la pestaña «KM · Banco de KM». Son los km fuera de BOLT de un conductor y un día que no cuentan en su [[Banco de KM]]: las apunta Control (aquí o en la ficha del banco) y las aprueba quien tiene la llave `/justificantes/km`, con su número en el menú. Ver [[Banco de KM]].
 
+### Las dos aprobaciones de las J (18/12/2026, db/334)
+
+Camilo: *«todas las justificaciones que haga Gabriel, Gabriela y Karen (…) que pasen para justificar a Ángel. Desde bitácora, desde control, da igual (…) Luego de que Ángel las apruebe, toca reaprobar por encima de él»*. El reparto, en el [[Historial de decisiones]].
+
+**Las dos aprobaciones:**
+- **La primera** es la de siempre (`aprobado_at`). Con ella la J **cuenta** en la bitácora, en la nómina y en el portal: nada de eso cambió. La da quien tiene la función «Aprueba las J de <tipo>» en [[Organizacion|Organización]] (`j_trafico`, `j_bolt`, `j_companero`, `j_taller`, `j_rrhh`). Hoy las cinco son del jefe de control (Ángel), dadas a mano porque Lorenzo comparte su puesto.
+- **La reaprobación** (`reaprobado_at`) es la de encima: confirma la J o la rechaza, y rechazada sale de la bitácora y de la nómina. La de Tráfico, BOLT, Por compañero y Taller es de `j_reaprueba` (los puestos de Ignacio y William); la de RR. HH., de `j_reaprueba_rrhh` (el de Diana). Solo se reaprueban las J del **01/12/2026 en adelante** (`REAPROBAR_DESDE`); las de antes, no.
+
+**Las reglas:**
+- **La de quien la aprueba nace aprobada**, desde la bitácora, Control, Ausencias o el asistente. Si la edita, también. Si la edita otra persona y cambia algo, vuelve a empezar.
+- **Quien reaprueba puede aprobar directamente**: aprobar (o poner) una J de un tipo que reaprueba la deja aprobada y reaprobada.
+- **Rechazar**: una pendiente la rechaza quien la aprueba; una ya aprobada, solo quien la reaprueba.
+- **La llave `/justificantes`** ya solo dice quién entra en la pantalla. Cada uno ve los botones de lo suyo y el servidor lo vuelve a mirar (403). Ni el superadmin ni el desarrollador aprueban por su rol: una función se mira en la persona.
+
+**En la pantalla:**
+- Una pestaña nueva, **«Por reaprobar»**, entre Presuntas y Aprobadas. «Aprobadas» son ya las que no esperan a nadie.
+- Cada fila dice quién la aprobó y quién la reaprobó, o que está «a la espera de la reaprobación».
+- El menú lleva un número con las J que le esperan a cada uno (`justificantes.j`).
+- El asistente de IA hace lo mismo: `j_por_aprobar` con estado «reaprobar» y `resolver_j` con la decisión «reaprobar».
+
+**Dónde vive:**
+- `services/aprobacionJ.js` decide quién puede qué y pone la J con las aprobaciones de quien la pone. Por él pasan la bitácora, Control, Ausencias y /justificantes.
+- La base, en `services/repo/justificantes.js`.
+- El libro de las J (db/228) apunta la acción «Reaprobada».
+- Test: `test/justificantes-dos-aprobaciones.test.js`.
+
 **Una J pendiente es presunta.** Cuenta como hora presunta (azul) hasta que alguien la mira; la aprobada es la única que entra en bitácora y en nómina; la rechazada es una alerta para volver a llamar. Una J rechazada tiene **dos finales** —rehacerla o cerrarla— porque sin ellos el caso se quedaba abierto para siempre: la alerta pedía llamar y no había forma de decir que ya se había llamado (`modules/Control/justificantes.service.js`).
 
 **La asistencia llega hasta ayer.** La jornada de hoy no ha terminado y quien entra a las 17:00 aún no ha faltado a nada.
