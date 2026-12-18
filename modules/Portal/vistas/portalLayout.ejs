@@ -11,12 +11,18 @@
   <%# El icono de la pestaña: el logo real, con gorro del 1/12 al 6/1 (services/marca.js). %>
   <link rel="icon" type="image/png" href="<%= typeof marcaCasa !== 'undefined' ? marcaCasa.favicon() : '/assets/logo-sinfondo-256.png' %>">
   <link rel="apple-touch-icon" href="/assets/logo-sinfondo-256.png">
+  <%# Instalable (db/333): en el iPhone los avisos solo llegan con el portal en la pantalla de inicio. %>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Telecab">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="<%= est('/assets/css/portal.css') %>">
   <%# Lo de todas las páginas (24/11/2026): el toque en iPhone, «Un momento…» al pulsar, preguntar antes de salir, sin cobertura, el DNI de este móvil. %>
   <script src="<%= est('/assets/js/portal/comun.js') %>" defer></script>
+  <% if (conductor) { %><script src="<%= est('/assets/js/portal/avisos.js') %>" defer></script><% } %>
 </head>
 <%# En Navidad (1/12–6/1, services/marca.js): guirnalda bajo la cabecera, nieve en la foto del acceso y gorro en el logo. %>
 <% const _navidad = typeof marcaCasa !== 'undefined' && marcaCasa.esNavidad();
@@ -53,6 +59,18 @@
   <main class="<%= locals.paso ? 'ent-pagina' : 'col' + (conductor ? '' : ' col-acceso') %>">
     <%# Sin cobertura, se dice (portal/comun.js): lo de la pantalla puede no estar al día. %>
     <p class="sin-red" data-sin-red role="status" hidden>Sin conexión. Lo que ves puede no estar al día, y los botones no funcionarán hasta que vuelva la cobertura.</p>
+    <% if (conductor) { %>
+    <%# LOS AVISOS DE LOS TURNOS (db/333, 18/12/2026): hasta que este móvil los tenga activados, en todas las
+        páginas. La pinta portal/avisos.js según el móvil: activar, instalar en el iPhone, bloqueados o sin soporte. %>
+    <section class="avisos" data-avisos hidden aria-live="polite">
+      <svg class="avisos-icono" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      <div class="avisos-texto">
+        <b data-avisos-titulo>Activa los avisos de tus turnos</b>
+        <p data-avisos-cuerpo>Te avisaremos en este móvil cuando tengas tus turnos y cuando cambien.</p>
+      </div>
+      <button type="button" class="avisos-boton" data-avisos-activar>Activar avisos</button>
+    </section>
+    <% } %>
     <%- body %>
   </main>
 

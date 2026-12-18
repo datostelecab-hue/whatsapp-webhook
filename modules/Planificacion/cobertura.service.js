@@ -148,6 +148,69 @@ async function avisarTurnos(entrada, { lunes, huella }) {
 // Lo que queda en el libro de avisos: por dónde salió (para contar lo ahorrado).
 const detalleDe = r => (r.ok ? (r.via === 'texto' ? (r.cambio ? 'texto (ventana abierta) · cambios' : 'texto (ventana abierta)') : null) : r.error);
 
+// ── EL AVISO EN EL PORTAL (db/333, 18/12/2026) ─────────────────────────────
+// Camilo: los turnos llegan también como aviso del portal de conductores; por
+// ahora por las dos vías, y a quien entró desde el 18/12/2026, SOLO por el
+// portal (modules/Portal/canal.service.js). El aviso dice lo mismo que el
+// WhatsApp —que tiene sus turnos, o que han cambiado— y lleva a «Mis turnos».
+const canal = require('../Portal/canal.service');
+const push = require('../../services/notificacionesPush');
+
+const ddmm = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : '');
+
+/** Le avisa en el portal, si tiene los avisos activos. Nunca lanza. → { enviado, cambio } */
+async function avisarPortal(entrada, { lunes, huella, semana }) {
+  try {
+    const antes = await avisos.huellaAvisada({ conductorId: entrada.id, lunes }).catch(() => null);
+    const cambio = antes != null && antes !== (huella || '');
+    const r = await push.enviarAConductores([entrada.id], {
+      titulo: cambio ? 'Cambios en tus turnos' : 'Tus turnos',
+      cuerpo: cambio ? 'Han cambiado tus turnos. Toca para verlos.'
+        : semana === 0 ? 'Ya tienes tus turnos de los próximos días. Toca para verlos.'
+          : `Ya tienes tus turnos de la semana del ${ddmm(lunes)}. Toca para verlos.`,
+      url: '/turnos', etiqueta: 'turnos',
+    });
+    return { enviado: (r.porConductor.get(String(entrada.id)) || 0) > 0, cambio };
+  } catch (e) {
+    // Sin db/333 todavía, o el servicio de avisos caído: el WhatsApp sale igual.
+    console.error(`⚠️ [Turnos] aviso del portal a ${entrada.nombre}: ${e.message}`);
+    return { enviado: false, cambio: false };
+  }
+}
+
+/** Quién va SOLO por el portal, de esa lista. Si no se puede saber, nadie (sale el WhatsApp de siempre). */
+const soloPortalDe = ids => canal.soloPortal(ids).catch(e => {
+  console.error('⚠️ [Turnos] no se pudo saber quién va solo por el portal:', e.message);
+  return new Set();
+});
+
+/**
+ * EL AVISO POR SUS CANALES. El del portal a quien lo tenga activo; el WhatsApp
+ * (texto o plantilla, ver avisarTurnos) a quien tiene teléfono y no va solo por
+ * el portal. Devuelve lo que se apunta en el libro de avisos:
+ *   { ok, resultado: 'ok'|'error'|'sin-telefono'|'sin-portal', detalle, via, cambio, portal, error }
+ */
+async function avisarPorSusCanales(entrada, { lunes, huella, semana, soloPortal }) {
+  const portal = await avisarPortal(entrada, { lunes, huella, semana });
+  if (soloPortal) {
+    return portal.enviado
+      ? { ok: true, resultado: 'ok', detalle: 'solo portal' + (portal.cambio ? ' · cambios' : ''), via: 'portal', cambio: portal.cambio, portal: true }
+      : { ok: false, resultado: 'sin-portal', detalle: 'solo portal: no tiene los avisos activados',
+          error: `${entrada.nombre} solo recibe los turnos por el portal y no tiene los avisos activados`, portal: false };
+  }
+  if (!entrada.telefono) {
+    return portal.enviado
+      ? { ok: true, resultado: 'ok', detalle: 'portal (sin teléfono)', via: 'portal', cambio: portal.cambio, portal: true }
+      : { ok: false, resultado: 'sin-telefono', error: 'Ese conductor no tiene teléfono en su ficha', portal: false };
+  }
+  const r = await avisarTurnos(entrada, { lunes, huella });
+  const conPortal = d => [d, portal.enviado ? 'portal' : null].filter(Boolean).join(' · ') || null;
+  if (r.ok) return { ...r, resultado: 'ok', detalle: conPortal(detalleDe(r) || 'plantilla'), portal: portal.enviado };
+  // El WhatsApp falló, pero si el aviso del portal llegó, se ha enterado.
+  if (portal.enviado) return { ...r, ok: true, resultado: 'ok', via: 'portal', detalle: `portal · WhatsApp: ${r.error}`.slice(0, 300), portal: true };
+  return { ...r, resultado: 'error', detalle: detalleDe(r), portal: false };
+}
+
 /** A UN conductor. `idBolt` es como lo llama la pantalla desde siempre; hoy es su id. */
 async function enviarAUno({ id, semana }, quienEs) {
   const conductorId = String(id || '').trim();
@@ -164,11 +227,6 @@ async function enviarAUno({ id, semana }, quienEs) {
     origen: 'cobertura', semanaLunes: h.lunes, huella: h.porConductor.get(conductorId) || '',
   };
 
-  if (!entrada.telefono) {
-    await apuntar({ ...base, resultado: 'sin-telefono' });
-    throw new Error('Ese conductor no tiene teléfono en su ficha');
-  }
-
   // A QUIEN YA NO ESTÁ NO SE LE MANDA NADA.
   //
   // Sigue saliendo en la pantalla porque sus turnos de esta semana ocurrieron y
@@ -181,12 +239,15 @@ async function enviarAUno({ id, semana }, quienEs) {
     throw new Error(`${entrada.nombre} ya no está de alta: no se le envían turnos`);
   }
 
-  const r = await avisarTurnos(entrada, { lunes: h.lunes, huella: base.huella });
-  await apuntar({ ...base, resultado: r.ok ? 'ok' : 'error', detalle: detalleDe(r) });
+  // Por sus canales (db/333): el portal a quien lo tenga activo; el WhatsApp a
+  // quien tiene teléfono y no va solo por el portal.
+  const soloPortal = (await soloPortalDe([conductorId])).has(conductorId);
+  const r = await avisarPorSusCanales(entrada, { lunes: h.lunes, huella: base.huella, semana: s, soloPortal });
+  await apuntar({ ...base, resultado: r.resultado, detalle: r.detalle || null });
   if (!r.ok) throw new Error(r.error);
 
-  console.log(`📅 [Turnos] Aviso enviado a ${entrada.nombre} (semana ${s}, por ${r.via})`);
-  return { enviado: true, via: r.via, cambio: !!r.cambio };
+  console.log(`📅 [Turnos] Aviso enviado a ${entrada.nombre} (semana ${s}, por ${r.via}${r.portal && r.via !== 'portal' ? ' y el portal' : ''})`);
+  return { enviado: true, via: r.via, cambio: !!r.cambio, portal: !!r.portal, soloPortal };
 }
 
 // ── LOS ENVÍOS HACEN COLA (12/11/2026) ─────────────────────────────────────
@@ -214,7 +275,7 @@ const _hechos = [];          // los últimos trabajos terminados, para que su bo
 const HECHOS_MAX = 50;
 let _ultimoId = 0;
 
-const progresoVacio = () => ({ total: 0, enviados: 0, errores: 0, sinTel: 0, porTexto: 0, iniciado: null, fin: null, detalle: [] });
+const progresoVacio = () => ({ total: 0, enviados: 0, errores: 0, sinTel: 0, porTexto: 0, porPortal: 0, sinPortal: 0, iniciado: null, fin: null, detalle: [] });
 
 /** Lo que ve el botón de un trabajo. `activo` = todavía no ha acabado (esperando o enviando). */
 function estadoDe(t) {
@@ -277,24 +338,27 @@ async function enviarABastantes(t) {
     const lista = porConductor.filter(e =>
       (!soloIds || soloIds.has(String(e.id))) && !e.deBaja && e.dias.some(d => d.trabaja));
     prog.total = lista.length;
+    // Quién va SOLO por el portal (db/333): a esos no se les manda WhatsApp.
+    const solo = await soloPortalDe(lista.map(e => e.id));
 
     for (const e of lista) {
-      if (!e.telefono) {
-        prog.sinTel++; prog.detalle.push(`${e.nombre}: sin teléfono`);
-        await apunte(e, 'sin-telefono');
-        continue;
-      }
-      const r = await avisarTurnos(e, { lunes: h.lunes, huella: h.porConductor.get(String(e.id)) || '' });
+      const soloPortal = solo.has(String(e.id));
+      const r = await avisarPorSusCanales(e, { lunes: h.lunes, huella: h.porConductor.get(String(e.id)) || '', semana: s, soloPortal });
+      if (r.portal) prog.porPortal++;
       if (r.ok) { prog.enviados++; if (r.via === 'texto') prog.porTexto++; }
+      else if (r.resultado === 'sin-telefono') { prog.sinTel++; prog.detalle.push(`${e.nombre}: sin teléfono`); }
+      else if (r.resultado === 'sin-portal') { prog.sinPortal++; prog.detalle.push(`${e.nombre}: solo portal, sin los avisos activados`); }
       else { prog.errores++; prog.detalle.push(`${e.nombre}: ${r.error}`); }
-      await apunte(e, r.ok ? 'ok' : 'error', detalleDe(r));
-      await sleep(RITMO_MS);
+      await apunte(e, r.resultado, r.detalle || null);
+      // El ritmo es por Meta: a quien solo va por el portal no se le manda WhatsApp.
+      if (!soloPortal && e.telefono) await sleep(RITMO_MS);
     }
   } finally {
     prog.fin = sello();
   }
   console.log(`📅 [Turnos] Envío ${t.id}${ctx.cuadrante ? ' (' + ctx.cuadrante + ')' : ''} de ${ctx.usuario || '¿?'}, semana ${s}: ` +
-    `${prog.enviados} enviados (${prog.porTexto} por texto, sin plantilla) · ${prog.errores} err · ${prog.sinTel} sin tel`);
+    `${prog.enviados} enviados (${prog.porTexto} por texto, sin plantilla; ${prog.porPortal} con aviso del portal) · ` +
+    `${prog.errores} err · ${prog.sinTel} sin tel · ${prog.sinPortal} solo portal sin avisos`);
 }
 
 /** Saca los trabajos de la cola de uno en uno. Si ya está sacando, no hace nada. */
@@ -381,4 +445,6 @@ module.exports = {
   paraLaPantalla, datos, conductorPorTelefono, estadoDeAvisos, informeDeAvisos,
   enviarAUno, lanzarMasivo, progreso,
   semanaDe, diaDeSemana,
+  // Para las pruebas (db/333): el aviso de una persona por sus canales.
+  avisarPorSusCanales,
 };

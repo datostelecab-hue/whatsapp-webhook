@@ -637,3 +637,27 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .cal-libra { color: rgb(var(--suave)); text-decoration: line-through; background: rgb(var(--sup2)); }
 .cal-ya::after { content: ''; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .cal-ley .cal-dia { display: inline-grid; min-height: 0; width: 1.5rem; height: 1.25rem; vertical-align: middle; }
+
+/* LOS AVISOS DE LOS TURNOS (db/333, 18/12/2026): la tarjeta que pide activarlos
+   en este móvil, en todas las páginas hasta que estén activos (portal/avisos.js). */
+.avisos {
+  display: grid; grid-template-columns: auto 1fr; gap: .25rem .8rem; align-items: start;
+  padding: .95rem 1rem; border-radius: 16px; margin-bottom: 1rem;
+  background: rgb(var(--acento) / .07); border: 1px solid rgb(var(--acento) / .28);
+}
+.avisos[hidden] { display: none; }
+.avisos-icono { width: 24px; height: 24px; color: rgb(var(--acento)); margin-top: .1rem; }
+.avisos-texto b { display: block; font-size: 1rem; }
+.avisos-texto p { margin: .2rem 0 0; color: rgb(var(--suave)); font-size: .9375rem; line-height: 1.45; }
+.avisos-boton {
+  grid-column: 1 / -1; margin-top: .6rem; font: inherit; font-weight: 700; font-size: 1rem; min-height: 48px;
+  border-radius: 12px; border: 0; cursor: pointer; background: rgb(var(--acento)); color: rgb(var(--sobre-acento));
+  box-shadow: var(--sombra-boton);
+}
+.avisos-boton:hover { background: rgb(var(--acento-hondo)); }
+.avisos-boton[hidden] { display: none; }
+.avisos-boton:disabled { opacity: .6; cursor: progress; }
+.avisos.es-aviso { background: rgb(var(--aviso) / .08); border-color: rgb(var(--aviso) / .35); }
+.avisos.es-aviso .avisos-icono { color: rgb(var(--aviso)); }
+.avisos.es-hecho { background: rgb(var(--verde) / .08); border-color: rgb(var(--verde) / .35); }
+.avisos.es-hecho .avisos-icono { color: rgb(var(--verde)); }

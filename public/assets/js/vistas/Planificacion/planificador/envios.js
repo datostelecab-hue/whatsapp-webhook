@@ -25,7 +25,7 @@
     const sinTel = ids.filter(id => !((porId.get(id) || {}).telefono)).length;
     const ok = await Dialogo.confirmar({
       titulo: `Enviar turnos · ${nombre}`, tono: 'pregunta', si: 'Enviar', no: 'Cancelar',
-      html: `<p class="text-sm">Se avisa por WhatsApp a la gente de ${lista.length === 1 ? 'este coche' : `estos ${lista.length} coches`} — ${ids.length} persona(s)${sinTel ? `, ${sinTel} sin teléfono` : ''} — de que tienen sus turnos listos. ${off === 0 ? 'Solo a quienes trabajan de hoy a 7 días.' : `Solo a quienes trabajan la semana del <b>${isoAes(T.fechas[0])}</b>.`}</p><p class="text-sm mt-2 text-telecab-muted">Al pulsar «Ver mis turnos», cada uno ve los suyos de ese día a 7 días: su coche, de quién lo recibe y a quién se lo entrega. A quien haya escrito a Telecab en las últimas 24 h le llegan sus turnos directamente en un texto, sin la plantilla (que Meta cobra); si cambiaron desde el último aviso, con «Cambios en tus turnos».</p>`,
+      html: `<p class="text-sm">Se avisa por WhatsApp y en el portal de conductores a la gente de ${lista.length === 1 ? 'este coche' : `estos ${lista.length} coches`} — ${ids.length} persona(s)${sinTel ? `, ${sinTel} sin teléfono` : ''} — de que tienen sus turnos listos. ${off === 0 ? 'Solo a quienes trabajan de hoy a 7 días.' : `Solo a quienes trabajan la semana del <b>${isoAes(T.fechas[0])}</b>.`}</p><p class="text-sm mt-2 text-telecab-muted">Al pulsar «Ver mis turnos», cada uno ve los suyos de ese día a 7 días: su coche, de quién lo recibe y a quién se lo entrega. A quien haya escrito a Telecab en las últimas 24 h le llegan sus turnos directamente en un texto, sin la plantilla (que Meta cobra); si cambiaron desde el último aviso, con «Cambios en tus turnos». Quien tiene activados los avisos del portal recibe además una notificación en el móvil, y quien entró desde el 18/12/2026 la recibe solo ahí.</p>`,
     });
     if (!ok) return;
     const previo = btn.innerHTML;
@@ -66,7 +66,8 @@
       }
       if (p.activo && p.enCola) { btn.innerHTML = `<i class="fa-solid fa-hourglass-half"></i> En cola · ${p.enCola}.º`; continue; }
       if (p.activo) { btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${p.enviados}/${p.total}`; continue; }
-      const extra = (p.errores ? ` · ${p.errores} err` : '') + (p.sinTel ? ` · ${p.sinTel} sin tel` : '');
+      const extra = (p.errores ? ` · ${p.errores} err` : '') + (p.sinTel ? ` · ${p.sinTel} sin tel` : '')
+        + (p.sinPortal ? ` · ${p.sinPortal} sin portal` : '');
       btn.innerHTML = `<i class="fa-solid fa-check"></i> ${p.enviados}/${p.total} enviados${extra}`;
       btn.disabled = false;
       cargarAvisosTurnos();   // el envío acaba de apuntarse: que el chip se ponga verde

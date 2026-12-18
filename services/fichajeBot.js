@@ -77,27 +77,43 @@ const NO_DISPONIBLE = falta => `ℹ️ Por el momento esta opción no está disp
 //   · Lo que escribe sigue llegando al chat de /whatsapp: la oficina lo ve.
 const PORTAL = (process.env.PORTAL_URL || 'https://conductorestelecab.es').replace(/\/+$/, '');
 
+// QUIEN ENTRA EN LA EMPRESA DESDE EL 18/12/2026 (db/333). Camilo: «solamente
+// portal de conductores, a ellos no se les va a habilitar el WhatsApp» (eligió
+// «ni turnos ni bot»). Van por el mismo camino que quien ya usa el portal —con
+// la misma excepción de «Sigo en el coche»—, aunque todavía no hayan entrado.
+// La regla está en modules/Portal/canal.service.js.
+//
+// Devuelve 'entro' (ha entrado al portal), 'nuevo' (va solo por el portal) o false.
 async function usaElPortal(telefono, p) {
   if (!p || p.soloCerrar) return false;
-  try { return await require('../modules/Portal/portal.repo').haEntradoPorTelefono(telefono); }
-  catch (e) {
+  try {
+    if (await require('../modules/Portal/portal.repo').haEntradoPorTelefono(telefono)) return 'entro';
+    if (await require('../modules/Portal/canal.service').soloPortalPorTelefono(telefono)) return 'nuevo';
+    return false;
+  } catch (e) {
     // Ante la duda, el bot como siempre: que nadie se quede sin poder coger un coche.
     console.error('⚠️ [FICHAJE] no se pudo saber si usa el portal:', e.message);
     return false;
   }
 }
 
-const textoAlPortal = p => `👋 ${p && p.pila ? `¡Hola, ${p.pila}! ` : '¡Hola! '}` +
-  'Ya usas el *portal de conductores*, así que por WhatsApp ya no tienes nada habilitado.\n\n' +
-  'Todas tus gestiones se hacen allí: vincular y desvincular el vehículo, abrir y cerrar las puertas, ' +
-  `entregar el coche, el código de lavado, tus turnos y tus horas.\n\n👉 ${PORTAL}\n\n` +
+const textoAlPortal = (p, motivo) => `👋 ${p && p.pila ? `¡Hola, ${p.pila}! ` : '¡Hola! '}` +
+  (motivo === 'nuevo'
+    ? 'Tú trabajas con el *portal de conductores*: por WhatsApp no tienes nada habilitado.\n\n' +
+      'Entra con tu DNI y el código que te llega al correo, y activa los avisos para recibir tus turnos en el móvil. ' +
+      'Allí haces todo: vincular y desvincular el vehículo, abrir y cerrar las puertas, entregar el coche, ' +
+      `el código de lavado, tus turnos y tus horas.\n\n👉 ${PORTAL}\n\n`
+    : 'Ya usas el *portal de conductores*, así que por WhatsApp ya no tienes nada habilitado.\n\n' +
+      'Todas tus gestiones se hacen allí: vincular y desvincular el vehículo, abrir y cerrar las puertas, ' +
+      `entregar el coche, el código de lavado, tus turnos y tus horas.\n\n👉 ${PORTAL}\n\n`) +
   'Si tienes algún problema, comunícate con Tráfico.';
 
-/** Si ese número es de alguien que ya usa el portal, se le manda allí. Devuelve true si se le ha mandado. */
+/** Si ese número es de alguien que ya usa el portal (o va solo por él), se le manda allí. Devuelve true si se le ha mandado. */
 async function alPortalSiLoUsa(telefono, p) {
   const quien = p === undefined ? await fichaje.participa(telefono) : p;
-  if (!(await usaElPortal(telefono, quien))) return false;
-  await enviarTexto(telefono, textoAlPortal(quien));
+  const motivo = await usaElPortal(telefono, quien);
+  if (!motivo) return false;
+  await enviarTexto(telefono, textoAlPortal(quien, motivo));
   return true;
 }
 
@@ -910,7 +926,7 @@ async function sigo(telefono) {
       `el coche estaba parado y apagado. Si sigues con él, ${otraVezEn(wc, portal)}.`);
   }
   if (!r.ok) {
-    if (portal) return enviarTexto(telefono, textoAlPortal(p));
+    if (portal) return enviarTexto(telefono, textoAlPortal(p, portal));
     return panel(telefono, `${W(p && p.tipo).ninguno} Si vas a coger el coche, escríbeme la matrícula.`);
   }
   // Lo que pasa al acabar la prórroga, tal cual: en marcha se le vuelve a

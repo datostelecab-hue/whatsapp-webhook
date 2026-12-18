@@ -36,13 +36,13 @@
 <section class="caja" aria-labelledby="t-sim">
   <div class="caja-tit"><h2 id="t-sim">Simula tus vacaciones</h2></div>
   <form class="caja-in vac-form" method="get" action="/vacaciones">
-    <p class="suave peq">Pon las fechas y los dos días que libras en ellas: te decimos cuántos días gastarías y cuántos te quedarían. Solo es una simulación: no pide nada.</p>
+    <p class="suave peq">Pon las fechas y los días que libras en ellas (de 2 a 6): te decimos cuántos días gastarías y cuántos te quedarían. Solo es una simulación: no pide nada.</p>
     <div class="vac-fechas">
       <div class="campo"><label for="sim-desde">Primer día</label><input id="sim-desde" type="date" name="desde" value="<%= sim.desde %>" min="<%= v.hoy %>" required></div>
       <div class="campo"><label for="sim-hasta">Último día</label><input id="sim-hasta" type="date" name="hasta" value="<%= sim.hasta %>" min="<%= v.hoy %>" required></div>
     </div>
     <fieldset class="vac-libra">
-      <legend>Los dos días que libras</legend>
+      <legend>Los días que libras</legend>
       <p class="suave peq"><%= sim.cuadrante %></p>
       <div class="vac-dias">
       <% NOMBRES.forEach(function (nom, i) { const d = i + 1; %>

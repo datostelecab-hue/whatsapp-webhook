@@ -92,6 +92,32 @@ test('quien no ha entrado al portal: el bot como siempre', () => conBase(async b
   assert.deepEqual(tocado, ['iniciar'], 'su matrícula sí vincula');
 }));
 
+test('quien entra en la empresa desde el 18/12/2026 va solo por el portal aunque no haya entrado nunca (db/333)', () => conBase(async base => {
+  const { consulta, fabrica } = base;
+  const nuevo = await fabrica.conductor({ nombre: 'NURIA', alta: '2026-12-20' });
+  const TEL_NUEVO = '34600555004';
+  await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal) VALUES ($1, $2, 'manual', TRUE)`, [nuevo.id, '+' + TEL_NUEVO]);
+  personas[TEL_NUEVO] = { tipo: 'turno', nombre: 'NURIA', pila: 'Nuria', conductorId: nuevo.id, sede: 'madrid' };
+
+  assert.equal(await bot.manejarTexto(TEL_NUEVO, '1234PRB'), true);
+  assert.equal(enviados.length, 1);
+  assert.ok(alPortal(enviados[0]), enviados[0].texto);
+  assert.match(enviados[0].texto, /Hola, Nuria/);
+  assert.match(enviados[0].texto, /Tú trabajas con el \*portal de conductores\*/, 'su texto, no el de «ya usas»');
+  assert.match(enviados[0].texto, /activa los avisos/);
+  assert.deepEqual(tocado, [], 'no se vincula nada');
+
+  // Quien pasa de la ETT a propia después del 18/12 no es nuevo: el bot como siempre.
+  const pasa = await fabrica.conductor({ nombre: 'PACO', alta: '2026-10-01', baja: '2026-12-19', tipo: 'ett' });
+  await consulta(`INSERT INTO conductor_periodo_empleo (conductor_id, alta, tipo, jornada_horas, jornada_dias) VALUES ($1, '2026-12-20', 'propia', 40, 5)`, [pasa.id]);
+  const TEL_PASA = '34600555005';
+  await consulta(`INSERT INTO conductor_telefono (conductor_id, e164, origen, principal) VALUES ($1, $2, 'manual', TRUE)`, [pasa.id, '+' + TEL_PASA]);
+  personas[TEL_PASA] = { tipo: 'turno', nombre: 'PACO', pila: 'Paco', conductorId: pasa.id, sede: 'madrid' };
+  enviados = [];
+  await bot.manejarTexto(TEL_PASA, 'hola');
+  assert.ok(!alPortal(enviados[0]), enviados[0] && enviados[0].texto);
+}));
+
 test('la oficina sin ficha y quien solo tiene que cerrar algo (ya de baja) siguen con el bot', () => conBase(async base => {
   const { ana } = await dosConductores(base);
   personas[TEL_PORTAL] = { tipo: 'turno', nombre: 'ANA', pila: 'Ana', conductorId: ana.id, soloCerrar: true };

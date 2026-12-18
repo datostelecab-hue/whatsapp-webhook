@@ -41,18 +41,29 @@ async function huellas({ dia }) {
 }
 
 /** Apunta UN envío (también los fallidos: el informe cuenta lo que pasó). */
+// 'sin-portal' (db/333): quien solo recibe por el portal y no tiene los avisos activados.
+const RESULTADOS = ['ok', 'error', 'sin-telefono', 'sin-portal'];
+
 async function registrar({ usuarioId, usuario, conductorId, telefono, cuadrante,
                            origen, semanaLunes, huella, resultado, detalle }) {
-  await db.consulta(
+  const r = RESULTADOS.includes(resultado) ? resultado : 'ok';
+  const insertar = res => db.consulta(
     `INSERT INTO aviso_turnos
        (usuario_id, usuario, conductor_id, telefono, cuadrante, origen,
         semana_lunes, huella, resultado, detalle)
      VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10)`,
     [usuarioId || null, usuario || null, conductorId, telefono || null,
      cuadrante || null, origen === 'planificador' ? 'planificador' : 'cobertura',
-     semanaLunes, String(huella || '').slice(0, 600),
-     ['ok', 'error', 'sin-telefono'].includes(resultado) ? resultado : 'ok',
+     semanaLunes, String(huella || '').slice(0, 600), res,
      detalle ? String(detalle).slice(0, 300) : null]);
+  try {
+    await insertar(r);
+  } catch (e) {
+    // Sin db/333 todavía el CHECK no admite 'sin-portal' (23514): se apunta
+    // como error, con su detalle, en vez de perderlo.
+    if (e.code !== '23514' || r !== 'sin-portal') throw e;
+    await insertar('error');
+  }
 }
 
 /**
@@ -142,7 +153,10 @@ async function informeDia({ dia } = {}) {
       `SELECT count(*) FILTER (WHERE resultado = 'ok')::int                        AS envios,
               count(DISTINCT conductor_id) FILTER (WHERE resultado = 'ok')::int    AS personas,
               count(*) FILTER (WHERE resultado = 'error')::int                     AS errores,
-              count(*) FILTER (WHERE resultado = 'sin-telefono')::int              AS sin_telefono
+              count(*) FILTER (WHERE resultado = 'sin-telefono')::int              AS sin_telefono,
+              count(*) FILTER (WHERE resultado = 'sin-portal')::int                AS sin_portal,
+              -- Los que llevaron también (o solo) el aviso del portal (db/333).
+              count(*) FILTER (WHERE resultado = 'ok' AND detalle ILIKE '%portal%')::int AS por_portal
          FROM aviso_turnos a WHERE ${filtroDia}`, [d]),
     db.consulta(
       `SELECT COALESCE(usuario, '(sin usuario)') AS usuario,

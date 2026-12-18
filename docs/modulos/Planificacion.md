@@ -281,6 +281,9 @@ Desde el 24/09/2026 la barra del planificador tiene un botón **Fichaje**: es do
 
 La semana **no empieza de cero**. El lunes el coche se recibe de quien lo dejó el **domingo pasado**, y el último día se entrega a quien lo coge la semana siguiente. Por eso `cobertura.repo` consulta aparte los bordes de la semana.
 
+> [!note] El aviso también llega al portal (18/12/2026, db/333)
+> Cada aviso de turnos va **por sus canales** (`avisarPorSusCanales`). A quien tiene activados los avisos del portal de conductores le llega una notificación en el móvil («Tus turnos» o «Cambios en tus turnos»), además de su WhatsApp de siempre. Quien entró en la empresa desde el 18/12/2026 lo recibe **solo** por el portal: sin los avisos activados no le llega nada y queda como `sin-portal` en `aviso_turnos`. Ver [[Portal de conductores#Los avisos de los turnos en el móvil, y quién va solo por el portal (18/12/2026, db/333)]].
+
 ### De hoy a 7 días (28/09/2026)
 
 Camilo: *«si hoy es martes, que me diga los turnos de hoy a 7 días: ignora el lunes, que ya pasó, y termina el martes»*. Lo que ve el conductor al pulsar **Ver mis turnos**, y la pestaña **Por conductor** de `/cobertura` en la semana actual, son sus turnos **de hoy al mismo día de la semana que viene**: ocho días, hoy incluido.

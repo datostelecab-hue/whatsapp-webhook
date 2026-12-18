@@ -1,11 +1,24 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-17
+actualizado: 2026-12-18
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-18 · Los turnos llegan al portal, y quien entra desde hoy va solo por el portal
+
+*«Que le solicite permisos de notificaciones para que cuando nosotros mandemos los turnos ya no se manden por WhatsApp, sino al portal de conductores. Por el momento se van a enviar por las dos vías (…) Todo aquel que esté de alta del 18 de diciembre en adelante, solamente portal de conductores»* (Camilo).
+
+- El portal pide activar los avisos en el móvil (Web Push, db/333). El aviso de turnos va por el portal y por WhatsApp.
+- Quien trabaja con nosotros sin cortes desde el 18/12/2026 va **solo por el portal**. Camilo eligió «ni turnos ni bot»: el bot le manda al portal, menos «Sigo en el coche».
+- Pasar de la ETT a propia no cuenta como entrar.
+- Plantilla dice quién de alta no tiene todavía el portal al día.
+
+→ [[Portal de conductores#Los avisos de los turnos en el móvil, y quién va solo por el portal (18/12/2026, db/333)]]
+
+Al probarlo salió que el simulador de vacaciones del portal aún hablaba de «los dos días» y no reconocía el mensaje nuevo de 2 a 6 (db/332). Se arregló en la misma tanda.
 
 ## 2026-12-17 · Vacaciones con más de dos días de libranza, y descuentos que se corrigen al aprobar
 

@@ -209,7 +209,17 @@ async function enviar(usuarioIds, datos) {
        FROM push_suscripcion p
        JOIN usuario_sesion s ON s.sid = p.sid AND s.cerrada_at IS NULL AND s.expira_at > now()
       WHERE p.usuario_id = ANY($1::int[]) AND p.baja_at IS NULL`, [ids]);
-  resultado.dispositivos = r.rows.length;
+  return mandar('push_suscripcion', r.rows, aviso, resultado);
+}
+
+/**
+ * Manda el aviso a esas suscripciones (filas con id, endpoint, p256dh, auth) de
+ * la tabla dicha, y apunta en ella lo que pasó con cada una. Lo comparten la
+ * oficina (push_suscripcion) y los conductores del portal (db/333).
+ */
+async function mandar(tabla, filas, aviso, resultado) {
+  if (!TABLAS.has(tabla)) throw new Error(`Tabla de avisos desconocida: ${tabla}`);
+  resultado.dispositivos = filas.length;
   const cuerpo = JSON.stringify({ ...aviso, en: Date.now() });
   const opciones = {
     vapidDetails: { subject: contacto(), publicKey: clavePublica(), privateKey: env('VAPID_PRIVADA') },
@@ -221,12 +231,12 @@ async function enviar(usuarioIds, datos) {
   };
 
   // De diez en diez: una lista larga no abre cien conexiones a la vez.
-  for (let i = 0; i < r.rows.length; i += 10) {
-    await Promise.all(r.rows.slice(i, i + 10).map(async fila => {
+  for (let i = 0; i < filas.length; i += 10) {
+    await Promise.all(filas.slice(i, i + 10).map(async fila => {
       try {
         await webpush().sendNotification({ endpoint: fila.endpoint, keys: { p256dh: fila.p256dh, auth: fila.auth } }, cuerpo, opciones);
         resultado.enviados++;
-        await db.consulta('UPDATE push_suscripcion SET enviado_at = now(), fallos = 0 WHERE id = $1', [fila.id]);
+        await db.consulta(`UPDATE ${tabla} SET enviado_at = now(), fallos = 0 WHERE id = $1`, [fila.id]);
       } catch (e) {
         resultado.fallidos++;
         const codigo = e.statusCode;
@@ -236,12 +246,12 @@ async function enviar(usuarioIds, datos) {
           : codigo === 403 ? 'rechazada (otras claves VAPID)' : null;
         if (motivo) {
           resultado.bajas++;
-          await db.consulta(`UPDATE push_suscripcion SET baja_at = now(), baja_motivo = $2 WHERE id = $1 AND baja_at IS NULL`, [fila.id, motivo]);
+          await db.consulta(`UPDATE ${tabla} SET baja_at = now(), baja_motivo = $2 WHERE id = $1 AND baja_at IS NULL`, [fila.id, motivo]);
           return;
         }
-        console.error(`❌ [Push] aviso a la suscripción ${fila.id}: ${codigo || ''} ${e.message}`);
+        console.error(`❌ [Push] aviso a la suscripción ${fila.id} (${tabla}): ${codigo || ''} ${e.message}`);
         const f = await db.consulta(
-          `UPDATE push_suscripcion SET fallos = fallos + 1,
+          `UPDATE ${tabla} SET fallos = fallos + 1,
                   baja_at = CASE WHEN fallos + 1 >= $2 THEN now() END,
                   baja_motivo = CASE WHEN fallos + 1 >= $2 THEN 'falla siempre' END
             WHERE id = $1 AND baja_at IS NULL RETURNING baja_at`, [fila.id, MAX_FALLOS]);
@@ -252,8 +262,119 @@ async function enviar(usuarioIds, datos) {
   return resultado;
 }
 
+const TABLAS = new Set(['push_suscripcion', 'portal_push_suscripcion']);
+
+// ── LOS CONDUCTORES, DESDE SU PORTAL (db/333, 18/12/2026) ────────────────────
+// Lo mismo que la oficina, pero la persona es una ficha de conductor y la
+// sesión es la del portal (portal_sesion): `conductor` es el req.conductor del
+// portal, { id, sesionId }. Solo se le avisa mientras esa sesión siga abierta;
+// «Salir» la cierra y ese navegador deja de recibir hasta que vuelva a entrar.
+// Lo usa el aviso de turnos (modules/Planificacion/cobertura.service.js).
+
+function exigirConductor(c) {
+  if (!c || !c.id) throw conEstado(new Error('Entra en el portal para activar los avisos'), 401);
+  if (!c.sesionId) throw conEstado(new Error('Vuelve a entrar en el portal para activar los avisos en este móvil'), 409);
+}
+
+/** Activó los avisos en este navegador. Si la dirección ya estaba (de otro que usó este móvil), pasa a él. → { id } */
+async function activarConductor(conductor, suscripcion, dispositivo) {
+  exigirConductor(conductor);
+  const s = suscripcionDe(suscripcion);
+  const r = await db.consulta(
+    `INSERT INTO portal_push_suscripcion (conductor_id, endpoint, p256dh, auth, sesion_id, dispositivo)
+          VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (endpoint) DO UPDATE
+          SET conductor_id = EXCLUDED.conductor_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth,
+              sesion_id = EXCLUDED.sesion_id, dispositivo = COALESCE(EXCLUDED.dispositivo, portal_push_suscripcion.dispositivo),
+              visto_at = now(), fallos = 0, baja_at = NULL, baja_motivo = NULL
+       RETURNING id`,
+    [conductor.id, s.endpoint, s.p256dh, s.auth, conductor.sesionId, nombreDispositivo(dispositivo)]);
+  console.log(`🔔 [Push] el conductor ${conductor.id} activa los avisos del portal en «${nombreDispositivo(dispositivo) || 'un dispositivo'}»`);
+  return { id: Number(r.rows[0].id) };
+}
+
+/**
+ * La pantalla, al cargar, confirma que este navegador sigue activado, con la
+ * sesión de ahora. No da de alta lo que quitó, ni lo de otro conductor en este
+ * móvil. → { estado: 'ok' | 'no-esta', id }
+ */
+async function confirmarConductor(conductor, suscripcion) {
+  exigirConductor(conductor);
+  const s = suscripcionDe(suscripcion);
+  const r = await db.consulta(
+    `UPDATE portal_push_suscripcion
+        SET sesion_id = $3, p256dh = $4, auth = $5, visto_at = now()
+      WHERE endpoint = $1 AND conductor_id = $2 AND baja_at IS NULL
+      RETURNING id`,
+    [s.endpoint, conductor.id, conductor.sesionId, s.p256dh, s.auth]);
+  return r.rows[0] ? { estado: 'ok', id: Number(r.rows[0].id) } : { estado: 'no-esta' };
+}
+
+/** Quita los avisos de este navegador (por su dirección). */
+async function quitarConductor(conductor, { endpoint } = {}) {
+  if (!conductor || !conductor.id) throw conEstado(new Error('Entra en el portal'), 401);
+  if (!endpoint) throw conEstado(new Error('Di qué dispositivo quitar'), 400);
+  const r = await db.consulta(
+    `UPDATE portal_push_suscripcion SET baja_at = now(), baja_motivo = 'quitada'
+      WHERE conductor_id = $1 AND endpoint = $2 AND baja_at IS NULL RETURNING id`,
+    [conductor.id, String(endpoint)]);
+  return { quitadas: r.rowCount };
+}
+
+const idsDe = lista => [...new Set([].concat(lista || []).map(Number).filter(n => Number.isSafeInteger(n) && n > 0))];
+
+/** De esos conductores, los que tienen algún móvil con los avisos activos ahora mismo (sesión abierta). → Set de ids en texto */
+async function conductoresConAvisos(conductorIds) {
+  const ids = idsDe(conductorIds);
+  if (!ids.length) return new Set();
+  const r = await db.consulta(
+    `SELECT DISTINCT p.conductor_id::text AS id
+       FROM portal_push_suscripcion p
+       JOIN portal_sesion s ON s.id = p.sesion_id AND s.cerrada_at IS NULL AND s.caduca_at > now()
+      WHERE p.conductor_id = ANY($1::bigint[]) AND p.baja_at IS NULL`, [ids]);
+  return new Set(r.rows.map(x => x.id));
+}
+
+/**
+ * Avisa a esos conductores en todos los móviles en que activaron los avisos del
+ * portal (con la sesión abierta). La `url` es una página del PORTAL ('/turnos').
+ *   → { dispositivos, enviados, fallidos, bajas, porConductor: Map(id → enviados), sinConfigurar? }
+ */
+async function enviarAConductores(conductorIds, datos) {
+  const aviso = avisoDe({ url: '/', ...datos });
+  const ids = idsDe(conductorIds);
+  const resultado = { dispositivos: 0, enviados: 0, fallidos: 0, bajas: 0, porConductor: new Map() };
+  if (!ids.length) return resultado;
+  if (!configurado()) {
+    if (!avisadoSinClaves) { console.warn('⚠️ [Push] Sin VAPID_PUBLICA / VAPID_PRIVADA: no se manda ninguna notificación'); avisadoSinClaves = true; }
+    return { ...resultado, sinConfigurar: true };
+  }
+  const r = await db.consulta(
+    `SELECT p.id, p.endpoint, p.p256dh, p.auth, p.conductor_id::text AS conductor_id
+       FROM portal_push_suscripcion p
+       JOIN portal_sesion s ON s.id = p.sesion_id AND s.cerrada_at IS NULL AND s.caduca_at > now()
+      WHERE p.conductor_id = ANY($1::bigint[]) AND p.baja_at IS NULL`, [ids]);
+  // Cuántos le llegan a cada uno: se manda uno a uno por conductor para saberlo.
+  const porConductor = new Map();
+  for (const fila of r.rows) {
+    if (!porConductor.has(fila.conductor_id)) porConductor.set(fila.conductor_id, []);
+    porConductor.get(fila.conductor_id).push(fila);
+  }
+  for (const [id, filas] of porConductor) {
+    const parcial = await mandar('portal_push_suscripcion', filas, aviso, { dispositivos: 0, enviados: 0, fallidos: 0, bajas: 0 });
+    resultado.dispositivos += parcial.dispositivos;
+    resultado.enviados += parcial.enviados;
+    resultado.fallidos += parcial.fallidos;
+    resultado.bajas += parcial.bajas;
+    resultado.porConductor.set(id, parcial.enviados);
+  }
+  return resultado;
+}
+
 module.exports = {
   configurado, clavePublica, activar, confirmar, quitar, mias, enviar,
+  // Los conductores, desde su portal (db/333):
+  activarConductor, confirmarConductor, quitarConductor, conductoresConAvisos, enviarAConductores,
   // Para las pruebas:
   servicioValido, suscripcionDe, avisoDe, permitirServicio, opcionesDePrueba,
 };

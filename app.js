@@ -178,7 +178,10 @@ app.use('/assets', (req, res, next) => {
 // intercepta peticiones: solo enseña las notificaciones (public/sw.js). Y el
 // manifiesto, que hace el ERP instalable: en el iPhone las notificaciones solo
 // llegan con la web instalada. Los dos sin sesión: el navegador los pide solo.
-app.get('/sw.js', (req, res) => {
+// El portal de conductores tiene los suyos (db/333): en su dominio se dejan pasar.
+const { esDelPortal } = require('./modules/Portal/portal.controller');
+app.get('/sw.js', (req, res, next) => {
+  if (esDelPortal(req)) return next();
   res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
   res.sendFile(path.join(__dirname, 'public', 'sw.js'));
 });
@@ -198,7 +201,8 @@ const MANIFIESTO = JSON.stringify({
     { src: '/assets/iconos/icono-mascara-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ],
 });
-app.get('/manifest.webmanifest', (req, res) => {
+app.get('/manifest.webmanifest', (req, res, next) => {
+  if (esDelPortal(req)) return next();
   res.set({ 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
   res.send(MANIFIESTO);
 });

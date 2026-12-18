@@ -208,7 +208,8 @@ async function quienEs(testigo) {
   const s = await repo.sesion(huellaTestigo(testigo));
   if (!s) return null;
   if (s.renovar) await repo.renovar(s.sesion_id, SESION_DIAS).catch(() => {});
-  return { id: s.id, nombre: nombrePropio(s.nombre_completo), pila: pilaDe(s.nombre), telefono: s.telefono || null };
+  // `sesionId`: los avisos del móvil (db/333) van con la sesión con que se activaron.
+  return { id: s.id, nombre: nombrePropio(s.nombre_completo), pila: pilaDe(s.nombre), telefono: s.telefono || null, sesionId: s.sesion_id };
 }
 
 async function salir(testigo) {
@@ -383,8 +384,9 @@ async function vacacionesPagina(persona, consulta = {}, hoy = hoyMadrid()) {
     diasQueGeneran: ficha.diasQueGeneran, deVacacionesHasta: ficha.deVacacionesHasta,
   };
 
-  // EL SIMULADOR: el primer y el último día y los dos días que libra en ellas
-  // (siempre dos, como en la ficha: db/233). Se proponen los de su cuadrante.
+  // EL SIMULADOR: el primer y el último día y los días que libra en ellas (de 2
+  // a 6 desde db/332, 17/12/2026; antes siempre dos). Se proponen los de su cuadrante.
+  const MIN = vac.LIBRA_MIN || 2, MAX = vac.LIBRA_MAX || 6;
   const q = consulta || {};
   const libra = [].concat(q.libra || []).map(Number).filter(x => Number.isInteger(x) && x >= 1 && x <= 7);
   const desde = String(q.desde || ''), hasta = String(q.hasta || '');
@@ -394,16 +396,16 @@ async function vacacionesPagina(persona, consulta = {}, hoy = hoyMadrid()) {
     else if (desde < hoy) error = 'Elige días desde hoy.';
     else {
       try { sim = await vac.simular(persona.id, { desde, hasta, libra: libra.join(',') }, { hoy }); }
-      catch (e) { error = /dos días/.test(e.message) ? 'Marca los dos días que libras durante las vacaciones.' : e.message; }
+      catch (e) { error = /días que libra|dos días/.test(e.message) ? `Marca los días que libras durante las vacaciones: de ${MIN} a ${MAX}.` : e.message; }
     }
   }
   const sugeridas = await vac.libranzasSugeridas(persona.id, ISO.test(desde) ? desde : hoy, { hoy }).catch(() => null);
   const segun = sugeridas ? sugeridas.segunPlanificador || [] : [];
-  const cuadrante = !sugeridas || sugeridas.sinPlan ? 'Tu cuadrante no dice qué días libras: marca los dos.'
-    : !segun.length ? 'Según tu cuadrante no libras ningún día esa semana: marca los dos.'
-      : segun.length === 1 ? `Según tu cuadrante libras el ${DIAS_SEMANA[segun[0] - 1]}: marca el segundo.`
-        : segun.length === 2 ? `Según tu cuadrante libras ${enLista(segun.map(d => DIAS_SEMANA[d - 1]))}.`
-          : `Según tu cuadrante libras ${segun.length} días a la semana: marca los dos de tus vacaciones.`;
+  const cuadrante = !sugeridas || sugeridas.sinPlan ? `Tu cuadrante no dice qué días libras: márcalos (de ${MIN} a ${MAX}).`
+    : !segun.length ? `Según tu cuadrante no libras ningún día esa semana: marca los que libras (de ${MIN} a ${MAX}).`
+      : segun.length < MIN ? `Según tu cuadrante libras el ${DIAS_SEMANA[segun[0] - 1]}: marca al menos otro.`
+        : segun.length <= MAX ? `Según tu cuadrante libras ${enLista(segun.map(d => DIAS_SEMANA[d - 1]))}.`
+          : `Según tu cuadrante no trabajas esa semana: marca los días que libras en tus vacaciones (de ${MIN} a ${MAX}).`;
   return {
     ...base, saldo,
     simulador: {

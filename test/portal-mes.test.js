@@ -140,7 +140,7 @@ test('sus vacaciones: lo generado desde su alta, el simulador con sus dos días,
   v = await portal.vacacionesPagina({ id: c.id }, { desde: '2026-11-10', hasta: '2026-11-20', libra: ['6', '7'] }, '2026-12-02');
   assert.equal(v.simulador.error, 'Elige días desde hoy.');
   v = await portal.vacacionesPagina({ id: c.id }, { desde: '2026-12-14', hasta: '2026-12-20' }, '2026-12-02');
-  assert.equal(v.simulador.error, 'Marca los dos días que libras durante las vacaciones.');
+  assert.equal(v.simulador.error, 'Marca los días que libras durante las vacaciones: de 2 a 6.');
   v = await portal.vacacionesPagina({ id: c.id }, { desde: '2026-12-14', hasta: '2026-12-20', libra: ['6', '7'] }, '2026-12-02');
   const r = v.simulador.resultado;
   assert.deepEqual([r.naturales, r.libranzas, r.nuevos], [7, 2, 5], 'del lunes al domingo, librando sábado y domingo: gasta 5');

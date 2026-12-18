@@ -110,6 +110,8 @@ function pintarInformeAvisos() {
         ${usuarios ? `<span class="text-telecab-muted">—</span> <span class="text-telecab-muted">${usuarios}</span>` : ''}
         ${INF.errores ? `<span class="text-telecab-red">${INF.errores} con error</span>` : ''}
         ${INF.sin_telefono ? `<span class="text-telecab-warn">${INF.sin_telefono} sin teléfono</span>` : ''}
+        ${INF.por_portal ? `<span class="text-telecab-muted">${INF.por_portal} con aviso del portal</span>` : ''}
+        ${INF.sin_portal ? `<span class="text-telecab-warn" title="Entraron en la empresa desde el 18/12/2026: los turnos solo les llegan por el portal">${INF.sin_portal} solo portal sin avisos</span>` : ''}
         <button id="inf-abrir" class="ml-auto text-xs text-telecab-muted hover:text-telecab-text transition">
           ${INF_ABIERTO ? 'Ocultar detalle ▴' : 'Ver detalle ▾'}</button>
       </div>
@@ -405,8 +407,8 @@ async function pollTurnos() {
       : p.activo && p.enCola
       ? `En cola (${p.enCola}.º): sale en cuanto acabe el que va delante`
       : p.activo
-      ? `Enviando… ${p.enviados}/${p.total}${p.errores ? ' · ' + p.errores + ' err' : ''}${p.sinTel ? ' · ' + p.sinTel + ' sin tel' : ''}`
-      : (p.total ? `${p.enviados}/${p.total} enviados${p.errores ? ' · ' + p.errores + ' con error' : ''}${p.sinTel ? ' · ' + p.sinTel + ' sin teléfono' : ''}` : '');
+      ? `Enviando… ${p.enviados}/${p.total}${p.errores ? ' · ' + p.errores + ' err' : ''}${p.sinTel ? ' · ' + p.sinTel + ' sin tel' : ''}${p.sinPortal ? ' · ' + p.sinPortal + ' sin portal' : ''}`
+      : (p.total ? `${p.enviados}/${p.total} enviados${p.porPortal ? ' (' + p.porPortal + ' con aviso del portal)' : ''}${p.errores ? ' · ' + p.errores + ' con error' : ''}${p.sinTel ? ' · ' + p.sinTel + ' sin teléfono' : ''}${p.sinPortal ? ' · ' + p.sinPortal + ' solo portal sin avisos' : ''}` : '');
     if (!p.activo) { clearInterval(_pollTurnos); _pollTurnos = null; $('#btn-turnos-todos').disabled = false; cargarAvisos(); }
   } catch (_) {}
 }

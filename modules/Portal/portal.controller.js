@@ -122,9 +122,56 @@ router.post('/salir', async (req, res) => {
 // los días, y a quién llamar si algo falla (heurística 10 de Nielsen).
 router.get('/ayuda', (req, res) => vista(res, 'portalAyuda', { titulo: 'Ayuda', pagina: 'portalAyuda', conductor: req.conductor || null }));
 
+// ── Los avisos al móvil (db/333, 18/12/2026) ────────────────────────────────
+// El service worker y el manifiesto del PORTAL, sin haber entrado: los pide el
+// navegador solo. El service worker solo enseña las notificaciones (no guarda
+// nada en caché); el manifiesto deja instalar el portal, que en el iPhone es la
+// única forma de recibir avisos. Los del ERP (app.js) dejan pasar este dominio.
+const path = require('path');
+router.get('/sw.js', (req, res) => {
+  res.set({ 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+  res.sendFile(path.join(__dirname, '..', '..', 'public', 'sw-portal.js'));
+});
+const MANIFIESTO = JSON.stringify({
+  id: '/',
+  name: 'Telecab Conductores',
+  short_name: 'Telecab',
+  lang: 'es',
+  start_url: '/',
+  scope: '/',
+  display: 'standalone',
+  background_color: '#f3f5f9',
+  theme_color: '#f3f5f9',
+  icons: [
+    { src: '/assets/iconos/icono-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/assets/iconos/icono-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/assets/iconos/icono-mascara-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+});
+router.get('/manifest.webmanifest', (req, res) => {
+  res.set({ 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+  res.send(MANIFIESTO);
+});
+
 // ── Lo de dentro: hace falta haber entrado ──────────────────────────────────
 
 router.use((req, res, next) => (req.conductor ? next() : res.redirect('/entrar')));
+
+// Activar, confirmar y quitar los avisos de este móvil. JSON: los llama
+// public/assets/js/portal/avisos.js (y el service worker, si el navegador
+// cambia la dirección).
+const push = require('../../services/notificacionesPush');
+const json = fn => async (req, res) => {
+  try { res.json({ ok: true, ...(await fn(req)) }); }
+  catch (e) {
+    if (!e.status) console.error('❌ [Portal] avisos:', e.message);
+    res.status(e.status || 500).json({ ok: false, error: e.status ? e.message : 'No se ha podido. Prueba otra vez en un momento.' });
+  }
+};
+router.get('/avisos/estado', json(async () => ({ clave: push.clavePublica(), configurado: push.configurado() })));
+router.post('/avisos/activar', json(req => push.activarConductor(req.conductor, (req.body || {}).suscripcion, (req.body || {}).dispositivo)));
+router.post('/avisos/confirmar', json(req => push.confirmarConductor(req.conductor, (req.body || {}).suscripcion)));
+router.post('/avisos/quitar', json(req => push.quitarConductor(req.conductor, { endpoint: (req.body || {}).endpoint })));
 
 const pagina = (nombre, titulo, datos) => async (req, res, next) => {
   try {

@@ -51,7 +51,25 @@ async function paraLaPantalla() {
 async function lista({ momento, soloVigentes } = {}) {
   const opciones = { momento: momento || null, soloVigentes: !!soloVigentes };
   const [filas, resumen] = await Promise.all([con.listar(opciones), con.resumen(opciones)]);
+  await conPortal(filas);
   return { filas, resumen };
+}
+
+/**
+ * CÓMO ESTÁ CADA UNO CON EL PORTAL (db/333, 18/12/2026). Camilo: «los que estén
+ * de alta, sí o sí, tienen que estar en el portal de conductores». Solo a quien
+ * está de alta: `portal` = { estado: 'avisos'|'sin_avisos'|'sin_entrar'|'no_puede',
+ * falta, ultima, soloPortal } (modules/Portal/canal.service.js). Si falla, la
+ * lista sale igual, sin la columna.
+ */
+async function conPortal(filas) {
+  const deAlta = filas.filter(f => f.empleo_vigente !== false);
+  try {
+    const porId = await require('../Portal/canal.service').estadoPortal(deAlta.map(f => f.id));
+    for (const f of deAlta) f.portal = porId.get(String(f.id)) || null;
+  } catch (e) {
+    console.error('⚠️ [PLANTILLA] el estado del portal no se pudo leer:', e.message);
+  }
 }
 
 /**

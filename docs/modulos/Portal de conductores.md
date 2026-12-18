@@ -137,6 +137,52 @@ Camilo: *«si el conductor ha entrado al portal de conductores, ya no puede volv
 
 Código: `services/fichajeBot.js` («Quien ya usa el portal»), `routes/botPuertas.js` (botón de la plantilla de turnos). Pruebas: `test/bot-portal.test.js`.
 
+## Los avisos de los turnos en el móvil, y quién va solo por el portal (18/12/2026, db/333)
+
+Camilo: *«que le solicite permisos de notificaciones para que cuando nosotros mandemos los turnos ya no se manden por WhatsApp, sino al portal de conductores. Por el momento se van a enviar por las dos vías, hasta que todos los conductores estén en el portal. Los que estén de alta, sí o sí, tienen que estar en el portal. Todo aquel que esté de alta del 18 de diciembre en adelante, solamente portal de conductores, a ellos no se les va a habilitar el WhatsApp»*.
+
+**Los avisos (Web Push), como los de la oficina pero del conductor.**
+- Una tarjeta arriba de todas las páginas (`portalLayout.ejs`, `public/assets/js/portal/avisos.js`) mientras ese móvil no los tenga activos. Según el móvil, dice una cosa:
+  - **«Activar avisos»**: el navegador pide el permiso y la suscripción se apunta en `portal_push_suscripcion`.
+  - **iPhone sin instalar**: cómo añadirlo a la pantalla de inicio. Safari solo deja recibir avisos con la web instalada, y por eso el portal tiene su manifiesto.
+  - **Bloqueados**: dónde permitirlos en el navegador.
+  - **Navegador sin avisos**: que use Chrome.
+- Con los avisos activos no sale nada. Al cargar, confirma la sesión de ahora.
+- El portal tiene **su service worker y su manifiesto** (`/sw.js` → `public/sw-portal.js`, `/manifest.webmanifest`, «Telecab Conductores»). Los del ERP (`app.js`) dejan pasar el dominio del portal.
+  - El service worker solo enseña los avisos y abre la página del aviso.
+  - No guarda nada en caché ni intercepta peticiones.
+- **Van con su sesión del portal**: solo le llegan mientras esa sesión siga abierta, y «Salir» la cierra.
+  - Las mismas claves VAPID que la oficina (`VAPID_PUBLICA`/`VAPID_PRIVADA` en Render).
+  - El mismo envío (`services/notificacionesPush.js`: `activarConductor`, `confirmarConductor`, `quitarConductor`, `enviarAConductores`).
+  - Rutas: `/avisos/estado`, `/avisos/activar`, `/avisos/confirmar` y `/avisos/quitar`.
+- La Ayuda lo explica («Los avisos de mis turnos en el móvil»).
+
+**El aviso de turnos, por las dos vías** (`modules/Planificacion/cobertura.service.js`, `avisarPorSusCanales`):
+- Quien tiene los avisos activos recibe **«Tus turnos»** o, si cambiaron desde el último aviso de esa semana, **«Cambios en tus turnos»**. El aviso lleva a «Mis turnos».
+- Además le llega su WhatsApp de siempre (texto con la ventana abierta o plantilla), salvo que vaya solo por el portal.
+- Sin teléfono pero con avisos, le llega por el portal.
+- El progreso del envío y «Avisos de hoy» de Cobertura dicen cuántos llevaron el aviso del portal.
+
+**Quién va solo por el portal** (`modules/Portal/canal.service.js`): quien trabaja con nosotros **sin cortes desde el 18/12/2026** o después.
+- Se cuenta desde el principio del contrato de ahora, juntándolo con los anteriores que no dejan hueco.
+  - Pasar de la ETT a plantilla propia cierra un contrato y abre otro el mismo día: no es entrar, y esa persona sigue con WhatsApp.
+  - Quien se fue y vuelve después del 18/12 sí cuenta como nuevo.
+- Solo Madrid.
+- **Los turnos solo por el portal.** Si no tiene los avisos activados, no le llega nada. Queda apuntado como `sin-portal` en `aviso_turnos`, igual que `sin-telefono`, para que Tráfico le llame.
+- **Ni bot (Camilo eligió «ni turnos ni bot»).** Va por el mismo camino que quien ya entró al portal (la sección anterior), aunque no haya entrado nunca:
+  - el bot le manda al portal con su propio texto («Tú trabajas con el portal de conductores…», con lo de activar los avisos);
+  - con la misma excepción de «Sigo en el coche» de las 14 h (`fichajeBot.usaElPortal` devuelve `'nuevo'`).
+
+**En Plantilla**, a quien está de alta, la columna y el filtro **«Portal»** y la tarjeta **«Sin el portal al día»**. Los estados:
+- **Con avisos**.
+- **Sin avisos**: entra, pero no los ha activado.
+- **Sin entrar**: no tiene la sesión abierta en ningún móvil.
+- **No puede entrar**: le falta el DNI o el correo. Lo arregla RRHH.
+
+Además, la marca **«Solo portal»**. El 11/12, en la copia local, de 233 personas de alta había 147 sin entrar, 42 que no podían y 44 sin avisos.
+
+Pruebas: `test/portal-avisos.test.js` y `test/bot-portal.test.js`.
+
 ## Mi coche: ubicación en vivo y las cinco fotos (23/11/2026)
 
 Camilo: *«en el apartado del coche que le toca, tiene que poner "Ver ubicación en vivo". Que le aparezca el estado tal cual, si está rodando, si está parado y bloqueado, si está fichado por alguien, etc. Pero que pueda ver dónde está»*. Y: *«cuando termine el turno, el sistema le pedirá 5 fotos (…) las fotos tendrán que ser obligatorias para cerrar el turno, ojo, es una transición, así que todavía se puede terminar el turno por WhatsApp sin pedir fotos, pero en la app tiene que ser obligatorio»*.
@@ -296,5 +342,6 @@ Camilo: *«A toda la APP aplica Las 10 heurísticas de usabilidad de Jakob Niels
 - `portal_codigo` (db/211): cada código mandado, con su huella, el email al que fue, la caducidad, los intentos y la IP.
 - `portal_sesion` (db/211): cada sesión, con la huella del testigo, el último uso, la caducidad y el navegador.
 - `conductor_puntuacion_semana` (db/210): la nota de cada semana. Ver [[Calificacion de conductores]].
+- `portal_push_suscripcion` (db/333): los móviles en que cada conductor activó los avisos, con la sesión del portal con la que se confirmaron.
 
 Comprobador: `scripts/comprobar-portal.js`.

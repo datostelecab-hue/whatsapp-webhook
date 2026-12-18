@@ -228,6 +228,30 @@
   };
 
   // Color de cada situación. El código va en la base; esto es solo cómo se ve.
+  // EL PORTAL DE CONDUCTORES (db/333, 18/12/2026): cómo está cada uno de alta.
+  // Camilo: «los que estén de alta, sí o sí, tienen que estar en el portal». Lo
+  // calcula modules/Portal/canal.service.js (estadoPortal).
+  const PORTAL = {
+    avisos: { texto: 'Con avisos', tono: 'green', ayuda: 'Ha entrado y le llegan los avisos de sus turnos al móvil' },
+    sin_avisos: { texto: 'Sin avisos', tono: 'warn', ayuda: 'Entra en el portal pero no ha activado los avisos en el móvil' },
+    sin_entrar: { texto: 'Sin entrar', tono: 'red', ayuda: 'No tiene la sesión del portal abierta en ningún móvil' },
+    no_puede: { texto: 'No puede entrar', tono: 'red', ayuda: 'Le falta el DNI o el correo en la ficha: sin ellos no le llega el código' },
+  };
+  const textoPortal = f => {
+    const p = f.portal;
+    if (!p || !PORTAL[p.estado]) return '';
+    return PORTAL[p.estado].texto + (p.falta ? ` (falta ${p.falta})` : '') + (p.soloPortal ? ' · solo portal' : '');
+  };
+  const pintaPortal = f => {
+    const p = f.portal;
+    if (!p || !PORTAL[p.estado]) return '<span class="text-telecab-muted">—</span>';
+    const d = PORTAL[p.estado];
+    const ayuda = d.ayuda + (p.ultima ? `. Última vez: ${fechaHora(p.ultima)}` : '')
+      + (p.soloPortal ? '. Entró desde el 18/12/2026: los turnos solo le llegan por el portal y el WhatsApp no le atiende' : '');
+    return `<span title="${esc(ayuda)}">${etiqueta(d.texto + (p.falta ? ' · ' + p.falta : ''), d.tono)}</span>`
+      + (p.soloPortal ? ' <span class="text-[10px] px-1.5 py-0.5 rounded bg-telecab-azul/15 text-telecab-azul border border-telecab-azul/30" title="Los turnos solo le llegan por el portal">Solo portal</span>' : '');
+  };
+
   const tonoSituacion = c => ({
     activo: 'green', vacaciones: 'gold', baja_medica: 'warn',
     permiso: 'violet', asuntos_propios: 'azul', excedencia: 'muted', baja_empresa: 'red',
@@ -1685,6 +1709,19 @@
         { etiqueta: 'Fichas con huecos', valor: deAlta.filter(f => f.faltan.length).length, tono: 'warn',
           filtro: { id: 'ficha', valor: 'incompleta' },
           pie: `${h.sin_bolt || 0} sin BOLT · ${h.sin_telefono || 0} sin teléfono` },
+        // EL PORTAL (db/333, 18/12/2026): quién de alta no tiene todavía los
+        // avisos de los turnos. Solo si la lista trae el estado del portal.
+        ...((() => {
+          const con = deAlta.filter(f => f.portal);
+          if (!con.length) return [];
+          const falta = con.filter(f => f.portal.estado !== 'avisos');
+          const n = e => con.filter(f => f.portal.estado === e).length;
+          return [{
+            etiqueta: 'Sin el portal al día', valor: falta.length, tono: falta.length ? 'warn' : 'green',
+            filtro: { id: 'portal', valor: 'falta' },
+            pie: `${n('avisos')} con avisos · ${n('sin_entrar')} sin entrar · ${n('no_puede')} no pueden`,
+          }];
+        })()),
         // SIN LEGAJO (db/284): la plantilla propia en alta sin el código de la
         // gestoría. Solo si hay alguno, y solo para quien lleva esos datos.
         ...((() => {
@@ -1769,6 +1806,22 @@
         opciones: () => [{ valor: 'sin', texto: 'Sin coche' }, { valor: 'con', texto: 'Con coche' }],
       },
       {
+        // EL PORTAL (db/333): a quién falta meter. «Sin el portal al día» junta
+        // todo lo que no es «con avisos».
+        id: 'portal', etiqueta: 'Portal', textoTodos: 'Todos con el portal',
+        pasa: (f, v) => !!f.portal && (v === 'falta' ? f.portal.estado !== 'avisos'
+          : v === 'solo' ? f.portal.soloPortal : f.portal.estado === v),
+        opciones: (filas) => {
+          const con = filas.filter(f => f.portal && !f.es_prueba);
+          const n = fn => con.filter(fn).length;
+          return [
+            { valor: 'falta', texto: 'Sin el portal al día', cuenta: n(f => f.portal.estado !== 'avisos') },
+            ...Object.keys(PORTAL).map(k => ({ valor: k, texto: PORTAL[k].texto, cuenta: n(f => f.portal.estado === k) })),
+            { valor: 'solo', texto: 'Solo portal (desde el 18/12)', cuenta: n(f => f.portal.soloPortal) },
+          ].filter(o => o.valor === 'falta' || o.cuenta);
+        },
+      },
+      {
         id: 'ficha', etiqueta: 'Ficha', textoTodos: 'Completas e incompletas',
         pasa: (f, v) => (v === 'sin_legajo' ? f.faltan.includes('legajo de la gestoría')
           : v === 'incompleta' ? f.faltan.length > 0 : f.faltan.length === 0),
@@ -1821,6 +1874,10 @@
             `<span class="font-semibold">${esc(v)}</span>` +
             (f.zona ? ` <span class="text-telecab-muted text-xs">${esc(f.zona)}</span>` : '') },
       { titulo: 'Teléfono', campo: 'telefono', clase: 'whitespace-nowrap tabular-nums' },
+      // Solo `valor` (texto), no `campo`: el Excel se queda con `campo` si lo
+      // hay, y el estado del portal es un objeto.
+      { titulo: 'Portal', clase: 'whitespace-nowrap',
+        valor: f => textoPortal(f), pinta: (v, f) => pintaPortal(f) },
       // EL CORREO, SOLO EN EL EXCEL (20/11/2026, Camilo): es al que le llega el
       // código del portal de conductores. Vacío si no lo tiene en la ficha, para
       // que RRHH filtre las celdas vacías y sepa a quién pedírselo.
