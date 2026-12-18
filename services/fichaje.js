@@ -1026,6 +1026,14 @@ async function estado(telefono) {
  * asigna el conductor en Mapon y apunta el turno en el libro.
  */
 
+// EL CANDADO DEL ALTA, APAGADO POR AHORA (18/12/2026). Camilo: «por el momento,
+// solo por el momento, vamos a dejar que los nuevos conductores puedan vincular
+// y desvincular coches sin estar confirmada la alta en la seguridad social».
+// Con esto en false, `iniciar` no pregunta a altas.bloqueaCoche y nadie recibe
+// `sin-alta`. Volver a encenderlo es ponerlo en true; antes hay que decidir qué
+// le dice el portal (el mensaje del alta se quitó: «eso no puede salir ahí»).
+const EXIGIR_ALTA_PARA_COCHE = false;
+
 async function iniciar({ telefono, nombre, matricula, soloSiLibre = false, comprobarAlta = true }) {
   await cerrarOlvidados();
 
@@ -1046,7 +1054,8 @@ async function iniciar({ telefono, nombre, matricula, soloSiLibre = false, compr
   // EL BOT DE WHATSAPP NO LO MIRA (Camilo, 27/11/2026: «en el bot, todavía no
   // metas nada de estos flujos… como el flujo antiguo»): pasa
   // `comprobarAlta: false`. El portal, sí.
-  if (comprobarAlta && p.tipo === 'turno' && p.conductorId) {
+  // APAGADO POR AHORA (18/12/2026): ver EXIGIR_ALTA_PARA_COCHE, arriba.
+  if (EXIGIR_ALTA_PARA_COCHE && comprobarAlta && p.tipo === 'turno' && p.conductorId) {
     const sinAlta = await require('../modules/Gestoria/altas.service').bloqueaCoche(p.conductorId);
     if (sinAlta) return { ok: false, motivo: 'sin-alta', fechaAlta: sinAlta.fechaAlta };
   }

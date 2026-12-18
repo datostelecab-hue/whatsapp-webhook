@@ -488,7 +488,7 @@ Lo prueban las secciones 14 y 15 de `scripts/probar-corte-motor.js`. La conversa
 
 ## Sin el alta confirmada, ningún coche (db/304, 26/11/2026)
 
-Un contrato de plantilla propia desde el 27/11/2026 no vincula coche hasta que la gestoría confirma su alta (Gestoría › Altas): `iniciar` devuelve `sin-alta` y el bot y el portal se lo dicen. Solo conductores; si la base falla, deja pasar. Ver [[Gestoria#La pestaña «Altas»: las altas nuevas ante la gestoría (módulo 8, db/304, 26/11/2026)]].
+**Apagado desde el 18/12/2026, por ahora** (`EXIGIR_ALTA_PARA_COCHE = false`): los nuevos vinculan y desvinculan sin el alta confirmada, y el portal ya no dice nada del alta. Encendido, funcionaba así: un contrato de plantilla propia desde el 27/11/2026 no vincula coche hasta que la gestoría confirma su alta (Gestoría › Altas): `iniciar` devuelve `sin-alta` y el bot y el portal se lo dicen. Solo conductores; si la base falla, deja pasar. Ver [[Gestoria#La pestaña «Altas»: las altas nuevas ante la gestoría (módulo 8, db/304, 26/11/2026)]].
 
 ## Con Mapon caído, se ficha solo en la base (05/10/2026)
 
