@@ -661,3 +661,22 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .avisos.es-aviso .avisos-icono { color: rgb(var(--aviso)); }
 .avisos.es-hecho { background: rgb(var(--verde) / .08); border-color: rgb(var(--verde) / .35); }
 .avisos.es-hecho .avisos-icono { color: rgb(var(--verde)); }
+
+/* EL FLASH DE LA CÁMARA (18/12/2026): a la izquierda del disparador, la linterna
+   (Android) o la cámara del propio móvil (iPhone), que tiene su flash. */
+.cam-izq { justify-self: start; display: flex; }
+.cam-extra {
+  display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: .5rem .8rem;
+  border: 0; border-radius: 999px; background: rgb(255 255 255 / .16); color: #fff;
+  font: inherit; font-size: .875rem; font-weight: 700; line-height: 1.1; text-align: left; cursor: pointer;
+}
+.cam-extra[hidden] { display: none; }
+.cam-extra svg { flex: none; width: 20px; height: 20px; }
+.cam-extra small { display: block; font-size: .6875rem; font-weight: 500; opacity: .8; }
+.cam-extra.cam-encendida { background: #fde047; color: #111; }
+
+/* COMPARTIR LA UBICACIÓN DEL COCHE (18/12/2026): Google Maps, Waze o mandarla. */
+.vivo-compartir { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.vivo-compartir[hidden] { display: none; }
+.vivo-compartir .boton { min-height: 48px; padding: .6rem .5rem; font-size: .875rem; gap: .35rem; text-decoration: none; }
+.vivo-compartir svg { flex: none; width: 18px; height: 18px; }

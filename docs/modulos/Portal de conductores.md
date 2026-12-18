@@ -196,6 +196,13 @@ Camilo: *«en el apartado del coche que le toca, tiene que poner "Ver ubicación
 - **Se guardan 20 días** (24/11/2026, Camilo: *«después del día 20, el lote de 10 fotos de hace 21 días se borra definitivamente de R2 para que no se vaya haciendo tan grande»*). Cada mañana a las 04:20 la tarea `portal.fotos_caducadas` (`modules/Portal/portal.fotos.js`) borra del almacén las fotos de antes de «hoy menos 20» y sus filas de `adjunto`: del todo, no se anulan. Primero el fichero y luego la fila; si R2 falla con una, su fila se queda para el día siguiente. El libro de auditoría guarda que se borraron y por qué. **Menos las que son prueba** en la [[Revision de fotos]] del taller (db/282-283): los dos lotes de una pareja con daños y el lote de una imagen no válida.
 - **En el ERP, en la ficha del vehículo**: bloque «Fotos de los conductores», por día (de hoy a 20 días atrás), cada vez que alguien lo desvinculó, quién, de qué hora a qué hora y sus cinco fotos con su nombre; al pulsar, en grande con zoom y descarga (`VisorFoto`). `GET /vehiculos/api/ficha/:id/fotos`. Prueba: `test/portal-fotos-caducadas.test.js`.
 - **WhatsApp sigue igual**: «Desvincular vehículo» del bot no pide fotos, a propósito (transición).
+- **El flash** (18/12/2026, Camilo: *«que puedan activar el flash de la cámara»*). A la izquierda del disparador sale una de dos cosas:
+  - Si el navegador deja encender la linterna (Chrome en Android; `getCapabilities().torch`), un botón **«Flash»** que la enciende y la apaga (`applyConstraints({ advanced: [{ torch }] })`). Al cerrar la cámara se apaga.
+  - Si no deja (Safari en el iPhone no deja), **«Cámara del móvil · con flash»**: abre la cámara del propio teléfono para esa foto, con la casilla de siempre (`capture`). Si se elige, las fotos que faltan también se hacen así; este móvil lo recuerda (`localStorage`).
+  - Lo mismo cuando la cámara de la app no se puede abrir.
+- **Compartir la ubicación** (18/12/2026, Camilo: *«solamente pueden verlo, más no pueden compartirlo por Google Maps o Waze»*). Bajo el mapa en vivo, con la última posición, tres botones:
+  - **Google Maps** y **Waze**: abren la posición del coche, y Waze lleva hasta él.
+  - **Compartir**: el menú de compartir del móvil, con el enlace de Google Maps. Sin ese menú, copia el enlace.
 - Pruebas: `test/portal-fotos.test.js`.
 
 ## El inicio, un resumen que lleva a cada sitio (23-24/11/2026)

@@ -28,7 +28,7 @@
 
 <% if (coche.puede && hoyMat) { %>
 <section class="caja" aria-labelledby="t-vivo">
-  <div class="caja-in vivo" data-vivo>
+  <div class="caja-in vivo" data-vivo data-matricula="<%= hoyMat %>">
     <div class="vivo-cab">
       <div>
         <p class="vivo-etq" id="t-vivo"><%= coche.vinculado ? 'Tu coche' : 'Tu coche de hoy' %></p>
@@ -42,6 +42,21 @@
     <div class="vivo-cuerpo" data-vivo-cuerpo hidden>
       <ul class="vivo-estado" data-vivo-estado aria-live="polite"><li>Cargando…</li></ul>
       <div class="vivo-mapa" data-vivo-mapa role="img" aria-label="Mapa con la posición del coche"></div>
+      <%# COMPARTIR LA UBICACIÓN (18/12/2026): abrirla en Google Maps o Waze (para ir hasta el coche) o mandarla a quien sea. %>
+      <div class="vivo-compartir" data-vivo-compartir hidden>
+        <a class="boton boton-claro" data-vivo-gmaps href="#" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11Z"/><circle cx="12" cy="10" r="2.4"/></svg>
+          Google Maps
+        </a>
+        <a class="boton boton-claro" data-vivo-waze href="#" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8-8-2Z"/></svg>
+          Waze
+        </a>
+        <button class="boton boton-claro" type="button" data-vivo-mandar>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
+          <span data-vivo-mandar-texto>Compartir</span>
+        </button>
+      </div>
       <p class="suave peq" data-vivo-pie></p>
     </div>
     <noscript><p class="suave peq">Para ver el mapa hace falta activar JavaScript en el navegador.</p></noscript>
@@ -152,7 +167,18 @@
           <% fotos.forEach(function (f, i) { %><li><button type="button" data-cam-ir="<%= i %>" aria-label="<%= f.etiqueta %>" style="background-image: url('<%= f.guia %>')"></button></li><% }) %>
         </ol>
         <div class="cam-botones">
-          <span></span>
+          <%# EL FLASH (18/12/2026): la linterna del móvil si el navegador la deja encender (Android);
+              si no (el iPhone), la cámara del propio móvil, que tiene su flash. Los pinta portal/coche.js. %>
+          <span class="cam-izq">
+            <button class="cam-extra" type="button" data-cam-linterna aria-pressed="false" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>
+              <span data-cam-linterna-texto>Flash</span>
+            </button>
+            <button class="cam-extra" type="button" data-cam-nativa hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L8 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3l-1.5-2Z"/><circle cx="12" cy="13" r="3.5"/></svg>
+              <span>Cámara del móvil<small>con flash</small></span>
+            </button>
+          </span>
           <button class="cam-disparo" type="button" data-cam-disparo aria-label="Hacer la foto"><span></span></button>
           <button class="cam-listo" type="button" data-cam-listo hidden>Listo</button>
         </div>

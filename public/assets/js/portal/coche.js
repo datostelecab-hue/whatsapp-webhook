@@ -22,6 +22,40 @@
     let mapa = null, marca = null, reloj = null, abierto = false;
     boton.hidden = false;
 
+    // COMPARTIR LA UBICACIÓN (18/12/2026). Camilo: «solamente pueden verlo, más
+    // no pueden compartirlo por Google Maps o Waze». Con la última posición:
+    // abrirla en Google Maps o en Waze (que llevan hasta el coche) o mandarla
+    // (el menú de compartir del móvil; si no lo tiene, se copia el enlace).
+    const compartir = vivo.querySelector('[data-vivo-compartir]');
+    const gmaps = vivo.querySelector('[data-vivo-gmaps]');
+    const waze = vivo.querySelector('[data-vivo-waze]');
+    const mandar = vivo.querySelector('[data-vivo-mandar]');
+    const mandarTexto = vivo.querySelector('[data-vivo-mandar-texto]');
+    const matricula = vivo.dataset.matricula || '';
+    let enlaceMaps = '';
+    const ponerEnlaces = d => {
+      if (d.lat == null || d.lng == null) { compartir.hidden = true; return; }
+      const lat = Number(d.lat).toFixed(6), lng = Number(d.lng).toFixed(6);
+      enlaceMaps = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      gmaps.href = enlaceMaps;
+      waze.href = `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
+      compartir.hidden = false;
+    };
+    mandar.addEventListener('click', async () => {
+      if (!enlaceMaps) return;
+      const texto = `El coche ${matricula} está aquí`;
+      try {
+        if (navigator.share) { await navigator.share({ title: `Ubicación del ${matricula}`, text: texto, url: enlaceMaps }); return; }
+        await navigator.clipboard.writeText(`${texto}: ${enlaceMaps}`);
+        mandarTexto.textContent = 'Enlace copiado';
+        setTimeout(() => { mandarTexto.textContent = 'Compartir'; }, 2500);
+      } catch (e) {
+        // Cancelar el menú de compartir no es un error.
+        if (e && e.name === 'AbortError') return;
+        window.prompt('Copia el enlace de la ubicación:', enlaceMaps);
+      }
+    });
+
     const pintarEstado = d => {
       lista.innerHTML = '';
       (d.lineas || [d.sinDatos ? 'Ahora mismo no hay datos de este coche.' : 'No se ha podido saber dónde está.']).forEach((t, i) => {
@@ -63,6 +97,7 @@
         const d = await r.json();
         pintarEstado(d);
         ponerEnMapa(d);
+        ponerEnlaces(d);
       } catch (_) {
         pintarEstado({ lineas: ['Sin conexión: se vuelve a intentar en unos segundos.'], tono: 'gris' });
       }
@@ -133,6 +168,52 @@
     const tira = [...cam.querySelectorAll('[data-cam-ir]')];
     let flujo = null, actual = 0;
 
+    // EL FLASH (18/12/2026). Camilo: «que puedan activar el flash de la cámara».
+    // La cámara de la app es la del navegador: si deja encender la linterna
+    // (Chrome en Android), un botón «Flash»; si no (Safari en el iPhone no deja),
+    // «Cámara del móvil», que abre la cámara del propio teléfono, con su flash. Si
+    // la elige, las fotos que faltan se hacen así (se recuerda en este móvil).
+    const linterna = cam.querySelector('[data-cam-linterna]');
+    const linternaTexto = cam.querySelector('[data-cam-linterna-texto]');
+    const nativa = cam.querySelector('[data-cam-nativa]');
+    const NATIVA = 'portal-camara-del-movil';
+    let conLinterna = false;
+    const usaNativa = () => { try { return localStorage.getItem(NATIVA) === '1'; } catch (_) { return false; } };
+    const pista = () => (flujo && flujo.getVideoTracks()[0]) || null;
+    function pintarLinterna() {
+      linterna.setAttribute('aria-pressed', String(conLinterna));
+      linterna.classList.toggle('cam-encendida', conLinterna);
+      linternaTexto.textContent = conLinterna ? 'Flash sí' : 'Flash';
+    }
+    function prepararFlash() {
+      const p = pista();
+      const cap = p && p.getCapabilities ? p.getCapabilities() : {};
+      conLinterna = false;
+      pintarLinterna();
+      linterna.hidden = !cap.torch;
+      nativa.hidden = !!cap.torch;
+    }
+    linterna.addEventListener('click', async () => {
+      const p = pista();
+      if (!p) return;
+      try {
+        await p.applyConstraints({ advanced: [{ torch: !conLinterna }] });
+        conLinterna = !conLinterna;
+      } catch (_) {
+        // El móvil dijo que podía y luego no: la cámara del móvil, que sí tiene flash.
+        linterna.hidden = true;
+        nativa.hidden = false;
+      }
+      pintarLinterna();
+    });
+    /** La cámara del propio móvil (la casilla de esa foto, con capture). Va en el mismo toque. */
+    function fotoConElMovil(i) {
+      try { localStorage.setItem(NATIVA, '1'); } catch (_) { /* sin almacenamiento: solo esta vez */ }
+      if (!cam.hidden) cerrar();
+      inputs[i].click();
+    }
+    nativa.addEventListener('click', () => fotoConElMovil(actual));
+
     form.classList.add('con-camara');
     pack.hidden = false;
     pintarPack();
@@ -162,10 +243,13 @@
         video.srcObject = flujo;
         await video.play().catch(() => {});
         disparo.disabled = false;
+        prepararFlash();
       } catch (e) {
         // Sin permiso o sin cámara: se dice POR QUÉ (24/11/2026), y quedan las
-        // casillas de siempre.
+        // casillas de siempre (y la cámara del móvil, a un toque).
         disparo.disabled = true;
+        linterna.hidden = true;
+        nativa.hidden = false;
         error.hidden = false;
         const casillas = 'o cierra y haz las fotos una a una en las casillas.';
         const nombre = e && e.name;
@@ -179,8 +263,10 @@
       }
     }
     function cerrar() {
+      // Al parar la cámara se apaga también la linterna.
       if (flujo) flujo.getTracks().forEach(t => t.stop());
       flujo = null;
+      conLinterna = false;
       video.srcObject = null;
       cam.hidden = true;
       document.body.classList.remove('con-cam');
@@ -212,9 +298,19 @@
     listo.addEventListener('click', cerrar);
     cam.querySelector('[data-cam-cerrar]').addEventListener('click', cerrar);
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && !cam.hidden) cerrar(); });
-    pack.addEventListener('click', () => abrir(hechas() === inputs.length ? 0 : null));
+    // Quien eligió la cámara del móvil (por el flash) sigue con ella: la foto que falte.
+    const siguiente = () => { const f = inputs.findIndex(i => !(i.files && i.files[0])); return f >= 0 ? f : 0; };
+    pack.addEventListener('click', () => (usaNativa() ? fotoConElMovil(siguiente())
+      : abrir(hechas() === inputs.length ? 0 : null)));
     // Tocar una casilla también abre la cámara, en esa foto.
-    campos.forEach((c, i) => c.addEventListener('click', ev => { ev.preventDefault(); abrir(i); }));
+    // La casilla es un <label> con su <input> dentro: el clic que viene del propio
+    // input (la cámara del móvil) sube hasta aquí y hay que dejarlo seguir, o se
+    // cancelaría y no se abriría la cámara.
+    campos.forEach((c, i) => c.addEventListener('click', ev => {
+      if (ev.target === inputs[i]) return;
+      ev.preventDefault();
+      if (usaNativa()) fotoConElMovil(i); else abrir(i);
+    }));
   }
 
   /** Una foto aligerada: como mucho 1600 px de lado, en JPEG. null si no se puede. */
