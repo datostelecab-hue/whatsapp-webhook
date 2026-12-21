@@ -255,12 +255,14 @@ async function sincronizar(tipo) {
   const items = await t.abiertos();
   const pendientes = new Set(items.map(i => String(i.origenId)));
   const ya = new Set((await repo.deOrigenes(tipo, [...pendientes])).map(a => String(a.origen_id)));
-  const cuenta = { emitidos: 0, cerrados: 0 };
+  // `nuevos`: lo que se ha emitido en esta vuelta, tal cual lo dio `abiertos()`.
+  // Lo usa quien quiere juntar varios en un solo aviso al móvil (Control, 21/12/2026).
+  const cuenta = { emitidos: 0, cerrados: 0, nuevos: [] };
   // Lo que falta: un aviso por cosa en toda su vida (lo resuelto a mano no vuelve).
   for (const it of items) {
     if (ya.has(String(it.origenId))) continue;
     const r = await emitir({ ...it, tipo });
-    if (r.nuevo) cuenta.emitidos++;
+    if (r.nuevo) { cuenta.emitidos++; cuenta.nuevos.push(it); }
   }
   // Lo abierto que ya no está pendiente en su módulo: se cerró allí.
   const acabados = (await repo.abiertosDe(tipo)).filter(a => !pendientes.has(String(a.origen_id)));

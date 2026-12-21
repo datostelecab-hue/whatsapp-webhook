@@ -7,6 +7,10 @@ actualizado: 2026-12-21
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-21 · Los avisos de Control llegan solos, y En directo se calcula una vez para todos
+
+Camilo eligió dos ideas de una lista: que los avisos lleguen sin estar mirando la pantalla y que En directo de Madrid no se calcule por cada controlador. «No ha salido» avisa a la media hora de su hora; la espera larga, en cuanto pasa la media hora. En la campana van uno por conductor; al móvil, uno por tanda con el total (la espera, uno por conductor). En directo de Madrid se guarda 20 s, como el de Barcelona, y lo que se apunta lo vacía. → [[Control En directo#Los avisos de Control: llegan solos (21/12/2026)]]
+
 ## 2026-12-21 · Barcelona, con el ahora en directo como Madrid, en su propia pregunta a BOLT
 
 Camilo preguntó por qué Barcelona iba 10 minutos por detrás. No era BOLT: Madrid pregunta a la API v2 quién está conectado cada 5 s y Barcelona solo tenía la ingesta de cada 10 minutos (el 28/10 se dejó fuera de esa pregunta porque no usaba nada en directo). Eligió meterla, pero en una pregunta APARTE: con una sola lista, si falta una empresa deja de valer entera, y un fallo de Barcelona dejaría a Madrid sin su ahora. Las horas de Barcelona siguen saliendo de los apuntes. → [[El ahora de la flota]] · [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]

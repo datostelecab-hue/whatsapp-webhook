@@ -736,6 +736,19 @@ if (process.env.BOLT_V2_DIRECTO !== 'off' && process.env.BOLT_V2_BARCELONA !== '
   }, { timezone: 'Europe/Madrid' });
 }
 
+// ── LOS AVISOS DE CONTROL, cada 2 minutos (21/12/2026) ──────────────────────
+// Quien no ha salido a la media hora de su hora y quien lleva media hora en
+// espera, en Madrid y en Barcelona: a la campana del área Control y al móvil
+// (modules/Control/avisosControl.js). Lee el En directo guardado de cada sede:
+// con alguien mirando la pantalla, no calcula nada. CONTROL_AVISOS=off lo apaga.
+programar('*/2 * * * *', async () => {
+  try {
+    await require('./modules/Control/avisosControl').repasar();
+  } catch (error) {
+    console.error(`❌ [Control · avisos] ${error.message}`);
+  }
+}, { timezone: 'Europe/Madrid' });
+
 // Cada tarea decide cada cuanto tiene sentido repetirla (services/ingesta.js):
 // el padron de conductores no cambia cada cinco minutos y pedirlo asi son
 // cientos de paginas por hora. El latido es de UNO; la cadencia, de cada tarea.

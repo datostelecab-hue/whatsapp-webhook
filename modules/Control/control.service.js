@@ -116,14 +116,59 @@ function vistaDeCampanas(rol, pedida) {
  * dos operadores llamen dos veces al mismo conductor. Si alguna de las dos
  * falla, el cockpit sale igual —sin badges— en vez de no salir.
  */
-async function directo({ dia } = {}) {
-  const d = diaDe(dia);
+async function leerDirecto(d) {
   const base = await enDirecto({ dia: d });
   const [llam, justis] = await Promise.all([
     llamadas.resumenHoy(d).catch(() => ({})),
     llamadas.justificadosHoy(d).catch(() => ({})),
   ]);
   return { ...base, llamadas: llam, justificados: justis };
+}
+
+// ── UNA LECTURA PARA TODOS (21/12/2026) ─────────────────────────────────────
+// En directo es lo que más trabaja la base (con las horas, unas tres cuartas
+// partes de su tiempo), y cada controlador con la pantalla abierta lo pedía
+// entero cada 45 s. Ahora se guarda 20 s y, mientras se lee, quien llega espera
+// a esa misma lectura: con cinco pantallas abiertas se calcula una vez, no
+// cinco. Lo mismo que el Control de Barcelona.
+//
+// Lo que se apunta desde aquí (llamada, «No saldrá», J, −J, Slack) lo vacía:
+// quien apunta ve su cambio en la siguiente carga. Lo que cambia en otros
+// módulos (una J aprobada en Justificantes, el planificador) tarda como mucho
+// esos 20 s, menos que el refresco de la pantalla.
+//
+// `maxEdadMs`: los avisos de Control (avisosControl.js) aceptan un dato de hasta
+// un par de minutos: si alguien tiene la pantalla abierta, no calculan nada.
+const MEMORIA_DIRECTO_MS = 20000;
+const directoGuardado = new Map();   // dia → { t, datos }
+const directoLeyendo = new Map();    // dia → la lectura en curso
+let vueltaDirecto = 0;               // sube con cada escritura: lo leído antes ya no vale
+
+/** Vacía lo guardado: después de apuntar algo, la siguiente carga vuelve a leer. */
+function olvidarDirecto() {
+  vueltaDirecto++;
+  directoGuardado.clear();
+  directoLeyendo.clear();
+}
+
+async function directo({ dia } = {}, { maxEdadMs = MEMORIA_DIRECTO_MS } = {}) {
+  const d = diaDe(dia);
+  const ya = directoGuardado.get(d);
+  if (ya && Date.now() - ya.t < maxEdadMs) return ya.datos;
+  if (directoLeyendo.has(d)) return directoLeyendo.get(d);
+  const v = vueltaDirecto;
+  const p = leerDirecto(d)
+    .then(datos => {
+      if (v === vueltaDirecto) {
+        // Solo se quedan los días recientes: otro día pedido a mano no se acumula.
+        directoGuardado.forEach((x, k) => { if (Date.now() - x.t >= 10 * 60000) directoGuardado.delete(k); });
+        directoGuardado.set(d, { t: Date.now(), datos });
+      }
+      return datos;
+    })
+    .finally(() => { if (directoLeyendo.get(d) === p) directoLeyendo.delete(d); });
+  directoLeyendo.set(d, p);
+  return p;
 }
 
 /**
@@ -636,17 +681,33 @@ async function reporteTurnosExcel(dia) {
   return { bytes: await reporteTurnos.excelTurnos(reporte), nombre: `Reporte_turnos_${d}.xlsx` };
 }
 
+// LO QUE SE APUNTA VACÍA EN DIRECTO (21/12/2026): quien acaba de apuntar una
+// llamada o un «No saldrá» lo ve en la siguiente carga, no a los 20 s. Va aquí,
+// en lo que sale del módulo, para que no se olvide en ninguna de las siete.
+const yOlvidar = fn => async (...args) => {
+  try { return await fn(...args); } finally { olvidarDirecto(); }
+};
+
 module.exports = {
   hoyMadrid, diaOperativoHoy,
   paraLaPantalla, vistaDeCampanas,
   directo, ahora, campanas, campanasInforme,
   historico, historicoExcel, historicoPdf, trazos, historialLlamadas,
-  apuntarLlamada, listarLlamadas, justificarEnDirecto, ponerMenosJ, personasMenosJ,
-  marcarNoSale, quitarNoSale, marcarSlack, quitarSlack, delConductor,
+  apuntarLlamada: yOlvidar(apuntarLlamada), listarLlamadas,
+  justificarEnDirecto: yOlvidar(justificarEnDirecto), ponerMenosJ: yOlvidar(ponerMenosJ), personasMenosJ,
+  marcarNoSale: yOlvidar(marcarNoSale), quitarNoSale: yOlvidar(quitarNoSale),
+  marcarSlack: yOlvidar(marcarSlack), quitarSlack: yOlvidar(quitarSlack), delConductor,
   marcasDelDia, llamadasDelDia,
+  // Para las pruebas: empezar sin nada guardado.
+  _olvidarDirecto: olvidarDirecto,
   kmTraza, kmDiagnostico,
   asistenciaPdf, asistenciaExcel, asistenciaPeriodo, auditoriaLunesExcel,
   jornadaSemanalExcel, semanasJornada, rendimientoExcel, rendimientoPdf, mesesRendimiento,
   reporteHorasExcel, cascadaPdf, sankeyPdf,
   turnosExcel, parrillaExcel, reporteTurnosExcel,
 };
+
+// LOS AVISOS DE CONTROL (21/12/2026): quien no ha salido y la espera larga,
+// a la campana del área Control y al móvil. Se registran al cargar este
+// servicio, para que la campana conozca sus tipos desde el arranque.
+require('./avisosControl');

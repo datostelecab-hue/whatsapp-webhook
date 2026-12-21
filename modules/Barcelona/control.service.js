@@ -168,11 +168,12 @@ function olvidar() {
  * y de cuándo son los datos de BOLT. Sin día, la jornada operativa de ahora
  * (de madrugada, la de ayer).
  */
-async function directo({ dia } = {}) {
+async function directo({ dia } = {}, { maxEdadMs = MEMORIA_MS } = {}) {
   const ahoraMs = Date.now();
   const d = diaPedido(dia, ahoraMs);
   const ya = guardados.get(d);
-  if (ya && ahoraMs - ya.t < MEMORIA_MS) return ya.datos;
+  // `maxEdadMs`: los avisos de Control aceptan un dato de un par de minutos.
+  if (ya && ahoraMs - ya.t < maxEdadMs) return ya.datos;
   if (leyendo.has(d)) return leyendo.get(d);
   const v = vuelta;
   const p = leer(d, ahoraMs)

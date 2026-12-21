@@ -251,6 +251,21 @@ Camilo, con Carlos Julio Carrera Mojica: *«le dieron de baja hoy y sale así en
 - Si quien está de baja **sí sale**, se ve igual que siempre (conectado, en viaje…) con el chip al lado: el mismo 19/10, Raúl Briz Martínez, de baja con fecha de hoy, había hecho 4,6 h.
 - De paso salió que los dos tenían **dos plazas abiertas a la vez** (Carlos Julio en el 9511MMX y el 0802MJY; Raúl en el 1212MJY y el 3724KZS): pendiente de mirar en el planificador.
 
+## Los avisos de Control: llegan solos (21/12/2026)
+
+Camilo: que lleguen sin estar mirando la pantalla, en Madrid y en Barcelona (`modules/Control/avisosControl.js`). Lo que decidió:
+
+- **«No ha salido», a la media hora de su hora**: a las 05:30 (día y todo turno) y a las 17:30 (noche), de quien siga en «No ha salido» sin «No saldrá» y sin una llamada apuntada desde que empezó su turno (`CONTROL_AVISO_NO_SALIO_MIN`, 30).
+- **La espera larga** (`espera_larga`): una por cada espera, hasta que deja de estar en espera o se contesta esa alerta en la llamada.
+- **En la campana, uno por conductor**, al área Control de Organización (`services/avisos.js`), con su número en la entrada «Control» del menú. **Al móvil, uno por tanda** con el total: «Madrid · día: 6 sin salir · Nuevos: …» (una tanda nueva del mismo turno sustituye a la anterior en el móvil). La espera larga va al móvil una por conductor, porque son pocas.
+- **Se cierran solos**: el «no ha salido» al salir, al apuntar «No saldrá» o la llamada (con la nota de qué pasó); si acaba el turno sin nada, caduca. La espera, al acabar o al contestarse.
+- **Un tipo por sede** (`control_no_salio_madrid`, `control_espera_larga_barcelona`…): el repaso cierra lo que ya no sale como pendiente, y si una sede no se pudiera leer cerraría los suyos. Con un tipo por sede, la que no se puede leer no se repasa y la otra sí. Un En directo incompleto (sin cuadrante o sin actividad) tampoco se repasa.
+- **Cada 2 minutos** (`app.js`), de lo mismo que ve la pantalla: el En directo guardado de cada sede, con un dato de hasta 2 minutos. Con alguien mirando la pantalla, no se calcula nada. `CONTROL_AVISOS=off` lo apaga.
+
+## Una lectura para todos (21/12/2026)
+
+En directo es lo que más trabaja la base: con las horas, unas tres cuartas partes de su tiempo (pg_stat_statements, 21/12). Cada controlador con la pantalla abierta lo pedía entero cada 45 s. Ahora `control.directo()` se guarda **20 s** y, mientras se lee, quien llega espera a esa misma lectura: con cinco pantallas abiertas se calcula una vez. Lo que se apunta desde Control (llamada, «No saldrá», J, −J, Slack) lo vacía, así que quien apunta lo ve en la siguiente carga. Lo que cambia en otros módulos (una J aprobada en Justificantes, el planificador) tarda como mucho esos 20 s, menos que el refresco de la pantalla. Es lo mismo que ya hacía el Control de Barcelona.
+
 ## Lo que cuesta pintar esta pantalla
 
 Medido el **21/09/2026**: **45 consultas**, unos **21 s de SQL sumado** que caben en **3–4 s de reloj** porque van en paralelo. O sea que **el cuello no es el orden: es el trabajo**. Reordenar no la acelera; hacer menos, sí.

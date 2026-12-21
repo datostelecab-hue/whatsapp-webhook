@@ -116,5 +116,5 @@ test('cada cita del taller de Madrid avisa a Control, y la llamada o el cambio d
   ]);
 
   const r = await avisos.sincronizar('cita_taller');
-  assert.deepEqual(r, { emitidos: 0, cerrados: 0 }, 'repasar otra vez no hace nada');
+  assert.deepEqual(r, { emitidos: 0, cerrados: 0, nuevos: [] }, 'repasar otra vez no hace nada');
 }));
