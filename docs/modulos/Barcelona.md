@@ -625,6 +625,7 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 - **Llave:** la de Control de Madrid (`/control`). Quien la tiene entra en los dos.
 - **Horarios:** los de Madrid. El día se reclama desde las 05:00 y acaba a las 17:00; la noche, de 17:00 a 05:00. Jornada de 8 h.
 - **Frescura:** la que hay. BOLT de Barcelona entra cada 10 minutos (unos 5 de retraso) y no se toca la ingesta: arriba se dice «Datos de BOLT de las 13:48 · hace 6 min», en ámbar si pasa de 20.
+- **El ahora, en directo (21/12/2026).** Camilo preguntó por qué Barcelona iba 10 minutos por detrás: era el ERP, no BOLT (Madrid pregunta a la API v2 cada 5 s; Barcelona solo tenía la ingesta). Desde ese día, quién está conectado y en qué sale de **su propio sondeo de la v2** (`enLinea.deSede('barcelona')`, aparte del de Madrid para que un fallo suyo no toque a Madrid). Las horas siguen saliendo de los apuntes. Arriba se lee «En directo · horas de BOLT de las 13:48 · hace 6 min». Sin lista al día, o si la lista no habla de ninguna cuenta de la sede, el ahora vuelve a los apuntes como antes.
 
 ### Qué se ve
 
@@ -644,7 +645,7 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 
 - **Las reglas son las de Madrid.** `salidaDe`, `proyectar` y `avisosDe` del cockpit (`modules/Control/cockpit.service.js`), llamadas sin rechazos, sin km y sin J: salen los avisos de horas y la espera larga.
 - **Las horas, la misma cuenta que el reporte**: `repartoTurnos.repartir` con `planDesde`. Día de 00:00 a 24:00, noche de 12:00 a 12:00; viaje + espera, el descanso aparte. Las de un día cerrado son las del reporte, plaza a plaza.
-- **El ahora**, de los mismos apuntes: `barcelona.horas.estadoAhora`, el último apunte de cada cuenta con el desempate de la casa y el tope de 6 h (un trabajo sin apuntes más de 6 h es desconectado, como corta `intervalos`). La pantalla lo pide cada 60 s.
+- **El ahora**: de la API v2 si su lista está al día (`barcelona.horas.estadoDeLaV2`, con el `changed_at` de BOLT como «desde»). Si no, de los mismos apuntes: `barcelona.horas.estadoAhora`, el último apunte de cada cuenta con el desempate de la casa y el tope de 6 h (un trabajo sin apuntes más de 6 h es desconectado, como corta `intervalos`). La pantalla lo pide cada 10 s, como Madrid (era cada 60 s antes del 21/12/2026).
 - **Varias cuentas de una ficha** se funden en una fila, como `fundirActividad` en Madrid.
 - **La jornada** va de 05:00 a 05:00: de madrugada sigue la de ayer (`barcelona.control.jornadaDe`).
 - **Una lectura para todos:** `directo()` se guarda 20 s y quien llega mientras se lee espera a la misma lectura. Cada escritura lo vacía.

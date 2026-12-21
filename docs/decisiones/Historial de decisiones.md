@@ -7,6 +7,10 @@ actualizado: 2026-12-21
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-21 · Barcelona, con el ahora en directo como Madrid, en su propia pregunta a BOLT
+
+Camilo preguntó por qué Barcelona iba 10 minutos por detrás. No era BOLT: Madrid pregunta a la API v2 quién está conectado cada 5 s y Barcelona solo tenía la ingesta de cada 10 minutos (el 28/10 se dejó fuera de esa pregunta porque no usaba nada en directo). Eligió meterla, pero en una pregunta APARTE: con una sola lista, si falta una empresa deja de valer entera, y un fallo de Barcelona dejaría a Madrid sin su ahora. Las horas de Barcelona siguen saliendo de los apuntes. → [[El ahora de la flota]] · [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]
+
 ## 2026-12-21 · Aviso en rojo con más de media hora en espera, en Madrid y en Barcelona
 
 Camilo pidió una alarma nueva en los dos Controles: en rojo cuando un conductor lleva más de media hora en espera. Es un aviso más de la fila (`espera_larga`), con la misma regla para las dos sedes, y como los demás late hasta que se apunta la respuesta en la llamada. Cuenta la espera seguida de ahora, se va en cuanto le entra un viaje, y cada espera nueva pide su respuesta. → [[Control En directo#Más de media hora en espera (21/12/2026)]]

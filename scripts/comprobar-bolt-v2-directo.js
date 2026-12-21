@@ -15,6 +15,8 @@ process.env.BOLT_V2_TIMEOUT_MS = '200';
 // En producción solo se pregunta por la 143626; aquí dos, para probar qué pasa
 // cuando una de ellas falla.
 process.env.BOLT_V2_EMPRESAS = '63530,143626';
+// Barcelona, en su propio sondeo (21/12/2026): sección 11.
+process.env.BOLT_V2_EMPRESAS_BARCELONA = '329430';
 const path = require('path');
 
 let fallos = 0;
@@ -357,6 +359,37 @@ const ahora = require('../services/flotaViva/ahora');
   const tv = enLinea.traducir(conductor('d7', 'on_ride', '2026-10-28T10:00:00+01:00', 'vA', '1111AAA',
     { current_order: { state: 'driver_arrived_to_client', stops: [parada('pickup', 40.41, -3.70, 'Calle Recogida 2')] } }));
   igual('El conductor traducido lleva su viaje', [tv.viaje.estado, tv.viaje.recogida.direccion, tv.viaje.destino], ['driver_arrived_to_client', 'Calle Recogida 2', null]);
+
+  // ── 11. Barcelona, en su propio sondeo (21/12/2026) ───────────────────────
+  // Camilo quiso su Control en directo sin que un fallo de Barcelona tocara a
+  // Madrid. Cada grupo tiene su lista: Barcelona caída no tumba la de Madrid, y
+  // ninguna trae a los conductores de la otra.
+  const bcn = enLinea.deSede('barcelona');
+  igual('Barcelona sale de BOLT_V2_EMPRESAS_BARCELONA', bcn.estado().empresas.map(e => e.id), [329430]);
+  const silencio11 = [console.log, console.warn, console.error];
+  console.log = console.warn = console.error = () => {};
+  respuestas = {
+    143626: [conductor('m1', 'waiting', '2026-10-28T10:00:00+01:00', 'vA', '1111AAA')],
+    63530: [],
+    329430: new Error('Barcelona caída'),
+  };
+  await enLinea.refrescar();
+  await bcn.refrescar();
+  const caida = [bcn.vigente(), !!enLinea.vigente()];
+  respuestas[329430] = [conductor('b1', 'waiting', '2026-10-28T10:20:00+01:00', 'vX', '9999XXX'),
+    conductor('b2', 'on_ride', '2026-10-28T10:25:00+01:00', 'vY', '8888YYY')];
+  await bcn.refrescar();
+  console.log = silencio11[0]; console.warn = silencio11[1]; console.error = silencio11[2];
+  igual('Barcelona caída: su lista no vale…', caida[0], null);
+  igual('…y la de Madrid sí, como siempre', caida[1], true);
+  igual('Barcelona al día: su lista, con su gente', [...bcn.vigente().porUuid.keys()].sort(), ['b1', 'b2']);
+  igual('…y el desde de cada uno es su changed_at', bcn.vigente().porUuid.get('b1').desde.toISOString(), '2026-10-28T09:20:00.000Z');
+  igual('Madrid no trae a los de Barcelona', [...enLinea.vigente().porUuid.keys()], ['m1']);
+  igual('Pedir la sede otra vez da el mismo sondeo', enLinea.deSede('Barcelona') === bcn, true);
+  igual('Una sede sin empresas no pregunta a nadie', enLinea.deSede('valencia').estado().empresas, []);
+  const llamadasAntes = llamadas;
+  igual('…ni pregunta a BOLT', await enLinea.deSede('valencia').refrescar(), null);
+  igual('…ni tiene lista (vacía no es «nadie conectado»)', [enLinea.deSede('valencia').vigente(), llamadas - llamadasAntes], [null, 0]);
 
   console.log(fallos ? `\n${fallos} FALLO(S)` : '\nTodo bien');
   process.exit(fallos ? 1 : 0);

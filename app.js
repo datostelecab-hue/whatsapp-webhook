@@ -720,6 +720,22 @@ if (process.env.BOLT_V2_DIRECTO !== 'off') {
   }, { timezone: 'Europe/Madrid' });
 }
 
+// ── Y BARCELONA, EN SU PROPIA PREGUNTA (21/12/2026) ─────────────────────────
+// Camilo quiso su Control tan en directo como el de Madrid. Va en un sondeo
+// APARTE (enLinea.deSede): con una sola lista, un fallo de Barcelona dejaría a
+// Madrid sin su ahora. Una pregunta más cada 5 s (la 329430); getOnlineDrivers
+// admite 20 por segundo. Solo el ahora del Control de Barcelona: sus horas
+// siguen saliendo de la ingesta. Se apaga con BOLT_V2_BARCELONA=off.
+if (process.env.BOLT_V2_DIRECTO !== 'off' && process.env.BOLT_V2_BARCELONA !== 'off') {
+  programar('*/5 * * * * *', async () => {
+    try {
+      await require('./services/flotaViva/enLinea').deSede('barcelona').refrescar();
+    } catch (error) {
+      console.error(`❌ [BOLT v2 · Barcelona] ${error.message}`);
+    }
+  }, { timezone: 'Europe/Madrid' });
+}
+
 // Cada tarea decide cada cuanto tiene sentido repetirla (services/ingesta.js):
 // el padron de conductores no cambia cada cinco minutos y pedirlo asi son
 // cientos de paginas por hora. El latido es de UNO; la cadencia, de cada tarea.

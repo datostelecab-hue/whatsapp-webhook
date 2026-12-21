@@ -1570,9 +1570,12 @@
           // Los que no caen en ninguna fila (coche sin plaza y sin conductor): se dicen.
           ((d.resumen && d.resumen.alertasSinDueno) ? ' <span class="text-telecab-muted" title="Avisos de coches sin plaza en el cuadrante y sin conductor conocido: no hay a quién dárselos">(' +
             d.resumen.alertasSinDueno + ' sin dueño)</span>' : '') + '</span> · ' : '') +
+        // Con el ahora EN DIRECTO (la API v2, 21/12/2026), quién está conectado
+        // y en qué es de este momento; lo de los 10 minutos son solo las horas.
         (d.datosDe && d.datosDe.at
-          ? '<span class="' + (Number(d.datosDe.minutos) > 20 ? 'text-amber-500 font-medium' : '') + '">' +
-            'Datos de BOLT ' + cuandoDatos(d.datosDe) + '</span>'
+          ? '<span class="' + (Number(d.datosDe.minutos) > 20 ? 'text-amber-500 font-medium' : '') + '"' +
+            (d.datosDe.enDirecto ? ' title="Quién está conectado y en qué: en directo. Las horas: de los apuntes de BOLT, que entran cada 10 minutos."' : '') + '>' +
+            (d.datosDe.enDirecto ? 'En directo · horas de BOLT ' : 'Datos de BOLT ') + cuandoDatos(d.datosDe) + '</span>'
           : new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
     } catch (e) {
       if (mio !== seq) return;

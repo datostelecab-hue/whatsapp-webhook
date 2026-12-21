@@ -123,6 +123,23 @@ function estadoAhora(apuntes, situacionDe, ahoraMs, { topeMs = TOPE_H * 3600000 
 }
 
 /**
+ * EL AHORA DE LA API v2 (21/12/2026): la lista de conectados de BOLT de la sede
+ * (services/flotaViva/enLinea.deSede, su propio sondeo cada 5 s) con la misma
+ * forma que estadoAhora. Quien no sale en la lista no está conectado. `desde`
+ * es el `changed_at` de BOLT: desde cuándo está en lo que está, al segundo.
+ * → Map uuid → { situacion, desde (ms o null), veh }
+ */
+function estadoDeLaV2(porUuid) {
+  const out = new Map();
+  (porUuid || new Map()).forEach((c, uuid) => {
+    if (!c || !c.situacion) return;
+    const d = c.desde ? new Date(c.desde).getTime() : NaN;
+    out.set(String(uuid), { situacion: c.situacion, desde: Number.isFinite(d) ? d : null, veh: c.vehiculoUuid || null });
+  });
+  return out;
+}
+
+/**
  * Las reglas del plan (barcelona.plan.crear) de lo que da el servicio: las
  * asignaciones, los descansos, las casillas de CT y en qué cuadrante está cada
  * coche (y lo de antes de db/236: los periodos con CT por coche). Sin
@@ -716,5 +733,5 @@ module.exports = {
   EFECTIVAS, TOPE_H, intervalos, planDesde, fechasEntre, ventana, informe, sumaVentana, lunesDe, semana, plazasDistintas,
   periodosDelPromedio, promedios,
   // Para el Control de Barcelona (21/12/2026).
-  estadoAhora, reglasDe,
+  estadoAhora, estadoDeLaV2, reglasDe,
 };

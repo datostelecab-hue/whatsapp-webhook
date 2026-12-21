@@ -28,6 +28,8 @@ const H = require('./barcelona.horas');
 const C = require('./barcelona.control');
 const plantilla = require('./plantilla.repo');
 const R = require('../../services/flotaViva/repartoTurnos');
+// Quién está conectado ahora, por la API v2 de BOLT: el sondeo de la sede.
+const enLinea = require('../../services/flotaViva/enLinea');
 // La puerta de Control de Madrid: las marcas, las llamadas y sus catálogos.
 const control = require('../Control/control.service');
 
@@ -73,9 +75,53 @@ const paraLaPantalla = () => ({
   puede: { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: false, campanas: false },
   columnas: { km: false, aceptados: false },
   pestanas: ['dia', 'noche', 'nn'],
-  refrescoAhoraMs: 60000,
+  // Cada 10 s, como Madrid: desde el 21/12/2026 el ahora sale de la v2 (en
+  // directo). Sin ella sale de los apuntes, guardado 15 s: no carga la base.
+  refrescoAhoraMs: 10000,
   pestanasNav: ['directo'],
 });
+
+// ── El ahora: la API v2 si está al día; si no, los apuntes ─────────────────
+
+/**
+ * LAS CUENTAS DE LA SEDE, para comprobar que la lista de la v2 habla de ellas.
+ * Se guardan unos minutos: el ahora se pide cada 10 s y no puede leer la base
+ * cada vez. directo() las pone al día cada vez que las lee.
+ */
+const CUENTAS_MS = 10 * 60 * 1000;
+let cuentasGuardadas = null;   // { t, set }
+async function cuentasDeLaSede() {
+  if (cuentasGuardadas && Date.now() - cuentasGuardadas.t < CUENTAS_MS) return cuentasGuardadas.set;
+  const lista = await repo.conductores(SEDE);
+  cuentasGuardadas = { t: Date.now(), set: new Set(lista.map(c => c.uuid)) };
+  return cuentasGuardadas.set;
+}
+
+/**
+ * EL AHORA DE BARCELONA (21/12/2026): de la API v2 de BOLT si su lista está al
+ * día (su propio sondeo, cada 5 s), y si no, de sus apuntes, que entran cada 10
+ * minutos (`deApuntes`, que solo se calcula si hace falta).
+ *
+ * Una comprobación antes de creerla: los uuid de la v2 son los mismos que los
+ * de los apuntes (en Madrid se comprobó; en Barcelona se comprueba aquí). Si la
+ * lista trae gente y NINGUNA es una cuenta de la sede, algo no cuadra: se avisa
+ * en el log y se sigue con los apuntes, que es lo que había.
+ * → { mapa: Map uuid → { situacion, desde, veh } | null, enDirecto }
+ */
+let avisoUuids = 0;
+function ahoraDeLaSede(cuentas, deApuntes) {
+  const v = enLinea.deSede(SEDE).vigente();
+  if (v) {
+    const mapa = H.estadoDeLaV2(v.porUuid);
+    const conocidas = cuentas ? [...mapa.keys()].filter(u => cuentas.has(u)).length : mapa.size;
+    if (mapa.size < 3 || conocidas > 0) return { mapa, enDirecto: true };
+    if (Date.now() - avisoUuids > 15 * 60 * 1000) {
+      avisoUuids = Date.now();
+      console.warn(`⚠️  [Barcelona · Control] La v2 da ${mapa.size} conectados y ninguno es una cuenta de la sede: el ahora sigue con los apuntes.`);
+    }
+  }
+  return { mapa: deApuntes(), enDirecto: false };
+}
 
 // ── De cuándo son los datos ────────────────────────────────────────────────
 
@@ -166,16 +212,25 @@ async function leer(d, ahoraMs) {
   const filas = ids.length ? await plantilla.fichas(ids).catch(sinEsto('los teléfonos de las fichas', [])) : [];
   const fichas = new Map(filas.map(f => [Number(f.id), { nombre: String(f.nombre_completo || '').trim(), telefono: f.telefono || '' }]));
 
-  let ivs = null, ahora = null;
+  // Las cuentas recién leídas, también para el ahora de cada 10 s.
+  const cuentas = new Set((conductores || []).map(c => c.uuid));
+  if ((conductores || []).length) cuentasGuardadas = { t: Date.now(), set: cuentas };
+
+  // Las horas, de los apuntes (los del reporte). El ahora, de la v2 si está al
+  // día; si no, de esos mismos apuntes.
+  let ivs = null, deApuntes = () => null;
   if (bolt) {
     const [apuntes, mapa] = bolt;
     const situacionDe = e => mapa.get(e) || 'otro';
     ivs = H.intervalos(apuntes, situacionDe, iniMs, finMs, { situaciones: CON_DESCANSO });
-    ahora = H.estadoAhora(apuntes, situacionDe, ahoraMs);
+    deApuntes = () => H.estadoAhora(apuntes, situacionDe, ahoraMs);
   }
+  const { mapa: ahora, enDirecto } = ahoraDeLaSede(cuentas, deApuntes);
   const armado = C.armar({ dia: d, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, fichas, promedioDe, marcas, estructura });
-  // Las J no existen aquí todavía: `justificados` va vacío.
-  return { ...armado, llamadas, justificados: {}, datosDe };
+  // Las J no existen aquí todavía: `justificados` va vacío. `enDirecto` le dice
+  // a la pantalla que el ahora es de BOLT al momento y que lo de los 10 minutos
+  // es solo lo de las horas.
+  return { ...armado, llamadas, justificados: {}, datosDe: { ...datosDe, enDirecto } };
 }
 
 // ── El ahora ───────────────────────────────────────────────────────────────
@@ -190,6 +245,17 @@ let ahoraGuardado = null;   // { t, datos }
  */
 async function ahora() {
   const ahoraMs = Date.now();
+  // CON LA v2 AL DÍA (21/12/2026): de memoria, sin tocar la base. Si su lista no
+  // habla de las cuentas de la sede, se sigue como antes, con los apuntes.
+  if (enLinea.deSede(SEDE).vigente()) {
+    const cuentas = await cuentasDeLaSede().catch(() => null);
+    const { mapa, enDirecto } = ahoraDeLaSede(cuentas, () => null);
+    if (enDirecto) {
+      const conductores = {};
+      mapa.forEach((x, uuid) => { conductores[uuid] = [x.situacion, x.desde != null ? new Date(x.desde).toISOString() : null]; });
+      return { at: new Date(ahoraMs).toISOString(), conductores, enDirecto: true };
+    }
+  }
   if (ahoraGuardado && ahoraMs - ahoraGuardado.t < MEMORIA_AHORA_MS) return ahoraGuardado.datos;
   const [apuntes, mapa] = await Promise.all([
     repo.apuntesEntre(SEDE, ahoraMs - (H.TOPE_H + 1) * 3600000, ahoraMs + 1),
@@ -250,5 +316,5 @@ async function historialLlamadas(conductorId) {
 module.exports = {
   SEDE, paraLaPantalla, directo, ahora, apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas,
   // Para las pruebas: vaciar lo guardado entre una y otra.
-  _olvidar: () => { olvidar(); ahoraGuardado = null; },
+  _olvidar: () => { olvidar(); ahoraGuardado = null; cuentasGuardadas = null; avisoUuids = 0; },
 };

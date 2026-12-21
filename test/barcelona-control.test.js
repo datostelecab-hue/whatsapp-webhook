@@ -225,7 +225,7 @@ test('las llaves: /barcelona/control es el Control de Madrid, también al escrib
   assert.equal(p.base, '/barcelona/control');
   assert.deepEqual(p.puede, { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: false, campanas: false });
   assert.deepEqual(p.pestanas, ['dia', 'noche', 'nn']);
-  assert.equal(p.refrescoAhoraMs, 60000);
+  assert.equal(p.refrescoAhoraMs, 10000, 'cada 10 s, como Madrid: el ahora sale de la v2 (21/12/2026)');
   assert.ok(Array.isArray(p.motivosNoSale) && p.motivosNoSale.length === 6, 'los seis motivos de Madrid');
 });
 
@@ -378,7 +378,7 @@ test('por HTTP: /barcelona/control contesta como el de Madrid, no apunta a los d
     const d = await (await fetch(`${url}/api/directo?dia=${DIA}`)).json();
     assert.equal(d.status, 'ok');
     assert.ok(d.porTurno.dia.some(f => f.conductorId === ficha));
-    assert.deepEqual(Object.keys(d.datosDe).sort(), ['at', 'minutos']);
+    assert.deepEqual(Object.keys(d.datosDe).sort(), ['at', 'enDirecto', 'minutos']);
     assert.deepEqual(d.justificados, {});
     // Un ?dia que no es una fecha de verdad o que no ha llegado es la jornada
     // en curso (21/12/2026): antes, la lista daba un 500 y el resto se leía.
@@ -429,3 +429,67 @@ test('de cuándo son los datos: el último ACIERTO de la ingesta de otras sedes,
   const d = await ctl.directo({});
   assert.equal(d.datosDe.minutos, 20);
 }));
+
+// ── El ahora en directo, por la API v2 (21/12/2026) ───────────────────────
+
+test('el ahora en directo (API v2): si su lista habla de las cuentas de la sede, manda; si no, los apuntes', () => conBase(async ({ consulta }) => {
+  const enLinea = require('../services/flotaViva/enLinea');
+  const sondeo = enLinea.deSede('barcelona');
+  const deVerdad = sondeo.vigente;
+  const hace45 = new Date(Date.now() - 45 * 60000);
+  const lista = uuids => ({ at: new Date(), porUuid: new Map(uuids.map((u, i) =>
+    [u, { uuid: u, situacion: i ? 'viaje' : 'espera', desde: hace45, vehiculoUuid: null }])) });
+  try {
+    ctl._olvidar();
+    await sembrar(consulta);
+
+    // Con la lista al día: el ahora sale de ella, sin mirar los apuntes.
+    sondeo.vigente = () => lista(['uuid-ctl-dia', 'uuid-ctl-nn', 'uuid-de-otro-sitio']);
+    const a = await ctl.ahora();
+    assert.equal(a.enDirecto, true);
+    assert.deepEqual(a.conductores['uuid-ctl-dia'], ['espera', hace45.toISOString()]);
+    assert.equal(a.conductores['uuid-ctl-nn'][0], 'viaje');
+    const hoy = await ctl.directo();
+    assert.equal(hoy.datosDe.enDirecto, true, 'la pantalla dice que el ahora es en directo');
+    const fila = hoy.porTurno.dia.find(f => f.cuentas.includes('uuid-ctl-dia'));
+    if (!hoy.ventanas.dia.terminada) {
+      // El de día, en espera desde hace 45 min según BOLT: su aviso, con el desde de la v2.
+      assert.equal(fila.salida, 'conectado');
+      const espera = fila.avisos.find(x => x.codigo === 'espera_larga');
+      assert.equal(espera && espera.etq, 'En espera · 45 min');
+      assert.equal(espera.desde, hace45.toISOString());
+    }
+
+    // Una lista que no habla de NINGUNA cuenta de la sede no se cree: los apuntes.
+    ctl._olvidar();
+    sondeo.vigente = () => lista(['x-1', 'x-2', 'x-3']);
+    const avisar = console.warn;
+    console.warn = () => {};
+    let b;
+    try { b = await ctl.ahora(); } finally { console.warn = avisar; }
+    assert.notEqual(b.enDirecto, true);
+    assert.equal(b.conductores['x-1'], undefined);
+
+    // Sin lista, como antes: los apuntes.
+    ctl._olvidar();
+    sondeo.vigente = () => null;
+    assert.notEqual((await ctl.ahora()).enDirecto, true);
+    assert.equal((await ctl.directo({ dia: DIA })).datosDe.enDirecto, false);
+  } finally {
+    sondeo.vigente = deVerdad;
+    ctl._olvidar();
+  }
+}));
+
+test('estadoDeLaV2: la lista de la v2 con la forma del ahora de los apuntes', () => {
+  const desde = new Date('2026-12-21T15:09:00Z');
+  const m = H.estadoDeLaV2(new Map([
+    ['u1', { situacion: 'espera', desde, vehiculoUuid: 'v1' }],
+    ['u2', { situacion: 'viaje', desde: null }],
+    ['u3', { situacion: null }],
+  ]));
+  assert.deepEqual(m.get('u1'), { situacion: 'espera', desde: desde.getTime(), veh: 'v1' });
+  assert.deepEqual(m.get('u2'), { situacion: 'viaje', desde: null, veh: null });
+  assert.equal(m.has('u3'), false, 'sin situación no se sabe nada');
+  assert.equal(H.estadoDeLaV2(null).size, 0);
+});
