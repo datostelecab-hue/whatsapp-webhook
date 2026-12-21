@@ -134,7 +134,9 @@ window.HistorialLlamadas = window.HistorialLlamadas || (function () {
     caja.innerHTML = pintaPagina();
   });
 
-  async function abrir(conductorId) {
+  // `base`: de dónde cuelga la pantalla que la abre (21/12/2026). El Control
+  // de Barcelona vive en /barcelona/control y pide ahí; Madrid no la pasa.
+  async function abrir(conductorId, base) {
     const cid = String(conductorId || '').trim();
     if (!cid) {
       return Dialogo.aviso({ titulo: 'Sin ficha', tono: 'aviso',
@@ -142,7 +144,7 @@ window.HistorialLlamadas = window.HistorialLlamadas || (function () {
     }
     let d;
     try {
-      const r = await fetch('/control/api/historial-llamadas/' + encodeURIComponent(cid));
+      const r = await fetch((base || '/control') + '/api/historial-llamadas/' + encodeURIComponent(cid));
       d = await r.json();
       if (d.status !== 'ok') throw new Error(d.msg || 'No se pudo leer');
     } catch (e) {

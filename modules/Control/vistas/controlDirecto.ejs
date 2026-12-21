@@ -1,4 +1,27 @@
-<%- include('partials/control-nav', { sub: 'directo' }) %>
+<%
+  // UNA PANTALLA PARA LAS DOS SEDES (21/12/2026). El Control de Barcelona pinta
+  // esta misma vista desde /barcelona/control y le dice de dónde cuelga (`base`),
+  // qué se puede hacer allí (`puede`), qué columnas tiene (`columnas`), qué
+  // pestañas (`pestanas`) y cada cuánto se pide el ahora (`refrescoAhoraMs`).
+  // Madrid no manda nada de eso: los valores por defecto son los de siempre.
+  const _base = typeof base !== 'undefined' && base ? base : '/control';
+  const _sedeNombre = typeof sedeNombre !== 'undefined' && sedeNombre ? sedeNombre : '';
+  // `historico` y `campanas` (21/12/2026): si lo apuntado aquí sale en el
+  // Histórico y el call center, y si las campañas llaman. Solo cambian textos.
+  const _puede = Object.assign({ j: true, menosJ: true, slack: true, trazos: true, incidencias: true, historico: true, campanas: true },
+    typeof puede !== 'undefined' && puede ? puede : {});
+  const _columnas = Object.assign({ km: true, aceptados: true },
+    typeof columnas !== 'undefined' && columnas ? columnas : {});
+  const _pestanas = typeof pestanas !== 'undefined' && Array.isArray(pestanas) ? pestanas : ['dia', 'noche', 'todoturno', 'nn'];
+  const _refrescoAhoraMs = typeof refrescoAhoraMs !== 'undefined' && Number(refrescoAhoraMs) > 0 ? Number(refrescoAhoraMs) : 10000;
+  // La rejilla pierde las columnas que no se pintan (ver .dsin-km y .dsin-aceptados).
+  const _claseCols = [_columnas.km ? '' : 'dsin-km', _columnas.aceptados ? '' : 'dsin-aceptados'].filter(Boolean).join(' ');
+-%>
+<%- include('partials/control-nav', {
+  sub: 'directo',
+  navBase: typeof base !== 'undefined' ? base : undefined,
+  navSolo: typeof pestanasNav !== 'undefined' ? pestanasNav : undefined,
+}) %>
 <%- include('partials/historial-llamadas') %>
 
 <div class="max-w-[1400px] mx-auto">
@@ -6,7 +29,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
     <div>
       <h1 class="text-2xl font-bold text-telecab-text flex items-center gap-2">
-        <i class="fa-solid fa-satellite-dish text-telecab-gold"></i> En directo
+        <i class="fa-solid fa-satellite-dish text-telecab-gold"></i> En directo<% if (_sedeNombre) { %> · <%= _sedeNombre %><% } %>
       </h1>
       <p class="text-sm text-telecab-muted mt-1">
         El plan del cuadrante contra lo que rueda ahora mismo, por turno. En
@@ -57,7 +80,7 @@
     <span id="d-cuenta" class="text-xs text-telecab-muted ml-auto"></span>
   </div>
 
-  <div class="rounded-2xl border border-telecab-border bg-telecab-card overflow-hidden">
+  <div class="rounded-2xl border border-telecab-border bg-telecab-card overflow-hidden<%= _claseCols ? ' ' + _claseCols : '' %>">
     <!-- Cabecera de columnas: sin ella hay que adivinar qué es cada número. -->
     <div id="d-cabecera" class="hidden dcab-grid px-0 py-2 border-b border-telecab-border
       bg-telecab-dark/60 text-[10px] uppercase tracking-wide text-telecab-muted">
@@ -67,9 +90,13 @@
       <span>Estado</span>
       <span class="dopc text-right">Desde</span>
       <span class="text-right" title="Horas efectivas: viaje + espera">Efectivas</span>
+      <%_ if (_columnas.km) { _%>
       <span class="dopc text-right" title="Km rodados trabajando">Km</span>
       <span class="dopc text-right" title="Km rodados fuera de BOLT (descanso o desconectado)">Km fuera</span>
+      <%_ } _%>
+      <%_ if (_columnas.aceptados) { _%>
       <span class="dopc text-right" title="Viajes aceptados sobre los que le ha ofrecido BOLT en su turno (día de 00:00 a 24:00, noche de 12:00 a 12:00)">Aceptados</span>
+      <%_ } _%>
       <span class="text-right">Avisos</span>
       <span></span>
     </div>
@@ -107,6 +134,21 @@
     column-gap: 0.75rem;
     padding-right: 1rem;
   }
+  /* SIN KM O SIN ACEPTADOS (Barcelona, 21/12/2026): la misma rejilla sin esas
+     columnas, para que cada dato siga bajo su cabecera. La clase la pone la vista
+     en el contenedor; en Madrid no va ninguna y la rejilla es la de arriba. */
+  .dsin-km .dcab-grid {
+    grid-template-columns: 3px minmax(9rem, 1.6fr) minmax(7rem, 1fr) 7.5rem 4.5rem 4.5rem
+      4.5rem minmax(7rem, 9rem) 1.5rem;
+  }
+  .dsin-aceptados .dcab-grid {
+    grid-template-columns: 3px minmax(9rem, 1.6fr) minmax(7rem, 1fr) 7.5rem 4.5rem 4.5rem
+      5rem 5rem minmax(7rem, 9rem) 1.5rem;
+  }
+  .dsin-km.dsin-aceptados .dcab-grid {
+    grid-template-columns: 3px minmax(9rem, 1.6fr) minmax(7rem, 1fr) 7.5rem 4.5rem 4.5rem
+      minmax(7rem, 9rem) 1.5rem;
+  }
   .dcab-grid > span:first-child { padding: 0; }
   /* La barra de color ocupa el alto entero de la fila, no solo el del texto. */
   .dfila .dbarra { align-self: stretch; border-radius: 0 2px 2px 0; }
@@ -140,7 +182,10 @@
   /* En pantallas estrechas se apilan las tres cosas que de verdad importan y el
      resto se esconde: llamar por teléfono desde el móvil sigue funcionando. */
   @media (max-width: 900px) {
-    .dcab-grid {
+    /* Las columnas que quitan .dsin-km y .dsin-aceptados ya se esconden aquí:
+       en estrecho la rejilla es la misma con ellas o sin ellas. */
+    .dcab-grid,
+    .dsin-km .dcab-grid, .dsin-aceptados .dcab-grid, .dsin-km.dsin-aceptados .dcab-grid {
       grid-template-columns: 3px minmax(7rem, 1fr) 6.75rem 4rem 3.25rem 1.5rem;
     }
     .dcab-grid > .dopc { display: none; }
@@ -155,5 +200,11 @@
   casuisticasMenosJ: typeof casuisticasMenosJ !== 'undefined' ? casuisticasMenosJ : [],
   motivosNoSale: typeof motivosNoSale !== 'undefined' ? motivosNoSale : [],
   canalesSlack: typeof canalesSlack !== 'undefined' ? canalesSlack : [],
+  base: _base,
+  sedeNombre: _sedeNombre,
+  puede: _puede,
+  columnas: _columnas,
+  pestanas: _pestanas,
+  refrescoAhoraMs: _refrescoAhoraMs,
 }) %></script>
 <script src="<%= est('/assets/js/vistas/Control/controlDirecto.js') %>"></script>

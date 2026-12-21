@@ -4,6 +4,18 @@
 
 (function () {
   const DEL_SERVIDOR = Casa.datos();
+  // UNA PANTALLA PARA LAS DOS SEDES (21/12/2026). Barcelona usa esta misma
+  // pantalla colgada de /barcelona/control, como Visibilidad: las direcciones
+  // salen de su `base` y lo que allí no existe (J, −J, Slack, km, trazos de
+  // Mapon, avisos del coche) se apaga con `puede` y `columnas`. Madrid no manda
+  // nada de eso y los valores por defecto son los de siempre.
+  const BASE = DEL_SERVIDOR.base || '/control';
+  const PUEDE = Object.assign({ j: true, menosJ: true, slack: true, trazos: true, incidencias: true, historico: true, campanas: true }, DEL_SERVIDOR.puede || {});
+  // LO QUE PROMETEN LOS TEXTOS (21/12/2026). En Barcelona lo apuntado no sale
+  // en el Histórico ni en el call center, y no hay campañas: los diálogos no
+  // pueden decir lo contrario. En Madrid, los textos de siempre.
+  const TXT_NO_SALE = 'Le quita la alerta de «No llegará»' + (PUEDE.campanas ? ' y las campañas dejan de llamarle' : '') + '.';
+  const COLS = Object.assign({ km: true, aceptados: true }, DEL_SERVIDOR.columnas || {});
   const $ = s => document.querySelector(s);
   const esc = Casa.esc;
   const hora = t => t ? new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
@@ -47,14 +59,20 @@
   const abiertos = new Set();            // filas desplegadas (se conservan al refrescar)
 
   // Turno activo. Arranca en el que corre AHORA: día 05–17, noche el resto.
-  const TURNOS = [
+  const TODOS_LOS_TURNOS = [
     { id: 'dia',        etq: 'Día',       icono: 'fa-sun' },
     { id: 'noche',      etq: 'Noche',     icono: 'fa-moon' },
     { id: 'todoturno',  etq: 'TodoTurno', icono: 'fa-clock-rotate-left' },
     { id: 'nn',         etq: 'NN',        icono: 'fa-user-clock' },
   ];
+  // Solo las pestañas que manda el servidor (Barcelona no tiene TodoTurno). Si
+  // la del turno que corre no está, se arranca en la primera de la lista.
+  const PESTANAS = Array.isArray(DEL_SERVIDOR.pestanas) ? DEL_SERVIDOR.pestanas : null;
+  const PEDIDOS = PESTANAS ? TODOS_LOS_TURNOS.filter(t => PESTANAS.includes(t.id)) : [];
+  const TURNOS = PEDIDOS.length ? PEDIDOS : TODOS_LOS_TURNOS;
   const horaAhora = new Date().getHours();
   let turnoActivo = (horaAhora >= 5 && horaAhora < 17) ? 'dia' : 'noche';
+  if (!TURNOS.some(t => t.id === turnoActivo)) turnoActivo = TURNOS[0].id;
   let soloNoSalieron = false;   // filtro: solo los que NO han salido (a llamar)
   let soloNoTerminara = false;  // filtro: solo «No terminará la jornada» (06/10/2026)
   // Conectado (o en descanso) y no le da el tiempo: el aviso lo marca el servidor
@@ -199,8 +217,24 @@
     return t;
   }
 
+  // EL PROMEDIO SIN LETRA (Barcelona, 21/12/2026): allí no hay calificación,
+  // solo el promedio de horas del mes (barcelona.horas.promedios). Lo marca el
+  // servidor con `sinLetra`; Madrid no lo manda y su chip no cambia.
+  function chipPromedio(r) {
+    const n = v => String(v == null ? '—' : v).replace('.', ',');
+    const de = 'Promedio de horas' + (r.etiqueta ? ' de ' + r.etiqueta : '') + (r.mesAnterior ? ' (mes cerrado)' : '');
+    if (r.horas == null) {
+      return '<span class="shrink-0 px-1.5 py-0 rounded text-[10px] font-bold leading-[1.4] ' + REND_TONO.N +
+        '" title="' + esc(de + ': sin calcular · ' + (r.ne || 'datos insuficientes')) + '">N/E</span>';
+    }
+    return '<span class="shrink-0 px-1.5 py-0 rounded text-[10px] font-bold leading-[1.4] bg-telecab-border/40 text-telecab-text" ' +
+      'title="' + esc(de + ': ' + n(r.horas) + ' h/día · ' + n(r.total) + ' h en ' + r.salio + ' día(s) que salió' +
+        (r.ausencias ? ' y ' + r.ausencias + ' ausencia(s) a 0 h' : '')) + '">' + n(r.horas) + ' h</span>';
+  }
+
   function chipRend(r) {
     if (!r) return '';
+    if (r.sinLetra) return chipPromedio(r);
     // Recién incorporado: no se promedia hasta el cuarto día.
     if (r.nuevo) return '<span class="shrink-0 px-1.5 py-0 rounded text-[10px] font-bold leading-[1.4] ' +
       REND_TONO.N + '" title="' + esc('Sin calificar: ' + (r.motivo || 'datos insuficientes')) + '">N/E</span>';
@@ -242,6 +276,12 @@
   // preguntarle sobre que no llega a la jornada.
   const ALERTAS_DE_HORAS = ['no_llego', 'no_llegara', 'se_fue_pronto'];
   function alertasSinRespuesta(f) {
+    // Una fila «Sin ficha» (21/12/2026, Barcelona) no puede tener respuesta: la
+    // llamada se apunta a una ficha. Latiría todo el día sin que el controlador
+    // pudiera hacer nada, así que se queda en rojo quieto y fuera de «sin
+    // atender»; su chip ya dice que hay que enlazar la cuenta. Madrid nunca
+    // manda sinFicha: sus filas sin conductorId siguen como siempre.
+    if (f.sinFicha) return [];
     if (!f.conductorId) return alertaDe(f);
     const k = String(f.conductorId);
     const dichas = ((DATOS.llamadas || {})[k] || {}).alertas || {};
@@ -313,9 +353,13 @@
   }
   const n1 = v => String(Math.round(Number(v) * 10) / 10).replace('.', ',');
 
+  // Los avisos del COCHE (Mapon). Donde no hay (Barcelona, 21/12/2026) no se
+  // pintan, ni se cuentan, ni se ofrecen al apuntar la llamada.
+  const incDe = f => (PUEDE.incidencias ? (f.incidencias || []) : []);
+
   function avisosHTML(f) {
     const av = f.avisos || [];
-    const nInc = (f.incidencias || []).length;
+    const nInc = incDe(f).length;
     // «No saldrá» va el primero: es la respuesta, y por eso ya no hay «No llegará».
     const ns = f.noSale ? chipNoSale(f.noSale) : '';
     if (!av.length && !nInc) return ns
@@ -427,7 +471,9 @@
         '<span class="dopc text-right text-xs text-telecab-muted tabular-nums" ' +
           'title="Primera conexión de su turno">' + (a.primera ? hora(a.primera) : '<span class="text-telecab-border">—</span>') + '</span>' +
         horasHTML(f) +
-        '<span class="dopc text-right text-xs tabular-nums" title="Km rodados trabajando">' +
+        // Sin km (Barcelona, 21/12/2026) estas dos celdas no van y la rejilla
+        // tiene dos columnas menos (.dsin-km en la vista).
+        (COLS.km ? '<span class="dopc text-right text-xs tabular-nums" title="Km rodados trabajando">' +
           cifra(a.km, ' km', 'text-emerald-500') + marcaGps(a) + '</span>' +
         // Km con el coche rodando FUERA de BOLT (descanso o desconectado). No son
         // trabajo y son justo lo que hay que preguntar.
@@ -442,8 +488,8 @@
           (f.kmFranja ? '<span class="block text-[10px] leading-tight ' +
             (f.kmFranja.km >= 20 ? 'text-red-500 font-semibold' : 'text-telecab-muted') + '">' +
             n1(f.kmFranja.km) + ' desde las ' + String(f.kmFranja.franja.ini).padStart(2, '0') + 'h</span>' : '') +
-          '</span>' +
-        '<span class="dopc text-right">' + aceptacionHTML(f.rechazos) + '</span>' +
+          '</span>' : '') +
+        (COLS.aceptados ? '<span class="dopc text-right">' + aceptacionHTML(f.rechazos) + '</span>' : '') +
         '<span class="text-right">' + avisosHTML(f) + '</span>' +
         '<span class="text-right"><i class="fa-solid fa-chevron-down dchev text-telecab-muted text-xs transition-transform"></i></span>' +
       '</div>' +
@@ -722,19 +768,23 @@
               ' · ' + esc(f.slack.hora || '') + (f.slack.quien ? ' · por ' + esc(f.slack.quien) : '') + '</div>' : '') +
         '</div>'
       : '';
-    const acciones = f.conductorId
+    // Una cuenta de BOLT sin ficha (Barcelona, 21/12/2026) no tiene a quién
+    // apuntarle nada: en vez de los botones, el chip que lo explica.
+    const acciones = f.sinFicha
+      ? '<div class="flex flex-wrap items-center gap-2 mb-3">' + chipSinFicha() + '</div>'
+      : f.conductorId
       ? marcasHTML + '<div class="flex flex-wrap items-center gap-2 mb-3">' +
           '<button data-tellog="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-telecab-gold hover:text-telecab-gold">' +
             '<i class="fa-solid fa-phone-flip mr-1"></i> He llamado</button>' +
-          '<button data-justdir="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-sky-500 hover:text-sky-500">' +
-            '<i class="fa-solid fa-file-circle-check mr-1"></i> Justificar horas</button>' +
+          (PUEDE.j ? '<button data-justdir="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-sky-500 hover:text-sky-500">' +
+            '<i class="fa-solid fa-file-circle-check mr-1"></i> Justificar horas</button>' : '') +
           (f.noSale && f.noSale.automatica ? '' :
           '<button data-nosale="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-telecab-gold hover:text-telecab-gold">' +
             '<i class="fa-solid fa-ban mr-1"></i> ' + (f.noSale ? 'Cambiar «No saldrá»' : 'No saldrá') + '</button>') +
-          '<button data-slack="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-telecab-gold hover:text-telecab-gold">' +
+          (PUEDE.slack ? '<button data-slack="' + esc(f.clave) + '" class="px-2.5 py-1 rounded-lg border border-telecab-border text-xs text-telecab-text hover:border-telecab-gold hover:text-telecab-gold">' +
             '<i class="fa-brands fa-slack mr-1"></i> ' + (f.slack
               ? 'Traza en ' + ((f.slack.canales || []).length === 1 ? esc(canalesTexto(f.slack)) : (f.slack.canales || []).length + ' canales')
-              : 'Traza por Slack') + '</button>' +
+              : 'Traza por Slack') + '</button>' : '') +
           // Arriba se ve lo de HOY. Esto abre todo lo demás, y se abre en una
           // ventana encima a propósito: la ficha del directo se mira para
           // decidir en dos segundos si hay que llamar, y meterle aquí dentro
@@ -746,17 +796,19 @@
     const inc = (f.incidencias || []).length
       ? '<div class="space-y-2">' + f.incidencias.map(incidenciaHTML).join('') + '</div>'
       : '<p class="text-sm text-telecab-muted">Sin avisos del coche.</p>';
+    // Los avisos del coche y los trazos salen de Mapon: donde no se ingiere
+    // (Barcelona, 21/12/2026) no se pinta ni el hueco.
     return '<div class="ddet hidden px-4 pb-3">' +
       '<div class="rounded-xl border border-telecab-border bg-telecab-dark/40 p-3 space-y-3 text-sm">' +
         avisoF + acept + jor + traza + acciones +
-        '<div><div class="text-[11px] uppercase tracking-wide text-telecab-muted mb-1">Avisos del coche</div>' + inc + '</div>' +
-        '<div><div class="text-[11px] uppercase tracking-wide text-telecab-muted">Trazos · últimas 24 h · ' +
+        (PUEDE.incidencias ? '<div><div class="text-[11px] uppercase tracking-wide text-telecab-muted mb-1">Avisos del coche</div>' + inc + '</div>' : '') +
+        (PUEDE.trazos ? '<div><div class="text-[11px] uppercase tracking-wide text-telecab-muted">Trazos · últimas 24 h · ' +
           esc(f.conductor) + '</div>' +
           // Se dice una vez aquí y no en cada línea: un trayecto entra cuando el
           // coche PARA, así que lo que está rodando ahora todavía marca 0 km.
           '<div class="text-[10px] text-telecab-muted/70 mb-1">Los km de cada trazo salen de los trayectos de Mapon, ' +
           'repartidos por tiempo. Un trayecto suma cuando el coche para: lo que se está rodando ahora aún marca 0.</div>' +
-          '<div class="dtrazos text-telecab-muted">Cargando trazos…</div></div>' +
+          '<div class="dtrazos text-telecab-muted">Cargando trazos…</div></div>' : '') +
       '</div></div>';
   }
 
@@ -795,11 +847,13 @@
         (s.primera ? hora(s.primera) : '<span class="text-telecab-border">—</span>') + '</span>' +
       '<span class="text-right text-xs tabular-nums" title="Horas efectivas: viaje + espera. El descanso no cuenta.">' +
         cifra(horas(s.minutos), ' h', 'text-telecab-text font-medium') + '</span>' +
-      '<span class="dopc text-right text-xs tabular-nums" title="Km en BOLT">' + cifra(s.enBolt, ' km', 'text-emerald-500') + marcaGps(s) + '</span>' +
-      '<span class="dopc text-right text-xs tabular-nums" title="Km desconectado">' + cifra(s.desconectado, ' km', 'text-amber-500') + '</span>' +
+      // Las mismas columnas que la cabecera: sin km o sin aceptados (Barcelona,
+      // 21/12/2026) no van, igual que en las filas del plan.
+      (COLS.km ? '<span class="dopc text-right text-xs tabular-nums" title="Km en BOLT">' + cifra(s.enBolt, ' km', 'text-emerald-500') + marcaGps(s) + '</span>' +
+      '<span class="dopc text-right text-xs tabular-nums" title="Km desconectado">' + cifra(s.desconectado, ' km', 'text-amber-500') + '</span>' : '') +
       // La columna de aceptados, que faltaba: sin ella la fila tenía diez celdas
       // para una rejilla de once y se descuadraba entera.
-      '<span class="dopc text-right">' + aceptacionHTML(s.rechazos) + '</span>' +
+      (COLS.aceptados ? '<span class="dopc text-right">' + aceptacionHTML(s.rechazos) + '</span>' : '') +
       '<span class="text-right">' + avisosHTML(s) + '</span>' +
       '<span class="text-right"><i class="fa-solid fa-chevron-down dchev text-telecab-muted text-xs transition-transform"></i></span>' +
       '</div>' +
@@ -809,6 +863,7 @@
 
   // ── Trazos de un coche, bajo demanda (una vez por apertura) ──────────────────
   async function cargarTrazos(fila) {
+    if (!PUEDE.trazos) return;   // sin Mapon no hay trazos que pedir (21/12/2026)
     const caja = fila.querySelector('.dtrazos');
     if (!caja || caja.dataset.cargado) return;
     caja.dataset.cargado = '1';
@@ -989,7 +1044,16 @@
   // llamada—, en el Histórico ("Llamadas de seguimiento") y en el call center.
   // La J justifica la jornada EN CURSO: horas que se justifican + motivo, con el
   // usuario que lo hizo; la carta pasa a enseñar "J · X h · quién".
+  // UNA CUENTA DE BOLT SIN FICHA (Barcelona, 21/12/2026). La llamada y el «No
+  // saldrá» se apuntan a una ficha, así que sin ella no se ofrecen: se dice por
+  // qué y dónde se arregla. Madrid nunca manda `sinFicha`.
+  const chipSinFicha = () =>
+    '<span class="shrink-0 px-1.5 py-0.5 rounded-md text-[11px] leading-none bg-telecab-border/40 text-telecab-muted" ' +
+      'title="' + esc('Su cuenta de BOLT no está enlazada a una ficha. Enlázala en la Plantilla para poder apuntarle la llamada o el «No saldrá».') + '">' +
+      'Sin ficha</span>';
+
   function accionesConductor(f) {
+    if (f.sinFicha) return chipSinFicha();
     if (!f.conductorId) return '';
     const ll = (DATOS.llamadas || {})[String(f.conductorId)];
     const j = (DATOS.justificados || {})[String(f.conductorId)];
@@ -1002,12 +1066,12 @@
         ? esc(ll.n + ' llamada(s) esta jornada · última ' + hora(ll.ultima.at) +
               (ll.ultima.quien ? ' · ' + ll.ultima.quien : '') +
               (ll.ultima.resultado ? ' · ' + ll.ultima.resultado : '') + '. Pulsa para apuntar otra.')
-        : 'Apuntar que le has llamado: queda la traza (quién y cuándo) para el reporte y el call center') + '" ' +
+        : 'Apuntar que le has llamado: queda la traza (quién y cuándo)' + (PUEDE.historico ? ' para el reporte y el call center' : '')) + '" ' +
       'class="px-1.5 py-0.5 rounded-md border text-[11px] leading-none ' + (ll
         ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
         : 'border-telecab-border text-telecab-muted hover:border-telecab-gold hover:text-telecab-gold') + '">' +
       '<i class="fa-solid fa-phone-flip" aria-hidden="true"></i>' + (ll ? ' ' + ll.n : '') + '</button>';
-    const btnJ = j
+    const btnJ = !PUEDE.j ? '' : j
       ? '<span title="' + esc('Justificado por ' + (j.quien || 'alguien') +
             (j.horas != null ? ' · justifica ' + j.horas + ' h' : '') + (j.obs ? ' · ' + j.obs : '')) + '" ' +
           'class="px-1.5 py-0.5 rounded-md text-[11px] leading-none font-semibold bg-sky-500/15 text-sky-500">J' +
@@ -1023,14 +1087,14 @@
         ? ns.etiqueta + ': ' + ns.comentario + '. Se cambia en Plantilla, no aquí.'
         : ns
         ? 'No saldrá · ' + ns.etiqueta + ': «' + ns.comentario + '» — ' + (ns.quien || '—') + ', ' + (ns.hora || '') + '. Pulsa para cambiarlo o quitarlo.'
-        : 'No saldrá: apunta por qué (motivo y comentario). Le quita la alerta de «No llegará» y las campañas dejan de llamarle.') + '" ' +
+        : 'No saldrá: apunta por qué (motivo y comentario). ' + TXT_NO_SALE) + '" ' +
       'class="px-1.5 py-0.5 rounded-md border text-[11px] leading-none ' + (ns
         ? 'border-telecab-border bg-telecab-border/50 text-telecab-text'
         : 'border-telecab-border text-telecab-muted hover:border-telecab-gold hover:text-telecab-gold') + '">' +
       '<i class="fa-solid fa-ban" aria-hidden="true"></i></button>';
     // «TRAZA POR SLACK»: el check. Verde con su canal al pasar el ratón.
     const sl = f.slack;
-    const btnSlack = '<button data-slack="' + esc(f.clave) + '" aria-label="' + esc('Traza por Slack: ' + quien + (sl ? ' (hecha)' : '')) + '" ' +
+    const btnSlack = !PUEDE.slack ? '' : '<button data-slack="' + esc(f.clave) + '" aria-label="' + esc('Traza por Slack: ' + quien + (sl ? ' (hecha)' : '')) + '" ' +
       'title="' + esc(sl
         ? 'Traza por Slack en ' + canalesTexto(sl) + ' — ' + (sl.quien || '—') + ', ' + (sl.hora || '') + '. Pulsa para cambiar los canales o quitarla.'
         : 'Traza por Slack: marca en qué canal de la empresa quedó constancia') + '" ' +
@@ -1039,7 +1103,7 @@
         : 'border-telecab-border text-telecab-muted hover:border-telecab-gold hover:text-telecab-gold') + '">' +
       '<i class="fa-brands fa-slack" aria-hidden="true"></i>' + (sl ? ' <i class="fa-solid fa-check" aria-hidden="true"></i>' : '') + '</button>';
     // LA −J (db/227): constancia de un perjuicio a la empresa. Solo con ficha.
-    const btnMenos = f.conductorId
+    const btnMenos = f.conductorId && PUEDE.menosJ
       ? '<button data-menosj="' + esc(f.clave) + '" aria-label="' + esc('−J: perjuicio de ' + quien) + '" ' +
           'title="Poner una −J: perjuicio a la empresa (por ejemplo, no le dio el coche a tiempo a un compañero). ' +
           'No toca horas ni nómina; queda pendiente de aprobar en Justificantes." ' +
@@ -1129,7 +1193,7 @@
       });
       if (!que) return;
       if (que === 'quitar') {
-        await postMarca('/control/api/no-saldra/quitar',
+        await postMarca(BASE + '/api/no-saldra/quitar',
           { conductorId: f.conductorId, dia: DATOS && DATOS.dia }, 'No se pudo quitar «No saldrá»');
         return;
       }
@@ -1142,13 +1206,13 @@
         { id: 'comentario', etiqueta: 'Comentario', tipo: 'texto-largo', obligatorio: true, valor: v.comentario || '',
           marcador: 'p. ej. tiene cita en el médico y trae el justificante mañana' },
       ], { textoBoton: ya ? 'Guardar el cambio' : 'Apuntar «No saldrá»',
-           nota: 'Le quita la alerta de «No llegará» y las campañas dejan de llamarle. Queda tu usuario.' });
+           nota: TXT_NO_SALE + ' Queda tu usuario.' });
       if (!v) return;
       if (String(v.comentario || '').trim().length >= 5) break;
       await Dialogo.aviso({ titulo: 'El comentario se queda corto',
         texto: 'Cuéntalo en una frase (cinco letras como mínimo): es lo que leerá el siguiente controlador.', tono: 'aviso' });
     }
-    await postMarca('/control/api/no-saldra', {
+    await postMarca(BASE + '/api/no-saldra', {
       conductorId: f.conductorId, dia: DATOS && DATOS.dia, turno: f.turno,
       motivo: v.motivo, comentario: v.comentario,
       matricula: (((f.actividad || {}).matriculas || [])[0]) || (f.matriculas || [])[0] || '',
@@ -1170,7 +1234,7 @@
       });
       if (!que) return;
       if (que === 'quitar') {
-        await postMarca('/control/api/traza-slack/quitar',
+        await postMarca(BASE + '/api/traza-slack/quitar',
           { conductorId: f.conductorId, dia: DATOS && DATOS.dia }, 'No se pudo quitar la traza');
         return;
       }
@@ -1185,7 +1249,7 @@
         opciones: CANALES_SLACK.map(c => ({ valor: c, texto: '#' + c })) },
     ], { textoBoton: 'Marcar', nota: 'Solo deja la marca de que quedó constancia en esos canales: el ERP no escribe en Slack.' });
     if (!v) return;
-    await postMarca('/control/api/traza-slack',
+    await postMarca(BASE + '/api/traza-slack',
       { conductorId: f.conductorId, dia: DATOS && DATOS.dia, canales: v.canales }, 'No se pudo marcar la traza');
   }
 
@@ -1200,7 +1264,7 @@
     const out = (f.avisos || []).map(a => ({
       codigo: a.codigo, etiqueta: a.etq, detalle: a.detalle || '', tono: a.tono,
     }));
-    (f.incidencias || []).forEach(i => {
+    incDe(f).forEach(i => {
       if (out.some(x => x.codigo === i.codigo)) return;
       out.push({ codigo: i.codigo, etiqueta: i.etiqueta || i.codigo, detalle: i.detalle || '', tono: 'error' });
     });
@@ -1255,7 +1319,7 @@
 
     const v = await Dialogo.formulario('He llamado a ' + f.conductor, campos, {
       textoBoton: 'Apuntar la llamada', ancho: 'max-w-lg',
-      nota: 'Queda la traza (tú, la hora y el resultado) en la carta, en el Histórico y en el call center.',
+      nota: 'Queda la traza (tú, la hora y el resultado) en la carta' + (PUEDE.historico ? ', en el Histórico y en el call center.' : '.'),
     });
     if (!v) return;
     const contestadasAhora = v.alertas || [];
@@ -1266,7 +1330,7 @@
     const resultado = v.caso ? v.caso.texto
       : contestadasAhora.map(a => a.etiqueta).join(' · ').slice(0, 60);
     try {
-      const r = await fetch('/control/api/llamada', {
+      const r = await fetch(BASE + '/api/llamada', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           conductorId: f.conductorId, conductor: f.conductor, telefono: f.telefono,
@@ -1323,7 +1387,7 @@
     // Las horas ya vienen en decimal y validadas por el campo de horas y minutos.
     const h = v.horas || '';
     try {
-      const r = await fetch('/control/api/justificar-directo', {
+      const r = await fetch(BASE + '/api/justificar-directo', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conductorId: f.conductorId, horas: h, observacion: v.obs, tipo: v.tipo, km: v.km || '',
           matricula: (((f.actividad || {}).matriculas || [])[0]) || (f.matriculas || [])[0] || '', dia: DATOS && DATOS.dia }) });
@@ -1353,13 +1417,13 @@
   async function ponerMenosJ(f, extra) {
     if (!personasMenosJ) {
       try {
-        const r = await fetch('/control/api/menos-j/personas').then(x => x.json());
+        const r = await fetch(BASE + '/api/menos-j/personas').then(x => x.json());
         if (r.status !== 'ok') throw new Error(r.msg);
         personasMenosJ = r.personas || [];
       } catch (e) { return Dialogo.aviso({ titulo: 'No se pudo cargar la plantilla', texto: e.message, tono: 'error' }); }
     }
     const r = await MenosJ.poner(Object.assign({
-      url: '/control/api/menos-j', dia: DATOS && DATOS.dia,
+      url: BASE + '/api/menos-j', dia: DATOS && DATOS.dia,
       conductor: f ? { id: f.conductorId, nombre: f.conductor } : null,
       personas: personasMenosJ, casuisticas: CASUISTICAS_MENOS_J,
     }, extra || {}));
@@ -1385,8 +1449,8 @@
     $('#d-lista').querySelectorAll('[data-slack]').forEach(b =>
       b.addEventListener('click', () => { const f = filaPorClave(b.dataset.slack); if (f) trazaSlack(f); }));
     $('#d-lista').querySelectorAll('[data-histllam]').forEach(b =>
-      b.addEventListener('click', () => HistorialLlamadas.abrir(b.dataset.histllam)));
-    GestionIncidencia.enganchar($('#d-lista'),
+      b.addEventListener('click', () => HistorialLlamadas.abrir(b.dataset.histllam, BASE)));
+    if (PUEDE.incidencias) GestionIncidencia.enganchar($('#d-lista'),
       id => {
         for (const t of ['dia', 'noche', 'todoturno']) {
           for (const f of ((DATOS.porTurno || {})[t] || [])) {
@@ -1412,7 +1476,8 @@
 
   function pintarSinDuenio() {
     const caja = $('#d-sinduenio');
-    const lista = DATOS.sinDuenio || [];
+    // Sin km no hay coches que ruedan sin dueño que contar (21/12/2026).
+    const lista = COLS.km ? (DATOS.sinDuenio || []) : [];
     if (!lista.length) { caja.classList.add('hidden'); caja.innerHTML = ''; return; }
     const totalKm = lista.reduce((s, x) => s + x.kmSinDuenio, 0);
     caja.classList.remove('hidden');
@@ -1456,7 +1521,7 @@
   async function cargar() {
     const mio = ++seq;
     try {
-      const d = await (await fetch('/control/api/directo')).json();
+      const d = await (await fetch(BASE + '/api/directo')).json();
       // Si mientras tanto se pidió otra carga, esta ya es vieja: no pisa a la nueva.
       if (mio !== seq) return;
       if (d.status !== 'ok') throw new Error(d.msg || 'No se pudo cargar');
@@ -1482,23 +1547,45 @@
       pintarTabs();
       pintarResumen();
       pintar();
-      $('#d-actualizado').innerHTML = 'Flota hoy <b class="text-telecab-text tabular-nums">' +
-        ((d.resumen && d.resumen.kmHoy) || 0) + ' km</b> · ' +
+      // Sin km ni avisos del coche (Barcelona, 21/12/2026) esos dos trozos no
+      // van. Y si el servidor dice de cuándo es el dato de BOLT, se dice eso en
+      // vez de la hora de la carga: allí BOLT entra cada 10 minutos y la hora a
+      // la que se pidió no dice lo viejo que es lo que se ve.
+      $('#d-actualizado').innerHTML = (COLS.km ? 'Flota hoy <b class="text-telecab-text tabular-nums">' +
+        ((d.resumen && d.resumen.kmHoy) || 0) + ' km</b> · ' : '') +
         '<b class="text-telecab-text tabular-nums">' + ((d.resumen && d.resumen.personasSalieron) || 0) + '</b> personas salieron · ' +
         ((d.resumen && d.resumen.conectados) || 0) + ' conectados · ' +
-        '<span class="' + ((d.resumen && d.resumen.alertas) ? 'text-red-500' : '') + '">' +
+        (PUEDE.incidencias ? '<span class="' + ((d.resumen && d.resumen.alertas) ? 'text-red-500' : '') + '">' +
           ((d.resumen && d.resumen.alertas) || 0) + ' avisos' +
           // Los que no caen en ninguna fila (coche sin plaza y sin conductor): se dicen.
           ((d.resumen && d.resumen.alertasSinDueno) ? ' <span class="text-telecab-muted" title="Avisos de coches sin plaza en el cuadrante y sin conductor conocido: no hay a quién dárselos">(' +
-            d.resumen.alertasSinDueno + ' sin dueño)</span>' : '') + '</span> · ' +
-        new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+            d.resumen.alertasSinDueno + ' sin dueño)</span>' : '') + '</span> · ' : '') +
+        (d.datosDe && d.datosDe.at
+          ? '<span class="' + (Number(d.datosDe.minutos) > 20 ? 'text-amber-500 font-medium' : '') + '">' +
+            'Datos de BOLT ' + cuandoDatos(d.datosDe) + '</span>'
+          : new Date().toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
     } catch (e) {
       if (mio !== seq) return;
       $('#d-lista').innerHTML = '<p class="px-4 py-10 text-center text-sm text-red-500">' + esc(e.message) + '</p>';
     }
   }
 
-  GestionIncidencia.cargar();
+  // DE CUÁNDO SON LOS DATOS (21/12/2026). «de las 13:48 · hace 6 min» mientras
+  // sea de hoy y reciente; con más de 3 h, en horas, y si no es de hoy, con el
+  // día: «hace 14600 min» no se lee, y «de las 11:42» de otro día engaña.
+  function cuandoDatos(dd) {
+    const min = Number(dd.minutos) || 0;
+    const t = new Date(dd.at);
+    const deHoy = t.toDateString() === new Date().toDateString();
+    const de = deHoy ? 'de las ' + hora(dd.at)
+      : 'del ' + t.toLocaleDateString('es-ES', { day: '2-digit', month: '2-digit' }) + ' a las ' + hora(dd.at);
+    const hace = min <= 180 ? min + ' min'
+      : min < 48 * 60 ? Math.round(min / 60) + ' h'
+      : Math.round(min / 1440) + ' días';
+    return de + ' · hace ' + hace;
+  }
+
+  if (PUEDE.incidencias) GestionIncidencia.cargar();
   cargar();
   $('#d-filtro').addEventListener('input', pintar);
   $('#d-refrescar').addEventListener('click', cargar);
@@ -1558,7 +1645,7 @@
     pidiendoAhora = true;
     const mio = seq;
     try {
-      const r = await (await fetch('/control/api/directo/ahora')).json();
+      const r = await (await fetch(BASE + '/api/directo/ahora')).json();
       // Si mientras tanto ha empezado una carga entera, esta ya no aplica.
       if (r.status !== 'ok' || mio !== seq) return;
       if (aplicarAhora(r.conductores || {})) {
@@ -1571,5 +1658,7 @@
     } catch (_) { /* el siguiente lo vuelve a intentar */ }
     finally { pidiendoAhora = false; }
   }
-  setInterval(refrescarAhora, 10000);
+  // El ritmo lo dice el servidor: en Barcelona BOLT entra cada 10 min y pedirlo
+  // cada 10 s no traería nada nuevo (21/12/2026).
+  setInterval(refrescarAhora, Number(DEL_SERVIDOR.refrescoAhoraMs) || 10000);
 })();

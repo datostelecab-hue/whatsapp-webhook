@@ -6,7 +6,7 @@
   // que no era hoy. El Historico es ahora de Control y cuenta lo que de verdad
   // pasa: quien no salio, a quien se llamo y que dijo.
   const _sub = typeof sub !== 'undefined' ? sub : 'directo';
-  const _pills = [
+  let _pills = [
     { id: 'directo',   href: '/control',            texto: 'En directo',   icono: 'fa-satellite-dish' },
     { id: 'campanas',  href: '/control/campanas',   texto: 'Campañas',     icono: 'fa-phone-volume' },
     { id: 'historico', href: '/control/historico',  texto: 'Histórico',    icono: 'fa-clock-rotate-left' },
@@ -25,6 +25,14 @@
     { id: 'km',        href: '/control/km',          texto: 'KM y traza',   icono: 'fa-route' },
     { id: 'reportes',  href: '/control/reportes',    texto: 'Reportes',     icono: 'fa-chart-pie' },
   ];
+  // EL CONTROL DE OTRA SEDE (21/12/2026). Barcelona cuelga de su propia ruta
+  // (`navBase`, p. ej. /barcelona/control) y solo tiene parte de las pestañas
+  // (`navSolo`, p. ej. ['directo']). Sin ellos, el menú de siempre.
+  const _navBase = typeof navBase !== 'undefined' && navBase ? navBase : '';
+  const _navSolo = typeof navSolo !== 'undefined' && Array.isArray(navSolo) ? navSolo : null;
+  if (_navSolo) _pills = _pills.filter(p => _navSolo.includes(p.id));
+  if (_navBase) _pills = _pills.map(p => (p.href === '/control' || p.href.indexOf('/control/') === 0)
+    ? Object.assign({}, p, { href: _navBase + p.href.slice('/control'.length) }) : p);
 %>
 <div class="px-4 lg:px-6 pt-4 lg:pt-6 max-w-[1600px] mx-auto">
   <div class="flex flex-wrap items-center gap-2">
