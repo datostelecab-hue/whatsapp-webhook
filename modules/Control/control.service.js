@@ -72,6 +72,11 @@ const diaDe = v => iso(v) || llamadas.diaOperativoHoy();
 // devuelven como texto limpio; los límites los pone repo/justificantes.
 const horasLimpias = h => (h == null || h === '') ? '' : String(h).trim().replace(',', '.');
 
+// LA SEDE de lo que se apunta y se lee (db/335, 21/12/2026). Madrid no la pasa
+// y todo sigue siendo suyo; el Control de Barcelona entra por estas mismas
+// funciones con { sede: 'barcelona' }, nunca por los repositorios.
+const sedeDe = o => String((o || {}).sede || '').trim().toLowerCase() || llamadas.SEDE_MADRID;
+
 // ── Lo que hace falta para pintar las pantallas ────────────────────────────
 
 /**
@@ -258,9 +263,11 @@ async function historicoPdf({ dia, turno } = {}) {
  * `origen` dice en qué pasada se etiquetó a cada uno: el cockpit ('control') o
  * la campaña 1, 2 o 3.
  */
-async function apuntarLlamada(b, usuario, usuarioId) {
+async function apuntarLlamada(b, usuario, usuarioId, opciones = {}) {
   const u = usuario || {};
+  const sede = sedeDe(opciones);
   const r = await llamadas.registrar({
+    sede,
     conductorId: b.conductorId, turno: b.turno, resultado: b.resultado, nota: b.nota,
     tipo: b.tipo, alertas: b.alertas, matricula: b.matricula,
     origen: /^campana[123]$/.test(b.origen || '') ? b.origen : 'control',
@@ -270,7 +277,7 @@ async function apuntarLlamada(b, usuario, usuarioId) {
     dia: iso(b.dia) || undefined,
   });
 
-  console.log(`📞 [Control] Llamada apuntada · conductor ${b.conductorId} · ` +
+  console.log(`📞 [Control] Llamada apuntada${sede !== llamadas.SEDE_MADRID ? ' (' + sede + ')' : ''} · conductor ${b.conductorId} · ` +
     `${b.resultado || 'sin resultado'} · ${u.nombre || ''}`);
   return r;
 }
@@ -293,7 +300,8 @@ const valorDe = x => String(x && typeof x === 'object' ? x.valor : (x || '')).tr
  * momento el cockpit no le pone alertas de horas («No llegará») y las campañas
  * no le vuelven a llamar: ya se sabe lo que pasa.
  */
-async function marcarNoSale(b, usuario, usuarioId) {
+async function marcarNoSale(b, usuario, usuarioId, opciones = {}) {
+  const sede = sedeDe(opciones);
   const conductorId = idConductor(b.conductorId);
   const motivo = valorDe(b.motivo);
   if (!marcas.ETQ_MOTIVO[motivo]) throw new Error('Elige por qué no saldrá.');
@@ -305,15 +313,26 @@ async function marcarNoSale(b, usuario, usuarioId) {
     turno: ['dia', 'noche', 'todoturno'].includes(b.turno) ? b.turno : null,
     matricula: String(b.matricula || '').trim().toUpperCase().slice(0, 16) || null,
     usuarioId: (usuario && usuario.id) || usuarioId,
+    sede,
   });
-  console.log(`🚫 [Control] No saldrá · ${dia} · conductor ${conductorId} · ${marcas.ETQ_MOTIVO[motivo]} · ${(usuario || {}).nombre || ''}`);
+  console.log(`🚫 [Control] No saldrá${sede !== llamadas.SEDE_MADRID ? ' (' + sede + ')' : ''} · ${dia} · conductor ${conductorId} · ${marcas.ETQ_MOTIVO[motivo]} · ${(usuario || {}).nombre || ''}`);
   return { dia, motivo, etiqueta: marcas.ETQ_MOTIVO[motivo], ...r };
 }
 
-async function quitarNoSale(b, usuario, usuarioId) {
+async function quitarNoSale(b, usuario, usuarioId, opciones = {}) {
+  const sede = sedeDe(opciones);
   const conductorId = idConductor(b.conductorId);
   const dia = diaDe(b.dia);
-  const n = await marcas.anularNoSale({ conductorId, dia, usuarioId: (usuario && usuario.id) || usuarioId });
+  // Cada sede solo quita el suyo: la misma persona puede tener ficha de Madrid
+  // y cuenta en Barcelona, y ningún Control anula el «No saldrá» que puso el
+  // otro (anularNoSale filtra por la sede). Antes de db/335 otra sede no
+  // puede quitar nada.
+  if (sede !== llamadas.SEDE_MADRID) {
+    if ((await llamadas.modoSede('control_no_sale', sede)) !== 'columna') throw new Error(llamadas.FALTA_DB335);
+    const suyo = (await marcas.delDia(dia, { sede })).noSale.get(String(conductorId));
+    if (!suyo || suyo.automatica) return { dia, quitados: 0 };
+  }
+  const n = await marcas.anularNoSale({ conductorId, dia, usuarioId: (usuario && usuario.id) || usuarioId, sede });
   console.log(`↩️  [Control] Quitado «No saldrá» · ${dia} · conductor ${conductorId} · ${(usuario || {}).nombre || ''}`);
   return { dia, quitados: n };
 }
@@ -366,6 +385,16 @@ async function delConductor(conductorId, dia) {
 
 /** Las llamadas de un rango de días (la lista del Histórico). */
 const listarLlamadas = ({ desde, hasta } = {}) => llamadas.listar({ desde, hasta });
+
+/**
+ * LAS MARCAS Y LAS LLAMADAS DE UNA JORNADA DE UNA SEDE (21/12/2026), para el
+ * Control de Barcelona, que no puede entrar a los repositorios de este módulo.
+ * Sin sede, Madrid: lo mismo que lee el cockpit.
+ *   marcasDelDia   → { noSale: Map(cid → {...}), slack: Map }  (marcas.delDia)
+ *   llamadasDelDia → { cid: { n, ultima, alertas } }            (llamadas.resumenHoy)
+ */
+const marcasDelDia = (dia, opciones = {}) => marcas.delDia(diaDe(dia), { sede: sedeDe(opciones) });
+const llamadasDelDia = (dia, opciones = {}) => llamadas.resumenHoy(diaDe(dia), { sede: sedeDe(opciones) });
 
 /**
  * JUSTIFICAR DESDE EL COCKPIT, por conductor_id y para la jornada en curso. La
@@ -614,6 +643,7 @@ module.exports = {
   historico, historicoExcel, historicoPdf, trazos, historialLlamadas,
   apuntarLlamada, listarLlamadas, justificarEnDirecto, ponerMenosJ, personasMenosJ,
   marcarNoSale, quitarNoSale, marcarSlack, quitarSlack, delConductor,
+  marcasDelDia, llamadasDelDia,
   kmTraza, kmDiagnostico,
   asistenciaPdf, asistenciaExcel, asistenciaPeriodo, auditoriaLunesExcel,
   jornadaSemanalExcel, semanasJornada, rendimientoExcel, rendimientoPdf, mesesRendimiento,

@@ -13,8 +13,13 @@
 //
 // UNA vigente por conductor y jornada (lo vigila el índice). Marcar otra vez
 // anula la anterior y escribe la nueva; quitar es anular. No se borra nada.
+// Desde db/335 el «No saldrá» es UNO por conductor, jornada y sede: cada
+// Control marca y quita el suyo.
 
 const db = require('../../services/db');
+// La sede de cada «No saldrá» (db/335): la misma regla que las llamadas, y el
+// mismo aviso mientras falte la migración.
+const { SEDE_MADRID, FALTA_DB335, modoSede } = require('../../services/repo/llamadas');
 
 // Los motivos viven también en el CHECK de `control_no_sale`: si se añade uno
 // aquí, hay que añadirlo allí. El orden es el de la pantalla.
@@ -66,8 +71,14 @@ const sinTabla = e => e && e.code === '42P01';
 
 /**
  * Las marcas VIGENTES de una jornada: { noSale: Map(cid → {...}), slack: Map(cid → {...}) }.
+ *
+ * Con `sede` (21/12/2026, db/335): el «No saldrá» de esa sede. Sin ella, Madrid,
+ * que es lo de siempre. La traza por Slack es solo de Madrid: otra sede, vacía.
  */
-async function delDia(dia) {
+async function delDia(dia, { sede = SEDE_MADRID } = {}) {
+  const sedeNorm = String(sede || '').trim().toLowerCase() || SEDE_MADRID;
+  const esMadrid = sedeNorm === SEDE_MADRID;
+  const modo = await modoSede('control_no_sale', sedeNorm);
   // Las dos por separado: si una falla, la otra sale igual. El «No saldrá»
   // decide alertas, y no puede desaparecer porque la de Slack no se lea.
   const sinNada = e => { if (sinTabla(e)) return { rows: [] }; throw e; };
@@ -96,21 +107,44 @@ async function delDia(dia) {
      WHERE NOT c.es_centinela AND p.baja IS NOT NULL AND p.baja <= $1::date
        AND NOT EXISTS (SELECT 1 FROM conductor_periodo_empleo x
                         WHERE x.conductor_id = c.id AND x.alta <= $1::date AND (x.baja IS NULL OR x.baja > $1::date))`;
-  const [n, s, b] = await Promise.all([
-    db.consulta(
-      `SELECT n.id, n.conductor_id, n.motivo, n.comentario, n.turno, n.creado_at,
+  // LA MISMA REGLA EN OTRA SEDE (21/12/2026), sobre sus contratos (v_empleo,
+  // db/331): su último contrato EN ESA SEDE cerró ese día o antes y no tiene
+  // otro abierto allí. Sin «quién la dio»: el libro de `cambio_campo` es de la
+  // ficha de Madrid.
+  const bajasSedeSql = `
+    SELECT p.conductor_id, to_char(p.baja, 'DD/MM/YYYY') AS baja, COALESCE(p.motivo_baja, '') AS motivo,
+           '' AS quien, '' AS puesta
+      FROM (SELECT DISTINCT ON (e.conductor_id) e.conductor_id, e.baja, e.motivo_baja
+              FROM v_empleo e
+             WHERE e.sede = $2
+             ORDER BY e.conductor_id, e.alta DESC) p
+      JOIN conductor c ON c.id = p.conductor_id
+     WHERE NOT c.es_centinela AND p.baja IS NOT NULL AND p.baja <= $1::date
+       AND NOT EXISTS (SELECT 1 FROM v_empleo x
+                        WHERE x.sede = $2 AND x.conductor_id = p.conductor_id
+                          AND x.alta <= $1::date AND (x.baja IS NULL OR x.baja > $1::date))`;
+  // El «No saldrá» apuntado a mano: con db/335, el de la sede; antes, Madrid
+  // como siempre y otra sede ninguno.
+  const noSaleSql = `
+      SELECT n.id, n.conductor_id, n.motivo, n.comentario, n.turno, n.creado_at,
               to_char(n.creado_at AT TIME ZONE 'Europe/Madrid', 'HH24:MI') AS hora,
               COALESCE(u.nombre, '') AS quien
          FROM control_no_sale n
          LEFT JOIN usuario u ON u.id = n.usuario_id
-        WHERE n.dia_operativo = $1::date AND n.anulado_at IS NULL`, [dia]).catch(sinNada),
+        WHERE n.dia_operativo = $1::date AND n.anulado_at IS NULL${modo === 'columna' ? ' AND n.sede = $2' : ''}`;
+  const vacio = Promise.resolve({ rows: [] });
+  const [n, s, b] = await Promise.all([
+    modo === 'nada' ? vacio
+      : db.consulta(noSaleSql, modo === 'columna' ? [dia, sedeNorm] : [dia]).catch(sinNada),
     // Entre desplegar y aplicar db/171 la columna es todavía `canal`, de uno:
     // se lee como una lista de uno en vez de dejar la traza sin pintar.
-    db.consulta(slackSql('s.canales'), [dia])
-      .catch(e => (e && e.code === '42703' ? db.consulta(slackSql('ARRAY[s.canal]'), [dia]) : Promise.reject(e)))
-      .catch(sinNada),
+    !esMadrid ? vacio
+      : db.consulta(slackSql('s.canales'), [dia])
+        .catch(e => (e && e.code === '42703' ? db.consulta(slackSql('ARRAY[s.canal]'), [dia]) : Promise.reject(e)))
+        .catch(sinNada),
     // Si esto falla, el cockpit sale igual: solo se pierde la marca automática.
-    db.consulta(bajasSql, [dia]).catch(e => { console.error('⚠️  [MARCAS] bajas del día:', e.message); return { rows: [] }; }),
+    (esMadrid ? db.consulta(bajasSql, [dia]) : db.consulta(bajasSedeSql, [dia, sedeNorm]))
+      .catch(e => { console.error('⚠️  [MARCAS] bajas del día:', e.message); return { rows: [] }; }),
   ]);
   // Primero las automáticas de la baja; encima, las apuntadas a mano, que mandan.
   const noSale = new Map(b.rows.map(x => [String(x.conductor_id), {
@@ -130,28 +164,45 @@ async function delDia(dia) {
   };
 }
 
-/** Escribe un «No saldrá». Si ya había uno vigente esa jornada, lo anula y lo sustituye. */
-async function marcarNoSale({ conductorId, dia, turno, motivo, comentario, matricula, usuarioId }) {
+/**
+ * Escribe un «No saldrá». Si ya había uno vigente esa jornada, lo anula y lo sustituye.
+ * Lleva su sede (db/335); sin ella, Madrid. Antes de db/335, otra sede no escribe.
+ */
+async function marcarNoSale({ conductorId, dia, turno, motivo, comentario, matricula, usuarioId, sede = SEDE_MADRID }) {
+  const sedeNorm = String(sede || '').trim().toLowerCase() || SEDE_MADRID;
+  const modo = await modoSede('control_no_sale', sedeNorm);
+  if (modo === 'nada') throw new Error(FALTA_DB335);
+  const conSede = modo === 'columna';
   return db.transaccion(async cli => {
+    // Solo se sustituye el de SU sede (21/12/2026): una ficha de Madrid con
+    // cuenta en Barcelona puede tener uno en cada Control, y apuntar en uno no
+    // anula el del otro (el índice único es por sede desde db/335).
     await cli.query(
       `UPDATE control_no_sale SET anulado_at = now(), anulado_por = $3
-        WHERE conductor_id = $1 AND dia_operativo = $2::date AND anulado_at IS NULL`,
-      [conductorId, dia, usuarioId || null]);
+        WHERE conductor_id = $1 AND dia_operativo = $2::date AND anulado_at IS NULL${conSede ? ' AND sede = $4' : ''}`,
+      [conductorId, dia, usuarioId || null, ...(conSede ? [sedeNorm] : [])]);
     const r = await cli.query(
-      `INSERT INTO control_no_sale (conductor_id, dia_operativo, turno, motivo, comentario, matricula, usuario_id)
-       VALUES ($1, $2::date, $3, $4, $5, $6, $7)
+      `INSERT INTO control_no_sale (conductor_id, dia_operativo, turno, motivo, comentario, matricula, usuario_id${conSede ? ', sede' : ''})
+       VALUES ($1, $2::date, $3, $4, $5, $6, $7${conSede ? ', $8' : ''})
        RETURNING id, creado_at`,
-      [conductorId, dia, turno || null, motivo, comentario, matricula || null, usuarioId || null]);
+      [conductorId, dia, turno || null, motivo, comentario, matricula || null, usuarioId || null,
+       ...(conSede ? [sedeNorm] : [])]);
     return { id: String(r.rows[0].id), at: r.rows[0].creado_at };
   });
 }
 
-/** Quita el «No saldrá» vigente. Devuelve cuántos anuló (0 si no había). */
-async function anularNoSale({ conductorId, dia, usuarioId }) {
+/**
+ * Quita el «No saldrá» vigente de esa sede (sin ella, Madrid). Devuelve cuántos
+ * anuló (0 si no había). Antes de db/335 no hay sede que mirar: Madrid quita
+ * como siempre, y otra sede no llega aquí (control.service la para antes).
+ */
+async function anularNoSale({ conductorId, dia, usuarioId, sede = SEDE_MADRID }) {
+  const sedeNorm = String(sede || '').trim().toLowerCase() || SEDE_MADRID;
+  const conSede = (await modoSede('control_no_sale', sedeNorm)) === 'columna';
   const r = await db.consulta(
     `UPDATE control_no_sale SET anulado_at = now(), anulado_por = $3
-      WHERE conductor_id = $1 AND dia_operativo = $2::date AND anulado_at IS NULL`,
-    [conductorId, dia, usuarioId || null]);
+      WHERE conductor_id = $1 AND dia_operativo = $2::date AND anulado_at IS NULL${conSede ? ' AND sede = $4' : ''}`,
+    [conductorId, dia, usuarioId || null, ...(conSede ? [sedeNorm] : [])]);
   return r.rowCount;
 }
 

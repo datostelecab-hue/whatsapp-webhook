@@ -86,8 +86,32 @@ const TIPOS = CATALOGO.map(c => c.codigo);
 // No hay espejo en ninguna hoja: esta tabla es la única.
 
 const db = require('../db');
+const columnas = require('./columnas');
 
 const TZ = 'Europe/Madrid';
+
+// ── LA SEDE (db/335, 21/12/2026) ────────────────────────────────────────────
+// Las llamadas identifican a la persona por su ficha, y la ficha no basta para
+// saber de qué Control es la llamada: hay fichas de Madrid con cuenta de BOLT
+// de Barcelona. Por eso cada llamada guarda su sede, y lo que lee Madrid (el
+// cockpit, las campañas, el Histórico y el Call Center) mira solo la suya. Lo
+// que va por una persona concreta (`delDia`, su historial) no se filtra.
+//
+// El código se sube ANTES de aplicar db/335: hasta entonces Madrid lee y
+// escribe como siempre, sin la columna; otra sede lee vacío y no puede apuntar.
+const SEDE_MADRID = 'madrid';
+const FALTA_DB335 = 'Falta aplicar db/335: las llamadas y el «No saldrá» de otra sede no se pueden apuntar todavía.';
+const sedeDe = s => String(s || '').trim().toLowerCase() || SEDE_MADRID;
+
+/**
+ * Cómo se mira la sede en `tabla`: 'columna' (filtrar por ella), 'sin' (Madrid
+ * antes de db/335: como siempre, sin la columna) o 'nada' (otra sede antes de
+ * db/335: lee vacío y no escribe). Lo usa también marcas.repo con control_no_sale.
+ */
+async function modoSede(tabla, sede) {
+  if (await columnas.hay(tabla, 'sede')) return 'columna';
+  return sedeDe(sede) === SEDE_MADRID ? 'sin' : 'nada';
+}
 
 /**
  * El día OPERATIVO de ahora mismo: la jornada va de 05:00 a 05:00, así que antes
@@ -115,9 +139,12 @@ const diaValido = d => (/^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d : diaOperativoHo
  * llamada cae en la misma jornada que la carta donde se apuntó.
  */
 async function registrar({ conductorId, turno, resultado, nota, usuarioId, origen = 'control',
-                           dia, tipo, alertas, matricula }) {
+                           dia, tipo, alertas, matricula, sede = SEDE_MADRID }) {
   const cid = Number(conductorId);
   if (!Number.isInteger(cid) || cid <= 0) throw new Error('Falta el conductor');
+  const s = sedeDe(sede);
+  const modo = await modoSede('llamada_seguimiento', s);
+  if (modo === 'nada') throw new Error(FALTA_DB335);
   const jornada = diaValido(dia);
   // Las respuestas por alerta: sin comentario no entran (lo repite el CHECK de
   // la base, pero aquí se descartan sin dar un error feo).
@@ -130,9 +157,11 @@ async function registrar({ conductorId, turno, resultado, nota, usuarioId, orige
     .filter(a => a.codigo && a.comentario);
 
   return db.transaccion(async cli => {
+    // Con db/335 la sede va en su columna; antes, Madrid escribe como siempre.
+    const conSede = modo === 'columna';
     const r = await cli.query(
-      `INSERT INTO llamada_seguimiento (conductor_id, usuario_id, origen, dia_operativo, turno, resultado, nota, tipo, matricula)
-       VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9)
+      `INSERT INTO llamada_seguimiento (conductor_id, usuario_id, origen, dia_operativo, turno, resultado, nota, tipo, matricula${conSede ? ', sede' : ''})
+       VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9${conSede ? ', $10' : ''})
        RETURNING id, creado_at`,
       [cid, usuarioId || null, origen, jornada,
        String(turno || '').slice(0, 10) || null,
@@ -142,7 +171,8 @@ async function registrar({ conductorId, turno, resultado, nota, usuarioId, orige
        // El coche que llevaba cuando se le llamó. La pantalla ya lo mandaba y
        // se tiraba por no haber columna (db/131): es lo que permite preguntar
        // si un coche concreto genera llamadas.
-       String(matricula || '').trim().toUpperCase().slice(0, 16) || null]);
+       String(matricula || '').trim().toUpperCase().slice(0, 16) || null,
+       ...(conSede ? [s] : [])]);
     const id = r.rows[0].id;
 
     for (const a of porAlerta) {
@@ -209,10 +239,17 @@ const CONTACTADO = r => /confirma|incidencia|no asistir/i.test(String(r || ''));
  * VERDAD: sumar los conductores de cada campaña contaría dos veces al que
  * recibió llamadas en dos.
  */
-async function estadisticasHoy(dia, turno) {
-  // El filtro es un literal fijo elegido aquí mismo, nunca texto del cliente.
-  const filtro = turno === 'noche' ? "AND l.turno = 'noche'"
-    : turno === 'dia' ? "AND l.turno IS DISTINCT FROM 'noche'" : '';
+async function estadisticasHoy(dia, turno, { sede = SEDE_MADRID } = {}) {
+  const modo = await modoSede('llamada_seguimiento', sede);
+  if (modo === 'nada') {
+    return { origenes: {}, total: { llamadas: 0, conductores: 0, contactados: 0, noLocalizados: 0 } };
+  }
+  // El filtro es un literal fijo elegido aquí mismo, nunca texto del cliente;
+  // la sede va como parámetro ($2).
+  const filtro = (turno === 'noche' ? "AND l.turno = 'noche'"
+    : turno === 'dia' ? "AND l.turno IS DISTINCT FROM 'noche'" : '')
+    + (modo === 'columna' ? ' AND l.sede = $2' : '');
+  const params = modo === 'columna' ? [diaValido(dia), sedeDe(sede)] : [diaValido(dia)];
 
   const r = await db.consulta(
     `SELECT COALESCE(l.origen, 'control') AS origen, l.resultado,
@@ -221,7 +258,7 @@ async function estadisticasHoy(dia, turno) {
        FROM llamada_seguimiento l
        LEFT JOIN usuario u ON u.id = l.usuario_id
       WHERE l.dia_operativo = $1::date ${filtro}
-      GROUP BY 1, 2, 3`, [diaValido(dia)]);
+      GROUP BY 1, 2, 3`, params);
 
   const vacio = () => ({ llamadas: 0, conductores: 0, contactados: 0,
     noLocalizados: 0, porResultado: {}, porAgente: {} });
@@ -245,7 +282,7 @@ async function estadisticasHoy(dia, turno) {
             count(DISTINCT l.conductor_id) FILTER (WHERE l.resultado ~* 'confirma|incidencia|no asistir')::int AS contactados
        FROM (SELECT origen, conductor_id, resultado FROM llamada_seguimiento l
               WHERE l.dia_operativo = $1::date ${filtro}) l
-      GROUP BY ROLLUP(COALESCE(l.origen, 'control'))`, [diaValido(dia)]);
+      GROUP BY ROLLUP(COALESCE(l.origen, 'control'))`, params);
   let total = { llamadas: 0, conductores: 0, contactados: 0, noLocalizados: 0 };
   d.rows.forEach(x => {
     const fila = { llamadas: x.llamadas, conductores: x.conductores,
@@ -261,7 +298,11 @@ async function estadisticasHoy(dia, turno) {
  * { conductorId: { n, ultima: { at, quien, resultado, nota } } }. Es lo que pinta la
  * carta de En directo para que el segundo operador vea que ya se llamó.
  */
-async function resumenHoy(dia) {
+async function resumenHoy(dia, { sede = SEDE_MADRID } = {}) {
+  const modo = await modoSede('llamada_seguimiento', sede);
+  if (modo === 'nada') return {};
+  const porSede = modo === 'columna';
+  const params = porSede ? [diaValido(dia), sedeDe(sede)] : [diaValido(dia)];
   const r = await db.consulta(
     `SELECT l.conductor_id, count(*)::int AS n,
             (array_agg(l.creado_at ORDER BY l.creado_at DESC))[1]  AS ultima_at,
@@ -273,8 +314,8 @@ async function resumenHoy(dia) {
             (array_agg(COALESCE(u.nombre, '') ORDER BY l.creado_at DESC))[1] AS ultima_quien
        FROM llamada_seguimiento l
        LEFT JOIN usuario u ON u.id = l.usuario_id
-      WHERE l.dia_operativo = $1::date
-      GROUP BY l.conductor_id`, [diaValido(dia)]);
+      WHERE l.dia_operativo = $1::date${porSede ? ' AND l.sede = $2' : ''}
+      GROUP BY l.conductor_id`, params);
   // QUÉ ALERTAS YA TIENEN RESPUESTA HOY, por conductor. Es lo que apaga el
   // parpadeo de su fila en Control: mientras le quede una sin contestar, late.
   const a = await db.consulta(
@@ -282,8 +323,10 @@ async function resumenHoy(dia) {
             (array_agg(comentario ORDER BY creado_at DESC))[1] AS comentario,
             (array_agg(creado_at  ORDER BY creado_at DESC))[1] AS at
        FROM llamada_alerta
-      WHERE dia_operativo = $1::date
-      GROUP BY conductor_id, alerta`, [diaValido(dia)]);
+      WHERE dia_operativo = $1::date${porSede
+        // La respuesta a una alerta no lleva sede: es la de su llamada.
+        ? ' AND EXISTS (SELECT 1 FROM llamada_seguimiento l WHERE l.id = llamada_id AND l.sede = $2)' : ''}
+      GROUP BY conductor_id, alerta`, params);
   const porCond = {};
   a.rows.forEach(x => {
     const k = String(x.conductor_id);
@@ -316,9 +359,12 @@ async function resumenHoy(dia) {
  * Todas las llamadas de un rango de días (para el Histórico), la última primero.
  * Devuelve { llamadas, truncado }: si el rango tiene más de 1000, se dice.
  */
-async function listar({ desde, hasta } = {}) {
+async function listar({ desde, hasta, sede = SEDE_MADRID } = {}) {
   const d = /^\d{4}-\d{2}-\d{2}$/.test(desde || '') ? desde : diaOperativoHoy();
   const h = /^\d{4}-\d{2}-\d{2}$/.test(hasta || '') ? hasta : diaOperativoHoy();
+  const modo = await modoSede('llamada_seguimiento', sede);
+  if (modo === 'nada') return { truncado: false, llamadas: [] };
+  const porSede = modo === 'columna';
   const r = await db.consulta(
     `SELECT l.id, l.conductor_id, to_char(l.dia_operativo, 'YYYY-MM-DD') AS dia,
             l.turno, l.resultado, l.nota, l.creado_at, l.origen,
@@ -338,9 +384,9 @@ async function listar({ desde, hasta } = {}) {
          SELECT e164 FROM conductor_telefono
           WHERE conductor_id = c.id AND vigente_hasta IS NULL
           ORDER BY principal DESC, id LIMIT 1) tel ON TRUE
-      WHERE l.dia_operativo BETWEEN $1::date AND $2::date
+      WHERE l.dia_operativo BETWEEN $1::date AND $2::date${porSede ? ' AND l.sede = $3' : ''}
       ORDER BY l.creado_at DESC
-      LIMIT 1001`, [d, h]);
+      LIMIT 1001`, porSede ? [d, h, sedeDe(sede)] : [d, h]);
   const truncado = r.rows.length > 1000;
   return {
     truncado,
@@ -366,9 +412,15 @@ async function listar({ desde, hasta } = {}) {
  * jornada operativa. Son dos preguntas distintas y mezclarlas movía llamadas de
  * día. Con `conductorId` se trae su historia entera, sin ventana.
  */
-async function paraCallCenter({ desde = 0, hasta = 0, conductorId = null, limite = 20000 } = {}) {
+async function paraCallCenter({ desde = 0, hasta = 0, conductorId = null, limite = 20000, sede = SEDE_MADRID } = {}) {
   const cid = conductorId == null ? null : Number(conductorId);
   const h = hasta || Math.floor(Date.now() / 1000) + 86400;
+  // La ventana del Call Center mira solo su sede. La historia de UNA persona
+  // (`conductorId`) no se filtra: es «todo lo que hemos hablado con él», y la
+  // abren los dos Controles.
+  const modo = cid == null ? await modoSede('llamada_seguimiento', sede) : 'sin';
+  if (modo === 'nada') return [];
+  const porSede = modo === 'columna';
   const r = await db.consulta(
     `SELECT l.id, l.conductor_id, l.origen, l.tipo, l.resultado, l.nota, l.turno, l.matricula,
             EXTRACT(EPOCH FROM l.creado_at)::bigint AS ts,
@@ -396,9 +448,9 @@ async function paraCallCenter({ desde = 0, hasta = 0, conductorId = null, limite
           ORDER BY principal DESC, id LIMIT 1) tel ON TRUE
       WHERE ($3::bigint IS NULL OR l.conductor_id = $3::bigint)
         AND ($3::bigint IS NOT NULL
-             OR (l.creado_at >= to_timestamp($1) AND l.creado_at < to_timestamp($2)))
+             OR (l.creado_at >= to_timestamp($1) AND l.creado_at < to_timestamp($2)))${porSede ? ' AND l.sede = $5' : ''}
       ORDER BY l.creado_at DESC
-      LIMIT $4`, [desde || 0, h, cid, limite]);
+      LIMIT $4`, porSede ? [desde || 0, h, cid, limite, sedeDe(sede)] : [desde || 0, h, cid, limite]);
 
   return r.rows.map(x => ({
     id: String(x.id), ts: Number(x.ts) || 0, dia: x.dia,
@@ -483,4 +535,5 @@ async function justificadosHoy(dia) {
   return m;
 }
 
-module.exports = { registrar, resumenHoy, listar, paraCallCenter, justificadosHoy, delDia, diaOperativoHoy, RESULTADOS, CATALOGO, TIPOS, estadisticasHoy, CONTACTADO };
+module.exports = { registrar, resumenHoy, listar, paraCallCenter, justificadosHoy, delDia, diaOperativoHoy, RESULTADOS, CATALOGO, TIPOS, estadisticasHoy, CONTACTADO,
+  SEDE_MADRID, FALTA_DB335, modoSede };
