@@ -35,6 +35,13 @@ const FICHEROS = {
     ficheros: ['modules/Vehiculos/inspeccion.controller.js', 'modules/Vehiculos/inspeccion.service.js',
       'modules/Vehiculos/inspeccion.repo.js'],
   },
+  // El Control de Barcelona (21/12/2026): sus tres ficheros. La pantalla y las
+  // reglas son las de Madrid (modules/Control), que entra por su servicio.
+  '/control': {
+    prueba: 'control',
+    ficheros: ['modules/Barcelona/control.controller.js', 'modules/Barcelona/control.service.js',
+      'modules/Barcelona/barcelona.control.js'],
+  },
 };
 
 const SOLO_DE_MADRID = [

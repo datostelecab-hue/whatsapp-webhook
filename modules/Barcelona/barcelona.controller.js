@@ -11,6 +11,7 @@
 //   /barcelona/plantilla     sus fichas y contratos (plantilla.controller.js, db/319)
 //   /barcelona/seleccion     su Selección y su ETT: las de Madrid con su sede
 //   /barcelona/ett           (modules/Seleccion, db/320)
+//   /barcelona/control       su Control «En directo» (control.controller.js, 21/12/2026)
 //
 // Sin clave en el catálogo de permisos a propósito: cualquiera que entre con la
 // sede de Barcelona lo usa (Camilo, 07/10/2026). Ver services/sesion.js (SEDES).
@@ -85,6 +86,10 @@ router.use('/ett', require('../Seleccion/ett.controller').crear({ sede: 'barcelo
 // INSPECCIÓN DE VEHÍCULOS (16/12/2026, db/331): la de Madrid con la sede de aquí y sus
 // mismas llaves (services/sedes.MODULOS). Solo sus coches.
 router.use('/inspecciones', require('../Vehiculos/inspeccion.controller').crear({ sede: 'barcelona' }));
+// SU CONTROL (21/12/2026): «En directo» de Madrid con su plan y sus apuntes de
+// BOLT, más la llamada y el «No saldrá». Con la llave de Control de Madrid
+// (services/sedes.MODULOS). Sus rutas, en su fichero.
+router.use('/control', require('./control.controller'));
 
 // ── El planificador ────────────────────────────────────────────────────────
 // db/234 (06/11/2026): el de Madrid con los datos de Barcelona; db/236 (el

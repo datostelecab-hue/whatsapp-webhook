@@ -436,6 +436,21 @@ const TAREAS = {
   },
 };
 
+/**
+ * EL ÚLTIMO ACIERTO DE UNA SOLA TAREA (21/12/2026), para quien solo quiere
+ * saber de cuándo son sus datos (el Control de Barcelona, en cada carga). La
+ * vista de estado() las recorre todas y cuesta ~100 ms; esto va por el índice
+ * idx_ingesta_ultima y no llega a un milisegundo. → Date | null
+ */
+async function ultimoAcierto(tarea) {
+  const def = TAREAS[tarea];
+  if (!db.HAY_BD || !def) return null;
+  const r = await db.consulta(
+    `SELECT max(empezada_at) AS t FROM ingesta_ejecucion WHERE fuente = $1 AND tarea = $2 AND ok`,
+    [def.fuente, tarea]);
+  return (r.rows[0] && r.rows[0].t) || null;
+}
+
 /** Cuándo se ejecutó por última vez cada tarea, con acierto o sin él. */
 async function estado() {
   if (!db.HAY_BD) return { configurada: false, tareas: [] };
@@ -714,4 +729,4 @@ async function estadosAlDia({ ventanaMin = 5 } = {}) {
   }
 }
 
-module.exports = { TAREAS, latido, ejecutar, estado, toca, estadosAlDia, _traerViajesTerminados: traerViajesTerminados };
+module.exports = { TAREAS, latido, ejecutar, estado, ultimoAcierto, toca, estadosAlDia, _traerViajesTerminados: traerViajesTerminados };

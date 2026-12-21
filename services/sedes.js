@@ -31,7 +31,10 @@ const SEDES = {
  * entra lleva su prueba (test/barcelona-<modulo>.test.js) y sus ficheros en el
  * comprobador.
  */
-const MODULOS = ['/inspecciones'];
+// '/control' desde el 21/12/2026: el Control de Barcelona («En directo», la
+// llamada y el «No saldrá») con la llave de Control de Madrid. Sin esta línea
+// /barcelona/control quedaría abierto a cualquiera con sesión.
+const MODULOS = ['/inspecciones', '/control'];
 
 /** La sede, comprobada: el código si existe; si no, un error. Va pegada a SQL: nunca sin pasar por aquí. */
 function validar(sede) {

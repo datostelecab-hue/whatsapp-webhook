@@ -1242,6 +1242,8 @@ module.exports = {
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, borrarCuadrante, cocheEnCuadrante,
   agregarCasilla, personaCasilla, quitarCasilla, planificadorExcel,
   hoyMadrid, ratos, planParaHoras, cochesPlanificados, reporte, reporteExcel, cocheActivo, reporteSemanal, reporteSemanalExcel,
+  // El promedio del mes (sin letra), también para el Control de Barcelona (21/12/2026).
+  promedios,
   // Para los asistentes de IA (modules/IA/herramientas/turnos.js): solo leen.
   cuadranteDelDia, turnosDe,
   // Para preparar un cambio sin hacerlo (herramientas/planificador_cambios.js): solo leen.

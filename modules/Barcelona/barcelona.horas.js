@@ -79,6 +79,40 @@ function intervalos(apuntes, situacionDe, iniMs, finMs, { situaciones = EFECTIVA
 }
 
 /**
+ * QUÉ ESTÁ HACIENDO CADA UNO AHORA (21/12/2026, el Control de Barcelona): de
+ * cada cuenta, su ÚLTIMO apunte hasta `ahoraMs`, con el mismo desempate que los
+ * ratos (desempate.ordenar: dos apuntes en el mismo segundo, gana el de más
+ * rango). Madrid lo saca de la foto del ahora (services/flotaViva/ahora.js),
+ * que solo lee lo de Madrid; aquí sale de los mismos apuntes que las horas.
+ *
+ * Y CON EL MISMO TOPE QUE `intervalos`: un trabajo o un descanso sin otro
+ * apunte en más de `topeMs` (6 h) es que el móvil se apagó sin avisar a BOLT.
+ * Se da por desconectado desde que se cumplió el tope, como corta allí el rato.
+ *
+ * Devuelve Map uuid → { situacion ('viaje', 'espera', 'descanso',
+ * 'desconectado'… las del catálogo, fv_estado_bolt), desde (ms), veh }.
+ */
+function estadoAhora(apuntes, situacionDe, ahoraMs, { topeMs = TOPE_H * 3600000 } = {}) {
+  const porConductor = new Map();
+  (apuntes || []).forEach(a => {
+    if (!a || !a.uuid || !(a.t > 0) || a.t > ahoraMs) return;
+    if (!porConductor.has(a.uuid)) porConductor.set(a.uuid, []);
+    porConductor.get(a.uuid).push(a);
+  });
+  const out = new Map();
+  porConductor.forEach((lista, uuid) => {
+    desempate.ordenar(lista, situacionDe);
+    const a = lista[lista.length - 1];
+    const sit = situacionDe(a.estado);
+    const caduca = (EFECTIVAS.has(sit) || sit === 'descanso') && ahoraMs - a.t > topeMs;
+    out.set(uuid, caduca
+      ? { situacion: 'desconectado', desde: a.t + topeMs, veh: a.veh || null }
+      : { situacion: sit, desde: a.t, veh: a.veh || null });
+  });
+  return out;
+}
+
+/**
  * Las reglas del plan (barcelona.plan.crear) de lo que da el servicio: las
  * asignaciones, los descansos, las casillas de CT y en qué cuadrante está cada
  * coche (y lo de antes de db/236: los periodos con CT por coche). Sin
@@ -671,4 +705,6 @@ function promedios({ hoy, ivs, asignaciones, cts, descansos, casillas, cochesCua
 module.exports = {
   EFECTIVAS, TOPE_H, intervalos, planDesde, fechasEntre, ventana, informe, sumaVentana, lunesDe, semana, plazasDistintas,
   periodosDelPromedio, promedios,
+  // Para el Control de Barcelona (21/12/2026).
+  estadoAhora, reglasDe,
 };

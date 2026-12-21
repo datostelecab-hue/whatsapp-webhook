@@ -1,0 +1,254 @@
+// ============================================================
+// BARCELONA · CONTROL · SERVICIO — lee lo de Barcelona y arma «En directo»
+// ============================================================
+// Camilo, 21/12/2026: la primera versión del Control de Barcelona, «En directo»
+// más la llamada y el «No saldrá». Aquí solo se lee y se comprueba; las
+// cuentas, en barcelona.control.js (puro), con las reglas del cockpit de Madrid.
+//
+//   directo()   el plan de hoy contra los apuntes de BOLT, con las marcas y las
+//               llamadas de la jornada (las de Barcelona: db/335) y de cuándo
+//               son los datos (BOLT de Barcelona entra cada 10 minutos)
+//   ahora()     qué hace cada cuenta ahora, con la forma de control.ahora de Madrid
+//   apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas
+//               los de Madrid (modules/Control/control.service) con la sede de
+//               aquí, después de comprobar que la persona es de Barcelona
+//
+// LAS LLAMADAS Y EL «NO SALDRÁ» LLEVAN SU SEDE (db/335). Barcelona entra por el
+// servicio de Control de Madrid, nunca por sus repositorios (regla de capas).
+// Sin db/335 se ve todo (sin marcas ni llamadas) y al apuntar sale el aviso de
+// Control tal cual: «Falta aplicar db/335…».
+//
+// UNA LECTURA PARA TODOS. El resultado de directo() se guarda 20 s y, mientras
+// se lee, quien llega espera a la misma lectura: varias personas con la
+// pantalla abierta no repiten las consultas. Cada escritura lo vacía.
+
+const repo = require('./barcelona.repo');
+const B = require('./barcelona.service');
+const H = require('./barcelona.horas');
+const C = require('./barcelona.control');
+const plantilla = require('./plantilla.repo');
+const R = require('../../services/flotaViva/repartoTurnos');
+// La puerta de Control de Madrid: las marcas, las llamadas y sus catálogos.
+const control = require('../Control/control.service');
+
+const SEDE = 'barcelona';
+const DE_LA_SEDE = { sede: SEDE };
+const MS_DIA = 86400000;
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+// Los ratos que hacen falta: el trabajo (las horas) y el descanso (aparte).
+const CON_DESCANSO = new Set(['viaje', 'espera', 'descanso']);
+// Lo que se guarda directo() y el ahora.
+const MEMORIA_MS = 20000;
+const MEMORIA_AHORA_MS = 15000;
+
+/** Un error que la pantalla enseña tal cual: un 400 que no ensucia el registro. */
+function aviso(texto) {
+  const e = new Error(texto);
+  e.estado = 400;
+  return e;
+}
+
+/** Sin una de las lecturas, la pantalla sale igual con lo demás (y lo dice). */
+const sinEsto = (que, vacio) => e => {
+  console.error(`⚠️  [Barcelona · Control] ${que}: ${e.message}`);
+  return vacio;
+};
+
+// ── Lo que hace falta para pintar la pantalla ──────────────────────────────
+
+/**
+ * LA PANTALLA DE MADRID, COLGADA DE /barcelona/control (etapa 2 del plan): los
+ * catálogos de Control (los mismos motivos de «No saldrá» y el mismo buzón de
+ * resultados) y lo de Barcelona. Sin J, −J, Slack, trazos ni avisos del coche;
+ * sin las columnas de km ni la de aceptados; sin TodoTurno; el ahora cada 60 s
+ * (BOLT de Barcelona entra cada 10 minutos) y del menú de Control solo
+ * «En directo».
+ */
+const paraLaPantalla = () => ({
+  ...control.paraLaPantalla(),
+  base: '/barcelona/control',
+  sedeNombre: 'Barcelona',
+  // Sin Histórico, call center ni campañas: los textos de la llamada y del
+  // «No saldrá» no los prometen (21/12/2026).
+  puede: { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: false, campanas: false },
+  columnas: { km: false, aceptados: false },
+  pestanas: ['dia', 'noche', 'nn'],
+  refrescoAhoraMs: 60000,
+  pestanasNav: ['directo'],
+});
+
+// ── De cuándo son los datos ────────────────────────────────────────────────
+
+/**
+ * EL ÚLTIMO ACIERTO DE SU INGESTA (services/ingesta, tarea
+ * state_logs_otras_sedes): lo que se ve es de esa pasada. Camilo eligió los
+ * datos como están, diciendo la hora, y no tocar la ingesta.
+ * → { at: ISO | null, minutos: hace cuántos | null }
+ */
+async function datosDeBolt(ahoraMs) {
+  // Solo esa tarea, por su índice: leer el estado de todas costaba más que el
+  // resto de directo() junto (21/12/2026).
+  const u = await require('../../services/ingesta').ultimoAcierto('state_logs_otras_sedes');
+  const at = u ? new Date(u).getTime() : null;
+  return { at: at ? new Date(at).toISOString() : null, minutos: at ? Math.max(0, Math.round((ahoraMs - at) / 60000)) : null };
+}
+
+// ── En directo ─────────────────────────────────────────────────────────────
+
+const guardados = new Map();   // dia → { t, datos }
+const leyendo = new Map();     // dia → la lectura en curso
+let vuelta = 0;                // sube con cada escritura: lo leído antes ya no vale
+
+/**
+ * EL DÍA QUE SE PIDE (21/12/2026): solo un texto que sea una fecha de verdad y
+ * no posterior a la jornada en curso. Lo demás (una lista por `?dia[]=`, el
+ * 2026-13-45, un día que no ha llegado) es la jornada en curso: antes daba un
+ * 500 o se leía y se guardaba un día imposible. La pantalla nunca manda ?dia.
+ */
+function diaPedido(dia, ahoraMs) {
+  const hoy = C.jornadaDe(ahoraMs);
+  return typeof dia === 'string' && ISO.test(dia) && R.sumarDias(dia, 0) === dia && dia <= hoy ? dia : hoy;
+}
+
+/** Vacía lo guardado: después de escribir, la siguiente carga vuelve a leer. */
+function olvidar() {
+  vuelta++;
+  guardados.clear();
+  leyendo.clear();
+}
+
+/**
+ * EN DIRECTO: el contrato de enDirecto de Madrid más las llamadas de la jornada
+ * y de cuándo son los datos de BOLT. Sin día, la jornada operativa de ahora
+ * (de madrugada, la de ayer).
+ */
+async function directo({ dia } = {}) {
+  const ahoraMs = Date.now();
+  const d = diaPedido(dia, ahoraMs);
+  const ya = guardados.get(d);
+  if (ya && ahoraMs - ya.t < MEMORIA_MS) return ya.datos;
+  if (leyendo.has(d)) return leyendo.get(d);
+  const v = vuelta;
+  const p = leer(d, ahoraMs)
+    .then(datos => {
+      if (v === vuelta) {
+        guardados.forEach((x, k) => { if (Date.now() - x.t >= MEMORIA_MS) guardados.delete(k); });
+        guardados.set(d, { t: Date.now(), datos });
+      }
+      return datos;
+    })
+    .finally(() => { if (leyendo.get(d) === p) leyendo.delete(d); });
+  leyendo.set(d, p);
+  return p;
+}
+
+/** Todas las lecturas de una jornada, a la vez, y el armado. */
+async function leer(d, ahoraMs) {
+  // Los ratos, como el reporte de horas: desde el mediodía de la víspera (la
+  // noche de ayer) hasta ahora o el cierre del día (las 12:00 del siguiente).
+  // Los apuntes, desde un día antes: el último dice cómo estaba cada uno.
+  const iniMs = R.instante(R.sumarDias(d, -1), R.INICIO.noche);
+  const finMs = Math.min(ahoraMs, R.cierreDe(d));
+  const [bolt, plan, conductores, coches, fichaDe, estructura, promedioDe, marcas, llamadas, datosDe] = await Promise.all([
+    Promise.all([repo.apuntesEntre(SEDE, iniMs - MS_DIA, finMs), repo.situaciones()]).catch(sinEsto('los apuntes de BOLT', null)),
+    B.planParaHoras(R.sumarDias(d, -1), R.sumarDias(d, 1)).catch(sinEsto('el planificador', null)),
+    repo.conductores(SEDE).catch(sinEsto('las cuentas de BOLT', [])),
+    repo.coches(SEDE).catch(sinEsto('los coches', [])),
+    repo.fichasDeCuentas(SEDE).catch(sinEsto('las fichas de las cuentas', new Map())),
+    repo.estructura(SEDE).catch(sinEsto('los cuadrantes', null)),
+    B.promedios().catch(sinEsto('los promedios', null)),
+    control.marcasDelDia(d, DE_LA_SEDE).catch(sinEsto('las marcas', { noSale: new Map(), slack: new Map() })),
+    control.llamadasDelDia(d, DE_LA_SEDE).catch(sinEsto('las llamadas', {})),
+    datosDeBolt(ahoraMs).catch(sinEsto('de cuándo son los datos', { at: null, minutos: null })),
+  ]);
+  // El nombre y el teléfono de las fichas: el de la ficha manda sobre el de BOLT.
+  const ids = [...new Set(fichaDe.values())];
+  const filas = ids.length ? await plantilla.fichas(ids).catch(sinEsto('los teléfonos de las fichas', [])) : [];
+  const fichas = new Map(filas.map(f => [Number(f.id), { nombre: String(f.nombre_completo || '').trim(), telefono: f.telefono || '' }]));
+
+  let ivs = null, ahora = null;
+  if (bolt) {
+    const [apuntes, mapa] = bolt;
+    const situacionDe = e => mapa.get(e) || 'otro';
+    ivs = H.intervalos(apuntes, situacionDe, iniMs, finMs, { situaciones: CON_DESCANSO });
+    ahora = H.estadoAhora(apuntes, situacionDe, ahoraMs);
+  }
+  const armado = C.armar({ dia: d, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, fichas, promedioDe, marcas, estructura });
+  // Las J no existen aquí todavía: `justificados` va vacío.
+  return { ...armado, llamadas, justificados: {}, datosDe };
+}
+
+// ── El ahora ───────────────────────────────────────────────────────────────
+
+let ahoraGuardado = null;   // { t, datos }
+
+/**
+ * QUÉ HACE CADA CUENTA AHORA, para refrescar la pantalla sin pedirlo todo:
+ * { at, conductores: { uuid: [situacion, desde] } }, como control.ahora de
+ * Madrid. De los apuntes de las últimas horas (más allá del tope de 6 h, un
+ * trabajo sin apuntes ya es desconectado: barcelona.horas.estadoAhora).
+ */
+async function ahora() {
+  const ahoraMs = Date.now();
+  if (ahoraGuardado && ahoraMs - ahoraGuardado.t < MEMORIA_AHORA_MS) return ahoraGuardado.datos;
+  const [apuntes, mapa] = await Promise.all([
+    repo.apuntesEntre(SEDE, ahoraMs - (H.TOPE_H + 1) * 3600000, ahoraMs + 1),
+    repo.situaciones(),
+  ]);
+  const conductores = {};
+  H.estadoAhora(apuntes, e => mapa.get(e) || 'otro', ahoraMs)
+    .forEach((x, uuid) => { conductores[uuid] = [x.situacion, new Date(x.desde).toISOString()]; });
+  const datos = { at: new Date(ahoraMs).toISOString(), conductores };
+  ahoraGuardado = { t: ahoraMs, datos };
+  return datos;
+}
+
+// ── Lo que se apunta ───────────────────────────────────────────────────────
+
+/**
+ * ¿ES DE BARCELONA? Tiene una cuenta de BOLT de la sede enlazada a su ficha, o
+ * su ficha es de la sede. Si no, desde aquí no se le apunta nada: el Control de
+ * Barcelona no escribe en las personas de Madrid. → el id de la ficha
+ */
+async function deBarcelona(conductorId) {
+  const id = Number(conductorId);
+  if (!Number.isInteger(id) || id <= 0) throw aviso('Falta el conductor');
+  const [cuentas, fichas] = await Promise.all([repo.cuentasDeFicha(SEDE, id), plantilla.fichas([id])]);
+  if (cuentas.length || (fichas[0] && fichas[0].sede === SEDE)) return id;
+  throw aviso('Esa persona no es de Barcelona.');
+}
+
+/** La llamada, en llamada_seguimiento con la sede de Barcelona. */
+async function apuntarLlamada(b = {}, usuario, usuarioId) {
+  await deBarcelona(b.conductorId);
+  const r = await control.apuntarLlamada(b, usuario, usuarioId, DE_LA_SEDE);
+  olvidar();
+  return r;
+}
+
+/** El «No saldrá» (los seis motivos de Madrid y el comentario), con la sede de Barcelona. */
+async function marcarNoSale(b = {}, usuario, usuarioId) {
+  await deBarcelona(b.conductorId);
+  const r = await control.marcarNoSale(b, usuario, usuarioId, DE_LA_SEDE);
+  olvidar();
+  return r;
+}
+
+/** Quita el «No saldrá» de Barcelona de esa persona (el de Madrid no se toca desde aquí). */
+async function quitarNoSale(b = {}, usuario, usuarioId) {
+  await deBarcelona(b.conductorId);
+  const r = await control.quitarNoSale(b, usuario, usuarioId, DE_LA_SEDE);
+  olvidar();
+  return r;
+}
+
+/** Toda su historia de llamadas: la de una persona no se filtra por sede (db/335). */
+async function historialLlamadas(conductorId) {
+  return control.historialLlamadas(await deBarcelona(conductorId));
+}
+
+module.exports = {
+  SEDE, paraLaPantalla, directo, ahora, apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas,
+  // Para las pruebas: vaciar lo guardado entre una y otra.
+  _olvidar: () => { olvidar(); ahoraGuardado = null; },
+};
