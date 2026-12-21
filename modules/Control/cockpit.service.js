@@ -168,6 +168,189 @@ function salidaDe(a, vent) {
   return 'no_salio';
 }
 
+// PROYECTAR Y AVISOSDE, FUERA DE `enDirecto` (21/12/2026). Vivían dentro y
+// leían de él el reloj y los dos umbrales de alertas; ahora les llegan por
+// parámetro y son puras. Es para el Control de Barcelona: con sus datos llama
+// a estas mismas, y la regla de «No llegará» y «No terminará la jornada» vive
+// en un solo sitio. Madrid las llama igual que antes y da lo mismo.
+
+/**
+ * ¿VA A TERMINAR SU JORNADA? La cuenta que decide si hay que llamar AHORA y no
+ * mañana: lo que lleva hecho más lo que le queda de turno. Si eso no llega a
+ * las 8 h, ya no llega — siga conectado o no—, y es el momento de preguntar
+ * qué ha pasado: si estuvo dos horas en el taller, eso se justifica con una J
+ * y la culpa es nuestra, no suya.
+ */
+function proyectar(act, vent, just, ahoraMs = Date.now()) {
+  if (!vent || !vent.empezada) return null;
+  const hechas = Math.round(((act && act.minutos) || 0) / 6) / 10;
+  // Lo que queda es hasta el final ESTÁNDAR de su turno (17:00 o 05:00), no
+  // hasta que cierra la ventana que mide (24:00 o 12:00): las horas de antes
+  // y de después cuentan, pero el turno acaba a su hora.
+  const fin = vent.finTurno || vent.finPlan;
+  const finVentana = fin ? new Date(fin).getTime() : null;
+  const restantes = finVentana
+    ? Math.max(0, Math.round(((finVentana - ahoraMs) / 3600000) * 10) / 10)
+    : 0;
+
+  // LAS HORAS JUSTIFICADAS CUENTAN, Y HASTA AHORA NO CONTABAN NINGUNA.
+  //
+  // Este era el fallo gordo: la proyección sumaba BOLT + lo que queda de turno
+  // y nada más, así que a alguien con tres horas de taller justificadas se le
+  // seguía diciendo "no terminará la jornada" y se le volvía a llamar para
+  // preguntarle lo que ya había contestado. No era el visto bueno lo que lo
+  // frenaba: la J no entraba en la cuenta ni aprobada.
+  //
+  // Y no todas valen igual. Una APROBADA es una hora; una PENDIENTE es una
+  // hora PRESUNTA —vale para no volver a llamar, pero si la rechazan el
+  // agujero vuelve—, y por eso van separadas hasta arriba: la pantalla las
+  // pinta en azul para que nadie las dé por buenas antes de tiempo.
+  const j = just || {};
+  const justificadas = j.estado === 'aprobada' ? (Number(j.horas) || 0) : 0;
+  const presuntas = j.estado === 'pendiente' ? (Number(j.horas) || 0) : 0;
+  const rechazadas = (j.rechazadas || []).length;
+
+  const maximo = Math.round((hechas + restantes + justificadas + presuntas) * 10) / 10;
+  const conFirmes = Math.round((hechas + restantes + justificadas) * 10) / 10;
+  const faltan = Math.round(Math.max(0, JORNADA_H - maximo) * 10) / 10;
+  return {
+    hechas, restantes, justificadas, presuntas, rechazadas,
+    maximo, objetivo: JORNADA_H,
+    alcanza: maximo >= JORNADA_H,
+    // Llega, PERO solo contando lo que aún no ha aprobado nadie. Si se rechaza
+    // vuelve a faltarle, así que no es lo mismo que llegar de verdad.
+    soloPresunto: maximo >= JORNADA_H && conFirmes < JORNADA_H,
+    faltan,
+    // El turno ya cerró: no es una previsión, es lo que pasó.
+    cerrado: restantes <= 0,
+  };
+}
+
+/**
+ * LOS AVISOS DE UNA PERSONA. Sustituyen a las alertas de Flota Viva, que se
+ * apagan: aquellas eran del COCHE (se desconectó la baliza, rueda en descanso)
+ * y estas son de la PERSONA y de su jornada, que es lo que se llama por
+ * teléfono. Cada uno trae ya su texto y su tono: la pantalla solo pinta.
+ */
+function avisosDe({ proy, rech, rechFranja, salida, just, kmFuera, noSale },
+  { umbralKmFranja = null, umbralSinRespuesta = null } = {}) {
+  const out = [];
+
+  // RUEDA CON LA APP APAGADA (o en descanso) DENTRO DE LA FRANJA. Es la
+  // llamada más concreta que hay: "¿por qué has hecho 24 km fuera de BOLT
+  // desde las ocho?". La respuesta —taller, un recado de tráfico, la oficina
+  // de RRHH— se apunta en la llamada y ESO es la justificación de esos km.
+  if (kmFuera && umbralKmFranja && kmFuera.km >= umbralKmFranja) {
+    const desde = String(kmFuera.franja.ini).padStart(2, '0') + ':00';
+    out.push({
+      codigo: 'km_parado', tono: 'error',
+      etq: String(kmFuera.km).replace('.', ',') + ' km fuera de la app',
+      detalle: 'Desde las ' + desde + ' ha rodado ' + String(kmFuera.km).replace('.', ',') +
+        ' km en descanso o desconectado' +
+        (kmFuera.matriculas.length ? ' (' + kmFuera.matriculas.join(', ') + ')' : '') +
+        '. Llámalo y apunta por qué: taller, un recado de tráfico, RRHH…',
+    });
+  }
+
+  // UNA J RECHAZADA ES UNA LLAMADA NUEVA. Alguien miró el caso y dijo que no,
+  // así que las horas que se daban por tapadas vuelven a faltar y hay que
+  // volver a hablar con el conductor — con el motivo del rechazo delante,
+  // que es lo que hay que contarle.
+  ((just || {}).rechazadas || []).forEach(r => {
+    out.push({
+      codigo: 'j_rechazada', tono: 'error',
+      etq: 'Justificación rechazada' + (r.horas ? ' · ' + String(r.horas).replace('.', ',') + ' h' : ''),
+      detalle: (r.motivo ? '«' + r.motivo + '»' : 'Sin motivo apuntado')
+        + (r.porQuien ? ' · la rechazó ' + r.porQuien : '')
+        + '. Esas horas ya no cuentan: vuelve a llamarlo.',
+    });
+  });
+
+  // Llega, pero solo porque se le cuenta una J que nadie ha aprobado todavía.
+  // No es una alerta —no hay nada que llamar— pero tampoco es "todo bien".
+  if (proy && proy.soloPresunto && salida !== 'pendiente') {
+    out.push({
+      codigo: 'j_presunta', tono: 'presunto',
+      etq: 'Llega con ' + String(proy.presuntas).replace('.', ',') + ' h presuntas',
+      detalle: 'Su justificante está PENDIENTE de aprobar. Si lo rechazan, le faltarán '
+        + String(Math.round(Math.max(0, JORNADA_H - (proy.maximo - proy.presuntas)) * 10) / 10).replace('.', ',') + ' h.',
+    });
+  }
+
+  // CON «NO SALDRÁ» NO HAY ALERTA DE HORAS. Camilo, 01/10/2026: «eso le
+  // quitará también la alerta de "No llegará", ya que resolvimos el por qué no
+  // va a salir». No llegar es justo lo que ya se sabe y está explicado; lo
+  // demás (rechazos, km fuera de la app) sigue saliendo si pasa.
+  if (proy && !proy.alcanza && salida !== 'pendiente' && !noSale) {
+    const faltan = String(proy.faltan).replace('.', ',');
+    if (proy.cerrado) {
+      out.push({ codigo: 'no_llego', tono: 'error', etq: 'No llegó · faltan ' + faltan + ' h',
+        detalle: 'Terminó su turno con ' + String(proy.hechas).replace('.', ',') + ' h de las ' + proy.objetivo + '.' });
+    } else if (salida === 'no_salio') {
+      out.push({ codigo: 'no_llegara', tono: 'error', etq: 'No llegará · faltan ' + faltan + ' h',
+        detalle: 'Aunque saliera ahora mismo solo le da tiempo a ' + String(proy.maximo).replace('.', ',') + ' h. Llámalo.' });
+    } else if (salida === 'conectado' || salida === 'descanso') {
+      // `variante`: el mismo código que «No llegará» (el call center y el
+      // histórico lo agrupan así), pero la pantalla tiene que poder filtrar
+      // SOLO este caso: conectado y no le da el tiempo (06/10/2026).
+      out.push({ codigo: 'no_llegara', variante: 'no_terminara', tono: 'error', etq: 'No terminará la jornada',
+        detalle: 'Lleva ' + String(proy.hechas).replace('.', ',') + ' h y le quedan ' + String(proy.restantes).replace('.', ',') +
+          ': aunque siga hasta el final se queda en ' + String(proy.maximo).replace('.', ',') + ' h. Llámalo y averigua qué pasó.' });
+    } else {
+      // Se desconectó antes de tiempo: es el caso que más se escapa. Y es UN
+      // «NO TERMINARÁ LA JORNADA» MÁS (06/10/2026, Camilo, con Abdeslam: 0,1 h
+      // a las 14:14 y salía «Se fue con 0,1 h», fuera del filtro): la cuenta ya
+      // suma lo que le queda hasta el final de SU turno (17:00 de día, 05:00 de
+      // noche), así que ni volviendo ahora llega a las 8 h. El código se queda
+      // —el call center y el histórico lo separan así—; cambia lo que se lee.
+      out.push({ codigo: 'se_fue_pronto', variante: 'no_terminara', tono: 'error', etq: 'No terminará la jornada',
+        detalle: 'Se fue con ' + String(proy.hechas).replace('.', ',') + ' h y le quedan ' +
+          String(proy.restantes).replace('.', ',') + ' h de turno: aunque vuelva ahora se queda en ' +
+          String(proy.maximo).replace('.', ',') + ' h. Llámalo y averigua qué pasó.' });
+    }
+  }
+  // LOS DOS RECHAZOS NO SON LA MISMA FALTA, y hasta ahora iban en un chip
+  // común ("14 rechazos") que los sumaba. Se separan porque se miden distinto
+  // y se llaman distinto:
+  //
+  //   RECHAZAR A DEDO no está permitido NUNCA —ni antes de ver el viaje ni
+  //   después—, así que basta UNO y cuenta en toda la jornada, a la hora que
+  //   sea.
+  //
+  //   NO RESPONDER aguanta hasta cinco y SOLO dentro de la franja: fuera está
+  //   el cambio de turno, y ahí que se escape alguna oferta es lo normal. Se
+  //   le pide ir conectado en espera, pero el reproche es en su franja.
+  if (rech && rech.rechazados >= 1) {
+    out.push({
+      codigo: 'rechazo_directo', tono: 'error',
+      etq: rech.rechazados + (rech.rechazados === 1 ? ' viaje rechazado' : ' viajes rechazados'),
+      detalle: 'Los rechazó ÉL, con el dedo. No se puede rechazar un viaje, ni antes de verlo ni '
+        + 'después de verlo. Llámalo y apunta qué dice.',
+    });
+  }
+  if (rechFranja && rechFranja.sinResponder >= umbralSinRespuesta) {
+    const desde = String(rechFranja.franja.ini).padStart(2, '0') + ':00';
+    out.push({
+      codigo: 'sin_respuesta', tono: 'error',
+      etq: rechFranja.sinResponder + ' sin contestar',
+      detalle: 'Desde las ' + desde + ' ha dejado pasar ' + rechFranja.sinResponder +
+        ' ofertas sin contestar. Puede ser cobertura o el móvil: llámalo y mira si necesita algo.',
+    });
+  }
+  // El resumen de lo demás (canceladas tras aceptar, tasa baja) sigue a la
+  // vista pero en ámbar: es para mirar, no para llamar.
+  if (rech && rech.ofertas > 0 && rech.tasa != null && rech.tasa < TASA_ROJA && !rech.rechazados) {
+    out.push({
+      codigo: 'aceptacion_baja', tono: 'aviso',
+      etq: rech.tasa + ' % de aceptación',
+      detalle: 'Aceptó ' + rech.aceptados + ' de ' + rech.ofertas + ' ofertas de su jornada · ' +
+        rech.sinResponder + ' sin responder' +
+        (rech.cancelados ? ' · ' + rech.cancelados + ' soltadas tras aceptar' : ''),
+    });
+  }
+  return out;
+}
+
 /**
  * El cockpit entero.
  *
@@ -499,182 +682,6 @@ async function enDirecto({ dia } = {}) {
     return null;
   }
 
-  /**
-   * ¿VA A TERMINAR SU JORNADA? La cuenta que decide si hay que llamar AHORA y no
-   * mañana: lo que lleva hecho más lo que le queda de turno. Si eso no llega a
-   * las 8 h, ya no llega — siga conectado o no—, y es el momento de preguntar
-   * qué ha pasado: si estuvo dos horas en el taller, eso se justifica con una J
-   * y la culpa es nuestra, no suya.
-   */
-  function proyectar(act, vent, just) {
-    if (!vent || !vent.empezada) return null;
-    const hechas = Math.round(((act && act.minutos) || 0) / 6) / 10;
-    // Lo que queda es hasta el final ESTÁNDAR de su turno (17:00 o 05:00), no
-    // hasta que cierra la ventana que mide (24:00 o 12:00): las horas de antes
-    // y de después cuentan, pero el turno acaba a su hora.
-    const fin = vent.finTurno || vent.finPlan;
-    const finVentana = fin ? new Date(fin).getTime() : null;
-    const restantes = finVentana
-      ? Math.max(0, Math.round(((finVentana - Date.now()) / 3600000) * 10) / 10)
-      : 0;
-
-    // LAS HORAS JUSTIFICADAS CUENTAN, Y HASTA AHORA NO CONTABAN NINGUNA.
-    //
-    // Este era el fallo gordo: la proyección sumaba BOLT + lo que queda de turno
-    // y nada más, así que a alguien con tres horas de taller justificadas se le
-    // seguía diciendo "no terminará la jornada" y se le volvía a llamar para
-    // preguntarle lo que ya había contestado. No era el visto bueno lo que lo
-    // frenaba: la J no entraba en la cuenta ni aprobada.
-    //
-    // Y no todas valen igual. Una APROBADA es una hora; una PENDIENTE es una
-    // hora PRESUNTA —vale para no volver a llamar, pero si la rechazan el
-    // agujero vuelve—, y por eso van separadas hasta arriba: la pantalla las
-    // pinta en azul para que nadie las dé por buenas antes de tiempo.
-    const j = just || {};
-    const justificadas = j.estado === 'aprobada' ? (Number(j.horas) || 0) : 0;
-    const presuntas = j.estado === 'pendiente' ? (Number(j.horas) || 0) : 0;
-    const rechazadas = (j.rechazadas || []).length;
-
-    const maximo = Math.round((hechas + restantes + justificadas + presuntas) * 10) / 10;
-    const conFirmes = Math.round((hechas + restantes + justificadas) * 10) / 10;
-    const faltan = Math.round(Math.max(0, JORNADA_H - maximo) * 10) / 10;
-    return {
-      hechas, restantes, justificadas, presuntas, rechazadas,
-      maximo, objetivo: JORNADA_H,
-      alcanza: maximo >= JORNADA_H,
-      // Llega, PERO solo contando lo que aún no ha aprobado nadie. Si se rechaza
-      // vuelve a faltarle, así que no es lo mismo que llegar de verdad.
-      soloPresunto: maximo >= JORNADA_H && conFirmes < JORNADA_H,
-      faltan,
-      // El turno ya cerró: no es una previsión, es lo que pasó.
-      cerrado: restantes <= 0,
-    };
-  }
-
-  /**
-   * LOS AVISOS DE UNA PERSONA. Sustituyen a las alertas de Flota Viva, que se
-   * apagan: aquellas eran del COCHE (se desconectó la baliza, rueda en descanso)
-   * y estas son de la PERSONA y de su jornada, que es lo que se llama por
-   * teléfono. Cada uno trae ya su texto y su tono: la pantalla solo pinta.
-   */
-  function avisosDe({ proy, rech, rechFranja, salida, just, kmFuera, noSale }) {
-    const out = [];
-
-    // RUEDA CON LA APP APAGADA (o en descanso) DENTRO DE LA FRANJA. Es la
-    // llamada más concreta que hay: "¿por qué has hecho 24 km fuera de BOLT
-    // desde las ocho?". La respuesta —taller, un recado de tráfico, la oficina
-    // de RRHH— se apunta en la llamada y ESO es la justificación de esos km.
-    if (kmFuera && UMBRAL_KM_FRANJA && kmFuera.km >= UMBRAL_KM_FRANJA) {
-      const desde = String(kmFuera.franja.ini).padStart(2, '0') + ':00';
-      out.push({
-        codigo: 'km_parado', tono: 'error',
-        etq: String(kmFuera.km).replace('.', ',') + ' km fuera de la app',
-        detalle: 'Desde las ' + desde + ' ha rodado ' + String(kmFuera.km).replace('.', ',') +
-          ' km en descanso o desconectado' +
-          (kmFuera.matriculas.length ? ' (' + kmFuera.matriculas.join(', ') + ')' : '') +
-          '. Llámalo y apunta por qué: taller, un recado de tráfico, RRHH…',
-      });
-    }
-
-    // UNA J RECHAZADA ES UNA LLAMADA NUEVA. Alguien miró el caso y dijo que no,
-    // así que las horas que se daban por tapadas vuelven a faltar y hay que
-    // volver a hablar con el conductor — con el motivo del rechazo delante,
-    // que es lo que hay que contarle.
-    ((just || {}).rechazadas || []).forEach(r => {
-      out.push({
-        codigo: 'j_rechazada', tono: 'error',
-        etq: 'Justificación rechazada' + (r.horas ? ' · ' + String(r.horas).replace('.', ',') + ' h' : ''),
-        detalle: (r.motivo ? '«' + r.motivo + '»' : 'Sin motivo apuntado')
-          + (r.porQuien ? ' · la rechazó ' + r.porQuien : '')
-          + '. Esas horas ya no cuentan: vuelve a llamarlo.',
-      });
-    });
-
-    // Llega, pero solo porque se le cuenta una J que nadie ha aprobado todavía.
-    // No es una alerta —no hay nada que llamar— pero tampoco es "todo bien".
-    if (proy && proy.soloPresunto && salida !== 'pendiente') {
-      out.push({
-        codigo: 'j_presunta', tono: 'presunto',
-        etq: 'Llega con ' + String(proy.presuntas).replace('.', ',') + ' h presuntas',
-        detalle: 'Su justificante está PENDIENTE de aprobar. Si lo rechazan, le faltarán '
-          + String(Math.round(Math.max(0, JORNADA_H - (proy.maximo - proy.presuntas)) * 10) / 10).replace('.', ',') + ' h.',
-      });
-    }
-
-    // CON «NO SALDRÁ» NO HAY ALERTA DE HORAS. Camilo, 01/10/2026: «eso le
-    // quitará también la alerta de "No llegará", ya que resolvimos el por qué no
-    // va a salir». No llegar es justo lo que ya se sabe y está explicado; lo
-    // demás (rechazos, km fuera de la app) sigue saliendo si pasa.
-    if (proy && !proy.alcanza && salida !== 'pendiente' && !noSale) {
-      const faltan = String(proy.faltan).replace('.', ',');
-      if (proy.cerrado) {
-        out.push({ codigo: 'no_llego', tono: 'error', etq: 'No llegó · faltan ' + faltan + ' h',
-          detalle: 'Terminó su turno con ' + String(proy.hechas).replace('.', ',') + ' h de las ' + proy.objetivo + '.' });
-      } else if (salida === 'no_salio') {
-        out.push({ codigo: 'no_llegara', tono: 'error', etq: 'No llegará · faltan ' + faltan + ' h',
-          detalle: 'Aunque saliera ahora mismo solo le da tiempo a ' + String(proy.maximo).replace('.', ',') + ' h. Llámalo.' });
-      } else if (salida === 'conectado' || salida === 'descanso') {
-        // `variante`: el mismo código que «No llegará» (el call center y el
-        // histórico lo agrupan así), pero la pantalla tiene que poder filtrar
-        // SOLO este caso: conectado y no le da el tiempo (06/10/2026).
-        out.push({ codigo: 'no_llegara', variante: 'no_terminara', tono: 'error', etq: 'No terminará la jornada',
-          detalle: 'Lleva ' + String(proy.hechas).replace('.', ',') + ' h y le quedan ' + String(proy.restantes).replace('.', ',') +
-            ': aunque siga hasta el final se queda en ' + String(proy.maximo).replace('.', ',') + ' h. Llámalo y averigua qué pasó.' });
-      } else {
-        // Se desconectó antes de tiempo: es el caso que más se escapa. Y es UN
-        // «NO TERMINARÁ LA JORNADA» MÁS (06/10/2026, Camilo, con Abdeslam: 0,1 h
-        // a las 14:14 y salía «Se fue con 0,1 h», fuera del filtro): la cuenta ya
-        // suma lo que le queda hasta el final de SU turno (17:00 de día, 05:00 de
-        // noche), así que ni volviendo ahora llega a las 8 h. El código se queda
-        // —el call center y el histórico lo separan así—; cambia lo que se lee.
-        out.push({ codigo: 'se_fue_pronto', variante: 'no_terminara', tono: 'error', etq: 'No terminará la jornada',
-          detalle: 'Se fue con ' + String(proy.hechas).replace('.', ',') + ' h y le quedan ' +
-            String(proy.restantes).replace('.', ',') + ' h de turno: aunque vuelva ahora se queda en ' +
-            String(proy.maximo).replace('.', ',') + ' h. Llámalo y averigua qué pasó.' });
-      }
-    }
-    // LOS DOS RECHAZOS NO SON LA MISMA FALTA, y hasta ahora iban en un chip
-    // común ("14 rechazos") que los sumaba. Se separan porque se miden distinto
-    // y se llaman distinto:
-    //
-    //   RECHAZAR A DEDO no está permitido NUNCA —ni antes de ver el viaje ni
-    //   después—, así que basta UNO y cuenta en toda la jornada, a la hora que
-    //   sea.
-    //
-    //   NO RESPONDER aguanta hasta cinco y SOLO dentro de la franja: fuera está
-    //   el cambio de turno, y ahí que se escape alguna oferta es lo normal. Se
-    //   le pide ir conectado en espera, pero el reproche es en su franja.
-    if (rech && rech.rechazados >= 1) {
-      out.push({
-        codigo: 'rechazo_directo', tono: 'error',
-        etq: rech.rechazados + (rech.rechazados === 1 ? ' viaje rechazado' : ' viajes rechazados'),
-        detalle: 'Los rechazó ÉL, con el dedo. No se puede rechazar un viaje, ni antes de verlo ni '
-          + 'después de verlo. Llámalo y apunta qué dice.',
-      });
-    }
-    if (rechFranja && rechFranja.sinResponder >= UMBRAL_SIN_RESPUESTA) {
-      const desde = String(rechFranja.franja.ini).padStart(2, '0') + ':00';
-      out.push({
-        codigo: 'sin_respuesta', tono: 'error',
-        etq: rechFranja.sinResponder + ' sin contestar',
-        detalle: 'Desde las ' + desde + ' ha dejado pasar ' + rechFranja.sinResponder +
-          ' ofertas sin contestar. Puede ser cobertura o el móvil: llámalo y mira si necesita algo.',
-      });
-    }
-    // El resumen de lo demás (canceladas tras aceptar, tasa baja) sigue a la
-    // vista pero en ámbar: es para mirar, no para llamar.
-    if (rech && rech.ofertas > 0 && rech.tasa != null && rech.tasa < TASA_ROJA && !rech.rechazados) {
-      out.push({
-        codigo: 'aceptacion_baja', tono: 'aviso',
-        etq: rech.tasa + ' % de aceptación',
-        detalle: 'Aceptó ' + rech.aceptados + ' de ' + rech.ofertas + ' ofertas de su jornada · ' +
-          rech.sinResponder + ' sin responder' +
-          (rech.cancelados ? ' · ' + rech.cancelados + ' soltadas tras aceptar' : ''),
-      });
-    }
-    return out;
-  }
-
   /** La actividad, con los nombres que espera la pantalla. */
   function paraPintar(a) {
     if (!a) return null;
@@ -769,6 +776,8 @@ async function enDirecto({ dia } = {}) {
   // que se pidió.
   const UMBRAL_SIN_RESPUESTA = (cfgAlertas && cfgAlertas.tipos.sin_respuesta.activo)
     ? Number(cfgAlertas.tipos.sin_respuesta.umbral) || 5 : null;
+  // Los dos umbrales, tal cual, para `avisosDe` (que ya no los lee de aquí).
+  const UMBRALES_AVISOS = { umbralKmFranja: UMBRAL_KM_FRANJA, umbralSinRespuesta: UMBRAL_SIN_RESPUESTA };
   /** Los "sin contestar" de la franja de una persona, sumando sus cuentas. */
   const rechFranjaDe = cuentas => {
     if (!franjaViva || !UMBRAL_SIN_RESPUESTA) return null;
@@ -880,7 +889,7 @@ async function enDirecto({ dia } = {}) {
       // de esta lista.
       kmFranja: kmFranjaDe([a.uuid]),
       avisos: avisosDe({ proy: null, rech: rechazosDe(a._turno).get(a.uuid) || null,
-        rechFranja: rechFranjaDe([a.uuid]), salida: 'salio', kmFuera: kmFranjaDe([a.uuid]) }),
+        rechFranja: rechFranjaDe([a.uuid]), salida: 'salio', kmFuera: kmFranjaDe([a.uuid]) }, UMBRALES_AVISOS),
       noSale: noSaleDe(idDeUuid.get(a.uuid)),
       slack: slackDe(idDeUuid.get(a.uuid)),
     }))
@@ -1059,7 +1068,7 @@ async function enDirecto({ dia } = {}) {
         kmFranja: kmF,
         rechazos: rech.ofertas ? rech : null,
         avisos: avisosDe({ proy, rech: rech.ofertas ? rech : null, rechFranja: rechFranjaDe(cuentas),
-          salida, just, kmFuera: kmF, noSale }),
+          salida, just, kmFuera: kmF, noSale }, UMBRALES_AVISOS),
         // Las marcas del día (db/170): por qué no saldrá, y si quedó traza en Slack.
         noSale,
         slack: slackDe(f.conductorId),
@@ -1148,4 +1157,4 @@ async function enDirecto({ dia } = {}) {
   };
 }
 
-module.exports = { enDirecto, salidaDe, cubiertoPorElPlan };
+module.exports = { enDirecto, salidaDe, cubiertoPorElPlan, proyectar, avisosDe, JORNADA_H };
