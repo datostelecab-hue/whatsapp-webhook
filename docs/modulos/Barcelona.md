@@ -1,5 +1,5 @@
 ---
-tags: [modulo, barcelona, sedes, planificador, horas, taller, plantilla, seleccion, ett]
+tags: [modulo, barcelona, sedes, planificador, horas, taller, plantilla, seleccion, ett, control]
 ruta: /barcelona
 codigo: modules/Barcelona
 fecha: 2026-10-07
@@ -21,7 +21,7 @@ Las piezas de datos (de dónde salen sus horas y sus coches, y por qué van en t
 El login tiene un selector **Madrid / Barcelona** (se recuerda el último en ese navegador). La sede viaja en la cookie de sesión como el tema (`services/sesion.js`, `SEDES` y `sedeValida`), y se conserva al re-emitirla (cambiar el tema o la contraseña). Ver [[Usuarios y permisos]].
 
 - **Madrid** es el ERP de siempre.
-- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**.
+- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**. Desde el 21/12/2026, **Control** (con la llave de Control de Madrid).
 - En las dos, arriba del menú, **«Ir a Madrid» / «Ir a Barcelona»** cambia de sede sin volver a entrar (`POST /sede`).
 - **El menú lateral es el de la PÁGINA, no el de la sesión** (11/12/2026). Lo que cuelga de `/barcelona` lleva el de Barcelona y lo demás (Inicio, Chat, Tablero y todo Madrid) el de Madrid: `sesion.sedeDeLaPagina`, en `res.locals.sedeMenu`. Antes salía de la sesión, que es una para todas las pestañas: con una pestaña en cada sede, o abriendo un enlace de la otra sede, se veía el menú equivocado. Selección y ETT ya pintaban el de su página, y por eso pasaba «a veces». La sede de la sesión solo decide adónde se cae al entrar.
 - **Cualquier usuario** puede elegir Barcelona (Camilo). Por eso `/barcelona` no tiene clave en el catálogo de permisos: lo que no está en el catálogo es libre para quien está dentro.
@@ -615,6 +615,53 @@ El primer módulo de Madrid montado con la receta de las sedes ([[Sedes#Barcelon
 - **El Excel del taller**, subido aquí, apunta solo los de Barcelona. Los de Madrid que vengan en él no se apuntan, y se dice cuáles. El «todo en Falta» va solo a los coches de Barcelona sin ninguna inspección.
 - **Madrid no cambia**: sigue viendo sus coches y los de cualquier sede con inspección, e importando el Excel entero.
 
+## Control (`/barcelona/control`, 21/12/2026)
+
+La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién tenía que salir y no salió solo se sabía al día siguiente, con el reporte. Es la fase «Control» del plan del 16/12, adelantada: solo necesita el planificador y los apuntes de BOLT, que ya estaban.
+
+### Lo que decidió Camilo (21/12/2026)
+
+- **Alcance:** «En directo» más apuntar la **llamada** y el **«No saldrá»**. Sin J y sin Histórico.
+- **Llave:** la de Control de Madrid (`/control`). Quien la tiene entra en los dos.
+- **Horarios:** los de Madrid. El día se reclama desde las 05:00 y acaba a las 17:00; la noche, de 17:00 a 05:00. Jornada de 8 h.
+- **Frescura:** la que hay. BOLT de Barcelona entra cada 10 minutos (unos 5 de retraso) y no se toca la ingesta: arriba se dice «Datos de BOLT de las 13:48 · hace 6 min», en ámbar si pasa de 20.
+
+### Qué se ve
+
+**La pantalla de Madrid** (`controlDirecto.ejs`), colgada de `/barcelona/control` con su `base`. No es una copia: lo que no hay se apaga con `puede` y `columnas` (ver [[Control En directo]]).
+
+- **Pestañas Día, Noche y NN.** Una fila por persona que hoy TRABAJA según el planificador: los fijos que no libran y la persona de cada casilla de CT, en la plaza que coge hoy (`barcelona.plan.planDelDia`). Quien libra no tiene fila; si trabaja, va a NN («Libra hoy · 1234ABC»).
+- **NN:** quien trabaja hoy sin plaza, o en su libranza, partido en día y noche por su hora de inicio (como `informe.sinPlan`). «Solo en BOLT · sin ficha» si su cuenta no tiene ficha.
+- **Cada fila:** nombre, teléfono, matrícula y cuadrante («C3 · zona»), qué hace ahora, sus horas efectivas del turno, su promedio del mes **sin letra** y los avisos de horas («No llegará», «No terminará la jornada»). Los grupos y los tres filtros, los de Madrid.
+- **Se apunta** la llamada (con resultado y nota) y el «No saldrá» (los seis motivos y el comentario). El historial de llamadas de la persona también se abre.
+- **El nombre y el teléfono son los de la ficha** si la cuenta la tiene; si no, los de BOLT.
+
+### Las cuentas sin ficha
+
+**5 de las 24 plazas de ese día (producción, 21/12) eran de cuentas de BOLT sin ficha enlazada.** Salen con su estado y sus horas, pero con el chip «Sin ficha» en vez de los botones: la llamada y el «No saldrá» se apuntan a una ficha. Se arregla enlazando la cuenta en la Plantilla de Barcelona.
+
+### Cómo está hecho
+
+- **Las reglas son las de Madrid.** `salidaDe`, `proyectar` y `avisosDe` del cockpit (`modules/Control/cockpit.service.js`), llamadas sin rechazos, sin km y sin J: solo salen los avisos de horas.
+- **Las horas, la misma cuenta que el reporte**: `repartoTurnos.repartir` con `planDesde`. Día de 00:00 a 24:00, noche de 12:00 a 12:00; viaje + espera, el descanso aparte. Las de un día cerrado son las del reporte, plaza a plaza.
+- **El ahora**, de los mismos apuntes: `barcelona.horas.estadoAhora`, el último apunte de cada cuenta con el desempate de la casa y el tope de 6 h (un trabajo sin apuntes más de 6 h es desconectado, como corta `intervalos`). La pantalla lo pide cada 60 s.
+- **Varias cuentas de una ficha** se funden en una fila, como `fundirActividad` en Madrid.
+- **La jornada** va de 05:00 a 05:00: de madrugada sigue la de ayer (`barcelona.control.jornadaDe`).
+- **Una lectura para todos:** `directo()` se guarda 20 s y quien llega mientras se lee espera a la misma lectura. Cada escritura lo vacía.
+- **Las llamadas y el «No saldrá» llevan su sede** (db/335). Se entra por `modules/Control/control.service` con `{ sede: 'barcelona' }`, nunca por sus repositorios. Antes de escribir se comprueba que la persona es de Barcelona (cuenta de BOLT de la sede o ficha de la sede); si no, 400 «Esa persona no es de Barcelona.».
+- **El «No saldrá» es uno por persona, jornada y sede** (db/335 cambia el índice único): en las fichas de Madrid con cuenta de BOLT de Barcelona, lo que marca o quita un Control no toca lo del otro.
+- **Sin db/335** se ve todo (sin marcas ni llamadas) y al apuntar sale «Falta aplicar db/335…».
+
+### Lo que queda fuera
+
+- J y −J: en Barcelona aún no hay bitácora ni nómina que las use.
+- Rechazos y ofertas sin contestar: los pedidos de Barcelona entran cada 60 min.
+- Km, trazos y avisos del coche: el odómetro de Mapon no se ingiere para Barcelona.
+- TodoTurno, Histórico, campañas, Call Center, alertas por WhatsApp, cumpleaños y las herramientas del asistente de IA. Las rutas no existen: dan 404.
+- Traer BOLT de Barcelona más a menudo.
+
+Pruebas: `test/barcelona-control.test.js` (las reglas con un reloj fijo, las horas contra el reporte, las sedes de las llamadas, el 400, las llaves y el 404). La prueba de humo contra la copia local está en «Scripts de análisis/control-barcelona/humo-control.js».
+
 ## Las piezas
 
 ```
@@ -622,13 +669,16 @@ barcelona.controller.js   las rutas (sin lógica)
 mantenimientos.controller.js · mantenimientos.service.js
                           Mantenimientos: el taller de Madrid con la sede fijada en Barcelona
 visibilidad.service.js    la Visibilidad: los datos de Barcelona con las cuentas de Madrid
+control.controller.js · control.service.js · barcelona.control.js
+                          el Control (21/12/2026): las rutas, lo que se lee y se comprueba, y el armado puro con
+                          el contrato del cockpit de Madrid
 recaudacion.controller.js · recaudacion.service.js
                           la recaudación de Madrid armada con sus tablas, su efectivo y su llave
 barcelona.service.js      el planificador (el tablero de un día, las comprobaciones de cada escritura) y el reporte
 barcelona.plan.js         puro: las reglas del plan (quién trabaja, quién libra, qué coge cada casilla de CT,
                           dónde hay hueco, qué plaza se repite, quién dobla)
 barcelona.horas.js        puro: de los apuntes de BOLT a los ratos de trabajo, el reporte y la semana con el
-                          plan del día, y el promedio de horas
+                          plan del día, el promedio de horas y qué hace cada uno ahora (estadoAhora)
 barcelona.excel.js        el Excel del reporte
 barcelona.planificador.excel.js
                           el Excel del planificador (lo que se ve: el día, la zona y el buscador)

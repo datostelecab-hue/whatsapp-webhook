@@ -144,5 +144,5 @@ La sede de Madrid es una constante en `v_empleo`, `v_state_log` y `v_pedido`: al
 
 `node scripts/comprobar-sedes.js` falla si a un módulo de la lista le falta el montaje, el menú o la prueba, o si sus ficheros leen a pelo lo que solo es de Madrid (una línea que de verdad lo necesita lleva `sede-ok: <por qué>`).
 
-**Ya en las dos sedes:** [[Inspeccion de vehiculos]] (16/12/2026).
+**Ya en las dos sedes:** [[Inspeccion de vehiculos]] (16/12/2026) y el **Control «En directo»** (21/12/2026, `/control`, ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]). El Control no es una fábrica `crear({ sede })`: Barcelona no tiene Flota viva ni el Cuadrante de Madrid, así que lee lo suyo en `modules/Barcelona/control.service.js` y arma el contrato del cockpit en `barcelona.control.js` (puro), con las reglas de Madrid (`salidaDe`, `proyectar`, `avisosDe`). La pantalla es la de Madrid con su `base`. Las llamadas y el «No saldrá» llevan su sede en una columna (db/335): no vale mirar la sede de la ficha, porque hay fichas de Madrid con cuenta de BOLT de Barcelona.
 

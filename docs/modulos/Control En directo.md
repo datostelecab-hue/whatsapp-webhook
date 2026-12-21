@@ -296,6 +296,15 @@ Dos arreglos, ninguno toca un número:
 
 El reparto lo usan también Visibilidad, el panel de Inicio, el Reporte de horas, el de turnos y Barcelona: todos heredan la mejora sin tocarlos. La Bitácora no, porque lee su histórico sellado.
 
+## Una pantalla para las dos sedes (21/12/2026)
+
+El Control de Barcelona (`/barcelona/control`, ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]) es **esta misma pantalla**, no una copia.
+
+- **La pantalla pregunta a su `base`.** `controlDirecto.js` y `historial-llamadas.js` piden a `BASE + '/api/...'`, y la vista recibe `base`, `sedeNombre`, `puede` (J, −J, Slack, trazos, avisos del coche; y `historico` y `campanas`, que solo cambian lo que prometen los textos de la llamada y del «No saldrá»), `columnas` (km, aceptados), `pestanas` y `refrescoAhoraMs`. Madrid no manda nada y los valores por defecto son los de siempre: Madrid no cambia. `control-nav` admite `navBase` y `navSolo`. Una fila «Sin ficha» (Barcelona) con un aviso rojo se queda en rojo quieto y no cuenta en «Alertas sin atender»: sin ficha no se le puede apuntar respuesta, y su chip ya dice que hay que enlazar la cuenta.
+- **Lo que Barcelona añade a la respuesta:** `datosDe` (de cuándo es el dato de BOLT: «Datos de BOLT de las HH:MM · hace N min»), `sinFicha` en las filas cuya cuenta no tiene ficha (sin llamada ni «No saldrá», con el chip que lo explica) y el promedio sin letra (`rendimiento.sinLetra`, que pinta `chipRend` con las horas solas).
+- **`proyectar` y `avisosDe` son funciones del módulo**, exportadas y puras: el reloj y los dos umbrales les llegan por parámetro. Barcelona las llama con sus datos y la regla de «No llegará» y «No terminará la jornada» vive en un solo sitio. La traza de `enDirecto` de tres días cerrados dio lo mismo antes y después.
+- **Las llamadas y el «No saldrá» llevan su sede** (db/335, columna `sede` en `llamada_seguimiento` y `control_no_sale`, `'madrid'` por defecto). Las lecturas de Madrid filtran la suya; lo que va por una persona (su historial) no se filtra. El «No saldrá» vigente es **uno por persona, jornada y sede** (`uq_no_sale_vigente_sede` sustituye a `uq_no_sale_vigente`): una ficha de Madrid con cuenta de Barcelona puede tener uno en cada Control, y marcar o quitar en uno no toca el del otro. Entre subir el código y aplicar db/335, Madrid sigue igual y Barcelona dice «Falta aplicar db/335» al apuntar.
+
 ## Ver también
 
 [[Control]] · [[Control Alertas]] · [[Control Reportes]] · [[Flota viva]] · [[BOLT]] · [[Mapon]] · [[Jornada y turnos]] · [[Glosario]]

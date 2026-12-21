@@ -1,11 +1,28 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-18
+actualizado: 2026-12-21
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-21 · Barcelona tiene su Control: «En directo», la llamada y el «No saldrá»
+
+Camilo pidió la primera versión del Control de Barcelona, adelantada a portal y RR. HH. porque solo necesita el planificador y los apuntes de BOLT. Al preguntarle eligió:
+- **Alcance:** «En directo» más la llamada y el «No saldrá». Sin J y sin Histórico.
+- **Llave:** la de Control de Madrid: quien la tiene entra en los dos.
+- **Horarios:** los de Madrid (el día se reclama desde las 05:00 y acaba a las 17:00; la noche, de 17:00 a 05:00; jornada de 8 h).
+- **Frescura:** los datos de BOLT como entran (cada 10 minutos), y la pantalla dice de cuándo son. No se toca la ingesta.
+
+Cómo se hizo, para no tener dos Controles que digan cosas distintas:
+- **Una sola pantalla**, la de Madrid, que pregunta a su `base`; lo que Barcelona no tiene se apaga.
+- **Las reglas de Madrid**: `proyectar` y `avisosDe` salen del cockpit a funciones puras, y Barcelona las llama con sus datos. Las horas, con la misma cuenta que su reporte.
+- **Las llamadas y el «No saldrá» llevan una columna `sede`** (db/335): es lo que se decidió el 16/12 para las tablas propias de cada módulo. Mirar la sede de la ficha no vale: hay fichas de Madrid con cuenta de BOLT de Barcelona.
+
+Queda fuera: J y −J, rechazos, km y trazos, Histórico, campañas, Call Center y alertas.
+
+→ [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]] · [[Control En directo#Una pantalla para las dos sedes (21/12/2026)]]
 
 ## 2026-12-18 · Las J pasan dos aprobaciones
 
