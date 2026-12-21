@@ -137,6 +137,7 @@ Y no todas valen igual. Una **aprobada** es una hora; una **pendiente** es una h
 
 | Código | Cuándo salta |
 |---|---|
+| `espera_larga` | lleva **más de media hora seguida en espera**, conectado y sin viaje (21/12/2026, también en Barcelona; ver abajo) |
 | `km_parado` | ha rodado km fuera de la app **dentro de la franja** (ver abajo) |
 | `j_rechazada` | alguien miró el caso y dijo que no: esas horas vuelven a faltar, hay que volver a llamar con el motivo delante |
 | `j_presunta` | llega, pero solo contando una J pendiente de aprobar |
@@ -144,6 +145,16 @@ Y no todas valen igual. Una **aprobada** es una hora; una **pendiente** es una h
 | `rechazo_directo` | **al primero**: los rechazó él, con el dedo |
 | `sin_respuesta` | dejó pasar ofertas sin contestar dentro de la franja |
 | `aceptacion_baja` | ámbar, no rojo: es para mirar, no para llamar |
+
+### Más de media hora en espera (21/12/2026)
+
+Camilo: *«una nueva alarma tanto en Barcelona como en Madrid, que salga en rojo cuando un conductor esté más de media hora en espera»*. Es `espera_larga`, en `avisosDe`, la misma regla para las dos sedes:
+
+- **Cuenta la espera SEGUIDA de ahora**, no la de la jornada: desde que entró en espera hasta este momento. En cuanto le entra un viaje o se va a descanso, el aviso desaparece (lo quita el ahora de la pantalla sin esperar a la carga entera).
+- **De dónde sale «desde cuándo».** En Madrid, de la foto del ahora (`flotaViva/ahora.js`): con la API v2 es el `changed_at` de BOLT. En Barcelona, de `barcelona.horas.estadoAhora`, que ahora da el **principio de la racha**: BOLT repite a veces el mismo estado y un apunte repetido no reinicia la espera. Barcelona va con sus datos como entran (cada 10 min): un viaje que entró después de la última pasada aún no se ve.
+- **Umbral:** 30 min (`CONTROL_ESPERA_LARGA_MIN`). **Techo:** una espera de más de 12 h no avisa: no es alguien esperando, es un dato que se ha quedado parado (en la copia local, con los datos del 11/12, salían «245 h»).
+- **Cada espera pide su respuesta.** El aviso lleva `desde`, y una respuesta apuntada antes de esa hora era de otra espera: la fila vuelve a latir.
+- **En el call center** se clasifica como «Operativa · Servicio · Espera extendida». **El Histórico no la copia** del cockpit (es de un momento y un día cerrado no la puede reconstruir); lo que se contestó sigue en sus llamadas.
 
 ### El filtro «No terminará la jornada» (06/10/2026)
 

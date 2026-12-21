@@ -7,6 +7,10 @@ actualizado: 2026-12-21
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-21 · Aviso en rojo con más de media hora en espera, en Madrid y en Barcelona
+
+Camilo pidió una alarma nueva en los dos Controles: en rojo cuando un conductor lleva más de media hora en espera. Es un aviso más de la fila (`espera_larga`), con la misma regla para las dos sedes, y como los demás late hasta que se apunta la respuesta en la llamada. Cuenta la espera seguida de ahora, se va en cuanto le entra un viaje, y cada espera nueva pide su respuesta. → [[Control En directo#Más de media hora en espera (21/12/2026)]]
+
 ## 2026-12-21 · Barcelona tiene su Control: «En directo», la llamada y el «No saldrá»
 
 Camilo pidió la primera versión del Control de Barcelona, adelantada a portal y RR. HH. porque solo necesita el planificador y los apuntes de BOLT. Al preguntarle eligió:

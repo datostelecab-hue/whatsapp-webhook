@@ -44,8 +44,16 @@ const ALERTA = {
   rechazo_directo: 'Viajes rechazados a dedo',
   sin_respuesta: 'Ofertas sin contestar',
   aceptacion_baja: 'Tasa de aceptación baja',
+  espera_larga: 'Más de media hora en espera',
 };
 const nombreAlerta = (codigo, etq) => ALERTA[codigo] || String(etq || codigo || '');
+
+// LO QUE EL PARTE NO COPIA DEL COCKPIT. Las dos de franja se reconstruyen aparte
+// (`alertasDeFranja`, las dos franjas del día). La espera larga (21/12/2026) es
+// de un momento —sale mientras dura y se va cuando entra un viaje— y un día
+// cerrado no la puede reconstruir: si se copiara, el parte de hoy diría una
+// cosa y el de mañana otra. Lo que se contestó de ella sigue en las llamadas.
+const FUERA_DEL_PARTE = ['km_parado', 'sin_respuesta', 'espera_larga'];
 
 /**
  * LAS ALERTAS DE FRANJA DE UN DÍA ENTERO, reconstruidas.
@@ -230,7 +238,7 @@ async function parte(dia) {
       // cerradas o no— y no del cockpit, que solo conoce la que está en curso.
       // Por eso se quitan de la lista del cockpit antes de juntarlas: si no,
       // la de la mañana saldría dos veces mientras sigue siendo de hoy.
-      alertas: (f.avisos || []).filter(a => !['km_parado', 'sin_respuesta'].includes(a.codigo))
+      alertas: (f.avisos || []).filter(a => !FUERA_DEL_PARTE.includes(a.codigo))
         .concat(franjas.get(cid) || []).map(av => {
         const dicha = suyas.flatMap(l => (l.alertas || [])
           .filter(x => x.alerta === av.codigo)
@@ -356,7 +364,7 @@ async function parte(dia) {
         // Un NN tiene DOS filas (día y noche) a propósito, así que cada una se
         // queda con la franja de su turno: la de mañana es del día y la de las
         // 20:00 es de la noche. Si no, el mismo aviso saldría en las dos.
-        alertas: (n.avisos || []).filter(a => !['km_parado', 'sin_respuesta'].includes(a.codigo))
+        alertas: (n.avisos || []).filter(a => !FUERA_DEL_PARTE.includes(a.codigo))
           .concat((franjas.get(cid) || []).filter(a =>
             (a.franja === 'manana' ? 'dia' : 'noche') === (n.turno || 'dia'))).map(av => {
             const dicha = suyas.flatMap(l => (l.alertas || [])

@@ -191,7 +191,7 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
   function actividad(cuentas, turno) {
     const vent = ventanas[turno];
     const ini = vent.ini.getTime(), fin = Math.min(vent.finPlan.getTime(), ahoraMs);
-    let seg = 0, segDescanso = 0, primera = null, ultima = null, sitAhora = null, uuidAhora = null;
+    let seg = 0, segDescanso = 0, primera = null, ultima = null, sitAhora = null, uuidAhora = null, desdeAhora = null;
     const porMat = new Map();
     cuentas.forEach(u => {
       seg += segDe(u, turno);
@@ -208,7 +208,9 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
         if (b > a) segDescanso += (b - a) / 1000;
       });
       // La cuenta que está conectada AHORA es la que manda, como en Madrid.
-      if (!vent.terminada && !uuidAhora && conectadaAhora(u)) { uuidAhora = u; sitAhora = vivo.get(u).situacion; }
+      if (!vent.terminada && !uuidAhora && conectadaAhora(u)) {
+        uuidAhora = u; sitAhora = vivo.get(u).situacion; desdeAhora = vivo.get(u).desde;
+      }
     });
     if (!(seg > 0) && !(segDescanso > 0) && !uuidAhora) return null;
     const matriculas = [...porMat.entries()].sort((a, b) => b[1] - a[1]).map(x => x[0]);
@@ -220,9 +222,22 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
       km: 0, kmFuera: 0, fuenteKm: null,
       primera: iso(primera), ultima: iso(ultima),
       conectadoAhora: !!uuidAhora, situacionAhora: sitAhora || (vent.terminada ? null : 'desconectado'),
+      // Desde cuándo está en lo que está (el principio de la racha): para la
+      // espera larga. No se pinta.
+      desdeAhora: uuidAhora ? desdeAhora : null,
       matriculas, matricula: matriculas[0] || null,
     };
   }
+
+  /**
+   * LA ESPERA SEGUIDA QUE LLEVA AHORA (21/12/2026): { desde, minutos } si está
+   * conectado en espera, o null. Con los datos de BOLT como entran: si le ha
+   * entrado un viaje después de la última pasada, aún sale en espera; la
+   * pantalla dice de cuándo son los datos.
+   */
+  const esperaDe = act => (act && act.conectadoAhora && act.situacionAhora === 'espera' && act.desdeAhora != null
+    ? { desde: iso(act.desdeAhora), minutos: Math.max(0, Math.floor((ahoraMs - act.desdeAhora) / 60000)) }
+    : null);
 
   // ── EL PLAN DE HOY: una fila por persona y turno ──────────────────────────
   // Quien TRABAJA hoy según su planificador: los fijos que no libran y la
@@ -258,8 +273,8 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
         justificante: null,
         kmFranja: null,
         rechazos: null,
-        // Sin rechazos, sin km y sin J: solo salen los avisos de horas.
-        avisos: avisosDe({ proy, rech: null, rechFranja: null, salida, just: null, kmFuera: null, noSale }),
+        // Sin rechazos, sin km y sin J: salen los avisos de horas y la espera larga.
+        avisos: avisosDe({ proy, rech: null, rechFranja: null, salida, just: null, kmFuera: null, noSale, espera: esperaDe(act) }),
         noSale,
         slack: null,
         turno,
@@ -351,7 +366,7 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
         incidencias: [],
         rechazos: null,
         kmFranja: null,
-        avisos: avisosDe({ proy: null, rech: null, rechFranja: null, salida: 'salio', kmFuera: null }),
+        avisos: avisosDe({ proy: null, rech: null, rechFranja: null, salida: 'salio', kmFuera: null, espera: esperaDe(act) }),
         noSale: noSaleDe(cid),
         slack: null,
         sinFicha: !cid,

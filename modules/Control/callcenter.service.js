@@ -385,6 +385,8 @@ const DESDE_ALERTA = {
   no_llego: ['Asistencia', 'Conexión', 'No llegará a sus horas'],
   se_fue_pronto: ['Asistencia', 'Conexión', 'Se fue antes de terminar'],
   km_parado: ['Operativa', 'Recorridos', 'Km fuera de la aplicación'],
+  // Más de media hora en espera (21/12/2026): es la «espera extendida» de siempre.
+  espera_larga: ['Operativa', 'Servicio', 'Espera extendida'],
   rueda_caido: ['Conducta', 'Uso del vehículo', 'Uso personal del coche'],
   rueda_descanso: ['Conducta', 'Uso del vehículo', 'Uso personal del coche'],
   j_rechazada: ['Asistencia', 'Ausencias', 'Justificante de ausencia'],

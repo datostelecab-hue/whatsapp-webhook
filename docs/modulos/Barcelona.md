@@ -632,7 +632,7 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 
 - **Pestañas Día, Noche y NN.** Una fila por persona que hoy TRABAJA según el planificador: los fijos que no libran y la persona de cada casilla de CT, en la plaza que coge hoy (`barcelona.plan.planDelDia`). Quien libra no tiene fila; si trabaja, va a NN («Libra hoy · 1234ABC»).
 - **NN:** quien trabaja hoy sin plaza, o en su libranza, partido en día y noche por su hora de inicio (como `informe.sinPlan`). «Solo en BOLT · sin ficha» si su cuenta no tiene ficha.
-- **Cada fila:** nombre, teléfono, matrícula y cuadrante («C3 · zona»), qué hace ahora, sus horas efectivas del turno, su promedio del mes **sin letra** y los avisos de horas («No llegará», «No terminará la jornada»). Los grupos y los tres filtros, los de Madrid.
+- **Cada fila:** nombre, teléfono, matrícula y cuadrante («C3 · zona»), qué hace ahora, sus horas efectivas del turno, su promedio del mes **sin letra** y los avisos de horas («No llegará», «No terminará la jornada») y el de **más de media hora en espera** (21/12/2026, el mismo de Madrid; ver [[Control En directo#Más de media hora en espera (21/12/2026)]]). Los grupos y los tres filtros, los de Madrid.
 - **Se apunta** la llamada (con resultado y nota) y el «No saldrá» (los seis motivos y el comentario). El historial de llamadas de la persona también se abre.
 - **El nombre y el teléfono son los de la ficha** si la cuenta la tiene; si no, los de BOLT.
 
@@ -642,7 +642,7 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 
 ### Cómo está hecho
 
-- **Las reglas son las de Madrid.** `salidaDe`, `proyectar` y `avisosDe` del cockpit (`modules/Control/cockpit.service.js`), llamadas sin rechazos, sin km y sin J: solo salen los avisos de horas.
+- **Las reglas son las de Madrid.** `salidaDe`, `proyectar` y `avisosDe` del cockpit (`modules/Control/cockpit.service.js`), llamadas sin rechazos, sin km y sin J: salen los avisos de horas y la espera larga.
 - **Las horas, la misma cuenta que el reporte**: `repartoTurnos.repartir` con `planDesde`. Día de 00:00 a 24:00, noche de 12:00 a 12:00; viaje + espera, el descanso aparte. Las de un día cerrado son las del reporte, plaza a plaza.
 - **El ahora**, de los mismos apuntes: `barcelona.horas.estadoAhora`, el último apunte de cada cuenta con el desempate de la casa y el tope de 6 h (un trabajo sin apuntes más de 6 h es desconectado, como corta `intervalos`). La pantalla lo pide cada 60 s.
 - **Varias cuentas de una ficha** se funden en una fila, como `fundirActividad` en Madrid.

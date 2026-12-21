@@ -145,6 +145,23 @@ const JORNADA_H = Number(process.env.CONTROL_JORNADA_H || 8);
 // normal (va lejos, va a comer); rechazarlo casi todo es no estar trabajando.
 const RECHAZOS_ROJO = Number(process.env.CONTROL_RECHAZOS_ROJO || 15);
 const TASA_ROJA = Number(process.env.CONTROL_TASA_ACEPTACION_ROJA || 50);
+// MÁS DE MEDIA HORA EN ESPERA (Camilo, 21/12/2026): conectado y disponible,
+// pero sin que le entre un viaje. A partir de aquí, aviso en rojo.
+const ESPERA_LARGA_MIN = Number(process.env.CONTROL_ESPERA_LARGA_MIN || 30);
+// Y un techo: ninguna espera de verdad dura más que un turno. Una de más de 12 h
+// es un dato que se ha quedado parado (el motor atascado, una copia vieja), no
+// alguien esperando, y avisar de «En espera · 245 h» solo confunde.
+const ESPERA_MAX_MIN = 12 * 60;
+
+/** «42 min», «1 h», «1 h 12 min». */
+function duracionTexto(min) {
+  const m = Math.max(0, Math.floor(Number(min) || 0));
+  if (m < 60) return m + ' min';
+  return Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' min' : '');
+}
+/** La hora de un instante en Madrid, «15:58». */
+const horaMadrid = v => new Date(v).toLocaleTimeString('es-ES',
+  { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Madrid' });
 function salidaDe(a, vent) {
   if (!vent) return 'pendiente';
   // MEDIR NO ES RECLAMAR. La ventana de la noche se abre a mediodía para que lo
@@ -232,9 +249,27 @@ function proyectar(act, vent, just, ahoraMs = Date.now()) {
  * y estas son de la PERSONA y de su jornada, que es lo que se llama por
  * teléfono. Cada uno trae ya su texto y su tono: la pantalla solo pinta.
  */
-function avisosDe({ proy, rech, rechFranja, salida, just, kmFuera, noSale },
-  { umbralKmFranja = null, umbralSinRespuesta = null } = {}) {
+function avisosDe({ proy, rech, rechFranja, salida, just, kmFuera, noSale, espera },
+  { umbralKmFranja = null, umbralSinRespuesta = null, umbralEsperaMin = ESPERA_LARGA_MIN } = {}) {
   const out = [];
+
+  // MÁS DE MEDIA HORA EN ESPERA (Camilo, 21/12/2026, en Madrid y en
+  // Barcelona). Está conectado y disponible, pero no le entra un viaje: o está
+  // en una zona sin demanda, o le pasa algo a la app, o está parado sin
+  // trabajar. Es de AHORA: `espera` = { desde, minutos } de la espera SEGUIDA
+  // que lleva en este momento (quien la calcula es el que sabe el ahora), y en
+  // cuanto entra un viaje, desaparece. `desde` viaja con el aviso para que la
+  // pantalla sepa que una respuesta de antes de esta espera no vale para ella.
+  if (espera && umbralEsperaMin && espera.minutos >= umbralEsperaMin && espera.minutos <= ESPERA_MAX_MIN) {
+    const dura = duracionTexto(espera.minutos);
+    out.push({
+      codigo: 'espera_larga', tono: 'error',
+      etq: 'En espera · ' + dura,
+      detalle: 'Lleva ' + dura + ' seguidos en espera, sin viaje (desde las ' + horaMadrid(espera.desde) + '). ' +
+        'Llámalo: puede estar en una zona sin demanda, tener la app mal o estar parado.',
+      desde: espera.desde,
+    });
+  }
 
   // RUEDA CON LA APP APAGADA (o en descanso) DENTRO DE LA FRANJA. Es la
   // llamada más concreta que hay: "¿por qué has hecho 24 km fuera de BOLT
@@ -383,7 +418,8 @@ async function enDirecto({ dia } = {}) {
   // Lo único que sigue después es lo que necesita la franja, porque para saber
   // cuál es hay que haber leído antes la configuración.
   const [tab, est, incHoy, incAyer, kmHoy, contac, actividades, tramosNN,
-         rend, rechazos, rechazosNoche, rechazosDia, justificantes, cfgAlertas, sinDuenioTodos, marcasDia] = await Promise.all([
+         rend, rechazos, rechazosNoche, rechazosDia, justificantes, cfgAlertas, sinDuenioTodos, marcasDia,
+         fotoAhora] = await Promise.all([
     plani.tablero({ dia: hoy }).catch(e => { console.error('❌ [EN DIRECTO] Cuadrante:', e.message); return null; }),
     panel.estado().catch(e => { console.error('❌ [EN DIRECTO] Flota viva:', e.message); return null; }),
     // Las incidencias abiertas de hoy y de ayer: la franja de noche empieza hoy y
@@ -463,9 +499,33 @@ async function enDirecto({ dia } = {}) {
     require('./marcas.repo').delDia(hoy).catch(e => {
       console.error('⚠️  [EN DIRECTO] marcas:', e.message); return { noSale: new Map(), slack: new Map() };
     }),
+    // LA FOTO DEL AHORA (la misma que pide la pantalla cada 10 s): sabe desde
+    // cuándo está cada uno en lo que está, y con ella sale la espera larga. Solo
+    // en la jornada en curso: un día cerrado no tiene ahora. Va guardada unos
+    // segundos y la actividad de arriba ya la ha pedido: no repite la lectura.
+    hoy === diaOperativoHoy()
+      ? require('../../services/flotaViva/ahora').foto().catch(e => {
+        console.error('⚠️  [EN DIRECTO] foto del ahora:', e.message); return null;
+      })
+      : null,
   ]);
   const noSaleDe = cid => (cid ? marcasDia.noSale.get(String(cid)) || null : null);
   const slackDe = cid => (cid ? marcasDia.slack.get(String(cid)) || null : null);
+
+  /**
+   * LA ESPERA SEGUIDA QUE LLEVA AHORA una actividad (la de una persona, con la
+   * cuenta conectada en `uuid`): { desde, minutos }, o null si no está en
+   * espera. La actividad y la foto tienen que decir las dos «espera»: si no
+   * coinciden, una de las dos va por detrás y no se avisa.
+   */
+  const esperaDe = a => {
+    if (!fotoAhora || !a || !a.conectadoAhora || a.situacionAhora !== 'espera') return null;
+    const x = fotoAhora.porConductor.get(a.uuid);
+    if (!x || x.situacion !== 'espera' || !x.desde) return null;
+    const desde = new Date(x.desde).getTime();
+    if (!Number.isFinite(desde)) return null;
+    return { desde: new Date(desde).toISOString(), minutos: Math.max(0, Math.floor((Date.now() - desde) / 60000)) };
+  };
 
   // Con los mismos nombres de siempre, para que nada de abajo se entere.
   const actDia = actividades.get('diaControl') || null;
@@ -889,7 +949,8 @@ async function enDirecto({ dia } = {}) {
       // de esta lista.
       kmFranja: kmFranjaDe([a.uuid]),
       avisos: avisosDe({ proy: null, rech: rechazosDe(a._turno).get(a.uuid) || null,
-        rechFranja: rechFranjaDe([a.uuid]), salida: 'salio', kmFuera: kmFranjaDe([a.uuid]) }, UMBRALES_AVISOS),
+        rechFranja: rechFranjaDe([a.uuid]), salida: 'salio', kmFuera: kmFranjaDe([a.uuid]),
+        espera: a._vivo ? esperaDe(a) : null }, UMBRALES_AVISOS),
       noSale: noSaleDe(idDeUuid.get(a.uuid)),
       slack: slackDe(idDeUuid.get(a.uuid)),
     }))
@@ -1068,7 +1129,9 @@ async function enDirecto({ dia } = {}) {
         kmFranja: kmF,
         rechazos: rech.ofertas ? rech : null,
         avisos: avisosDe({ proy, rech: rech.ofertas ? rech : null, rechFranja: rechFranjaDe(cuentas),
-          salida, just, kmFuera: kmF, noSale }, UMBRALES_AVISOS),
+          salida, just, kmFuera: kmF, noSale,
+          // Solo con el turno vivo: en uno terminado no hay ningún ahora que mirar.
+          espera: vent && !vent.terminada ? esperaDe(f.actividad) : null }, UMBRALES_AVISOS),
         // Las marcas del día (db/170): por qué no saldrá, y si quedó traza en Slack.
         noSale,
         slack: slackDe(f.conductorId),
@@ -1157,4 +1220,4 @@ async function enDirecto({ dia } = {}) {
   };
 }
 
-module.exports = { enDirecto, salidaDe, cubiertoPorElPlan, proyectar, avisosDe, JORNADA_H };
+module.exports = { enDirecto, salidaDe, cubiertoPorElPlan, proyectar, avisosDe, JORNADA_H, ESPERA_LARGA_MIN };

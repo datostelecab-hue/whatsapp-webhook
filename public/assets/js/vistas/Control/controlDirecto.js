@@ -275,6 +275,16 @@
   // justifican las dos horas de taller que le faltaban, ya no hay nada que
   // preguntarle sobre que no llega a la jornada.
   const ALERTAS_DE_HORAS = ['no_llego', 'no_llegara', 'se_fue_pronto'];
+  // LA RESPUESTA QUE VALE PARA ESTA ALERTA (21/12/2026). Casi todas son de la
+  // jornada y con una respuesta basta. La espera larga es de un momento: trae
+  // `desde` (cuándo empezó esta espera) y una respuesta de antes de esa hora
+  // era de otra espera, así que no la apaga.
+  function respuestaDe(a, dichas) {
+    const d = (dichas || {})[a.codigo];
+    if (!d) return null;
+    if (a.desde && d.at && new Date(d.at) < new Date(a.desde)) return null;
+    return d;
+  }
   function alertasSinRespuesta(f) {
     // Una fila «Sin ficha» (21/12/2026, Barcelona) no puede tener respuesta: la
     // llamada se apunta a una ficha. Latiría todo el día sin que el controlador
@@ -287,7 +297,7 @@
     const dichas = ((DATOS.llamadas || {})[k] || {}).alertas || {};
     const justificado = !!(DATOS.justificados || {})[k];
     return alertaDe(f).filter(a =>
-      !dichas[a.codigo] && !(justificado && ALERTAS_DE_HORAS.includes(a.codigo)));
+      !respuestaDe(a, dichas) && !(justificado && ALERTAS_DE_HORAS.includes(a.codigo)));
   }
   const atendida = f => alertaSinRespuestaCache(f).length === 0;
   // El nivel se pregunta varias veces por fila en cada pintado (clase, orden,
@@ -715,7 +725,7 @@
     const dichas = contestadas(f);
     const jor = (f.avisos || []).length
       ? '<div class="space-y-1.5 mb-3">' + f.avisos.map(a => {
-          const d = dichas[a.codigo];
+          const d = respuestaDe(a, dichas);
           const marco = a.tono === 'error' ? 'border-red-500/40 bg-red-500/[0.06]'
             : a.tono === 'presunto' ? 'border-sky-500/40 bg-sky-500/[0.06]'
             : 'border-amber-500/40 bg-amber-500/[0.06]';
@@ -1262,7 +1272,7 @@
    */
   function alertasPendientes(f) {
     const out = (f.avisos || []).map(a => ({
-      codigo: a.codigo, etiqueta: a.etq, detalle: a.detalle || '', tono: a.tono,
+      codigo: a.codigo, etiqueta: a.etq, detalle: a.detalle || '', tono: a.tono, desde: a.desde || null,
     }));
     incDe(f).forEach(i => {
       if (out.some(x => x.codigo === i.codigo)) return;
@@ -1278,7 +1288,7 @@
     const ya = contestadas(f);
     // Las que faltan van marcadas de salida: lo normal es preguntar por todas, y
     // que haya que acordarse de marcarlas es como se quedan a medias.
-    const sinContestar = pend.filter(a => !ya[a.codigo]);
+    const sinContestar = pend.filter(a => !respuestaDe(a, ya));
 
     const campos = [
       // Obligatorio SALVO que ya haya contestado por alerta: marcar las alertas
@@ -1306,7 +1316,7 @@
         items: pend.map(a => ({
           codigo: a.codigo, tono: a.tono,
           etiqueta: a.etiqueta,
-          detalle: ya[a.codigo] ? 'Ya contestada: «' + ya[a.codigo].comentario + '»' : a.detalle,
+          detalle: respuestaDe(a, ya) ? 'Ya contestada: «' + respuestaDe(a, ya).comentario + '»' : a.detalle,
         })),
         ayuda: sinContestar.length === 0
           ? 'Todas contestadas. Puedes volver a preguntar por alguna si ha cambiado.'
@@ -1611,6 +1621,16 @@
   // su «salió». Si se ha desconectado, su «salió» es el que el servidor ya dejó
   // calculado para ese caso (salidaSinConexion): la regla vive en un sitio.
   const CONECTADO = new Set(['viaje', 'espera', 'descanso']);
+  // LA ESPERA LARGA SE VA EN CUANTO ACABA LA ESPERA (21/12/2026). Llega con la
+  // carga entera (cada 45 s), pero el ahora va más rápido: si dice que ya no
+  // está en espera (le entró un viaje, se fue a descanso), el aviso se quita
+  // sin esperar a la siguiente carga. Si sigue, se queda como vino.
+  function sinEsperaLarga(f, sit) {
+    if (sit === 'espera' || !(f.avisos || []).some(a => a.codigo === 'espera_larga')) return false;
+    f.avisos = f.avisos.filter(a => a.codigo !== 'espera_larga');
+    return true;
+  }
+
   function aplicarAhora(conductores) {
     let cambios = 0;
     // De varias cuentas de la misma persona, manda la que esté conectada.
@@ -1630,12 +1650,17 @@
       if (salida !== f.salida || sit !== antes) cambios++;
       f.salida = salida;
       f.ahoraSit = sit;
+      if (sinEsperaLarga(f, sit)) cambios++;
     }));
     ((((DATOS && DATOS.porTurno) || {}).nn) || []).forEach(n => {
       if (!n.vivoAplica || !(n.cuentas || []).length) return;
-      const con = !!vivo(n.cuentas);
+      const sit = vivo(n.cuentas);
+      const con = !!sit;
       if (con !== !!n.conectadoAhora) { n.conectadoAhora = con; cambios++; }
+      if (sinEsperaLarga(n, sit)) cambios++;
     });
+    // Una alerta quitada cambia lo que falta por atender: se vuelve a contar.
+    if (cambios) _cacheAlertas = new WeakMap();
     return cambios;
   }
 

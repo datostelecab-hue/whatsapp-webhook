@@ -89,6 +89,13 @@ function intervalos(apuntes, situacionDe, iniMs, finMs, { situaciones = EFECTIVA
  * apunte en más de `topeMs` (6 h) es que el móvil se apagó sin avisar a BOLT.
  * Se da por desconectado desde que se cumplió el tope, como corta allí el rato.
  *
+ * DESDE CUÁNDO (21/12/2026, la espera larga): desde el PRIMER apunte de la
+ * racha, no desde el último. BOLT repite a veces el mismo estado (dos esperas
+ * seguidas, viajes encadenados) y eso no es empezar de nuevo: quien lleva una
+ * hora en espera con un apunte repetido a la media hora sigue llevando una hora.
+ * El tope, en cambio, se mide desde el ÚLTIMO apunte: es lo que dice si el
+ * móvil sigue hablando.
+ *
  * Devuelve Map uuid → { situacion ('viaje', 'espera', 'descanso',
  * 'desconectado'… las del catálogo, fv_estado_bolt), desde (ms), veh }.
  */
@@ -105,9 +112,12 @@ function estadoAhora(apuntes, situacionDe, ahoraMs, { topeMs = TOPE_H * 3600000 
     const a = lista[lista.length - 1];
     const sit = situacionDe(a.estado);
     const caduca = (EFECTIVAS.has(sit) || sit === 'descanso') && ahoraMs - a.t > topeMs;
+    // El principio de la racha: hacia atrás mientras sea la misma situación.
+    let i = lista.length - 1;
+    while (i > 0 && situacionDe(lista[i - 1].estado) === sit) i--;
     out.set(uuid, caduca
       ? { situacion: 'desconectado', desde: a.t + topeMs, veh: a.veh || null }
-      : { situacion: sit, desde: a.t, veh: a.veh || null });
+      : { situacion: sit, desde: lista[i].t, veh: a.veh || null });
   });
   return out;
 }
