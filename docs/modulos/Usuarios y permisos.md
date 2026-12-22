@@ -118,7 +118,7 @@ La cadena de `app.js` es: `cargarSesion` (decodifica, nunca corta) → `protegid
 
 1. Si el rol tiene **`acceso_total`**, pasa. Son los roles marcados así en la tabla `rol` (`db/01-nucleo.sql`): hoy **superadmin y desarrollador**. No llevan filas de permisos ni matriz en la pantalla — entran a todo.
 2. Si la ruta está en `SIEMPRE_ABIERTO`, pasa. Hoy solo `/inicio`.
-3. Se calcula **la clave del catálogo que gobierna esa ruta** (`permisos.claveDeRuta(path, method)`). **Si no hay clave, es libre**: lo que no está en el catálogo queda abierto a quien haya entrado (configuración, soporte, exportar, perfil, fichaje…).
+3. Se calcula **la clave del catálogo que gobierna esa ruta** (`permisos.claveDeRuta(path, method)`). **Si no hay clave, es libre**: lo que no está en el catálogo queda abierto a quien haya entrado (configuración, soporte, exportar, perfil, fichaje…). La ruta se compara **en minúsculas y con las barras repetidas en una** (22/12/2026): Express casa igual `/barcelona//control` que `/barcelona/control`, y sin eso la primera no encontraba su clave y quedaba libre.
 4. Si la hay, se mira si el usuario la tiene concedida en `usuario_permiso`. Si no, 403 — JSON para las APIs y la vista `sin-permiso` para las pantallas.
 
 **El panel de inicio no se bloquea nunca.** Es donde cae todo el mundo al entrar, y rebotarlo contra "sin permiso" es lo que hacía que la gente creyera que la web se había caído. Su clave `/inicio` sigue existiendo, pero la mira **la propia pantalla** para decidir si enseña las cifras de la empresa o el panel vacío.

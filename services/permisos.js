@@ -495,8 +495,9 @@ const ES_CLAVE = new Set(CLAVES);
  */
 function claveDeRuta(path, metodo) {
   // En minúsculas: Express casa las rutas sin mirar mayúsculas, y la clave tiene
-  // que salir igual para '/control/Reportes' que para '/control/reportes'.
-  let p = String(path || '').toLowerCase();
+  // que salir igual para '/control/Reportes' que para '/control/reportes'. Y con
+  // las barras repetidas en una: Express también casa '/control//reportes'.
+  let p = String(path || '').toLowerCase().replace(/\/{2,}/g, '/');
   const seg = '/' + (p.split('/')[1] || '');
   if (ALIAS[seg]) p = ALIAS[seg] + p.slice(seg.length);
   // UN MÓDULO DE LAS DOS SEDES (db/331, 16/12/2026): `/barcelona/inspecciones`
