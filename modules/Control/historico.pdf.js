@@ -19,6 +19,11 @@
 // PDF de la casa (asistencia, cascada de km, Sankey): cabecera oscura con el
 // logo y el oro, en Helvetica. Las fuentes estándar no salen de WinAnsi, de ahí
 // `L()`: los acentos y la ñ entran; las flechas y los emojis, no.
+//
+// OTRA SEDE (21/12/2026): su parte trae `sedeNombre` y `puede`. La sede sale en
+// la cabecera y en el título del documento; sin J no está el recuadro de las
+// justificaciones, y sin coches sin conductor (salen de Flota viva) no está su
+// cifra: quedan tres. El de Madrid no trae nada de eso y sale como siempre.
 
 const { PDFDocument, rgb, StandardFonts } = require('pdf-lib');
 const path = require('path');
@@ -77,7 +82,10 @@ const sello = () => {
 const n1 = v => (Math.round((Number(v) || 0) * 10) / 10).toLocaleString('es-ES', { maximumFractionDigits: 1 });
 const pct = (a, b) => (b > 0 ? Math.round((a / b) * 100) : 0);
 const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
-const hhmm = v => { const m = String(v || '').match(/(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
+// Una fecha, en hora de Madrid (22/12/2026): el servidor va en UTC y salía una
+// hora menos en invierno y dos en verano. Un texto ya trae su hora.
+const HORA = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hour12: false });
+const hhmm = v => { if (v instanceof Date) return HORA.format(v); const m = String(v || '').match(/(\d{1,2}):(\d{2})/); return m ? m[1].padStart(2, '0') + ':' + m[2] : ''; };
 
 /**
  * EL TELÉFONO, pequeño al lado del nombre (16/10/2026, Camilo: «agrega el número
@@ -150,6 +158,9 @@ function resumen(parte, turno) {
   const porAlerta = new Map();
   gente.forEach(c => (c.alertas || []).filter(a => a.tono === 'error').forEach(a => {
     const x = porAlerta.get(a.codigo) || { codigo: a.codigo, nombre: a.nombre || a.codigo, n: 0, atendidas: 0 };
+    // Una cuenta de BOLT sin ficha no se puede atender (no hay a quién apuntarle
+    // la llamada): no es trabajo de Control pendiente. Madrid no tiene ninguna.
+    if (c.sinFicha) return;
     x.n++;
     if (a.contestada) x.atendidas++;
     porAlerta.set(a.codigo, x);
@@ -162,6 +173,7 @@ function resumen(parte, turno) {
     planificados: gente.length,
     salieron, noSaldran, ausencias, pendientes, sinConductor, fueraDelPlan,
     ausenciasLlamadas: ausencias.filter(c => (c.llamadas || []).length).length,
+    ausenciasSinFicha: ausencias.filter(c => c.sinFicha).length,
     llamadas: llamadas.size,
     llamados: new Set([...llamadas.values()].map(l => l.conductorId)).size,
     agentes, alertas,
@@ -179,11 +191,14 @@ function frase(r) {
   if (r.noSaldran.length) partes.push(r.noSaldran.length === 1 ? '1 avisó de que no saldría.' : `${r.noSaldran.length} avisaron de que no saldrían.`);
   const n = r.ausencias.length;
   if (n) {
-    const sinLlamar = n - r.ausenciasLlamadas;
-    const llamada = sinLlamar === 0 ? (n === 1 ? 'Control le llamó' : 'Control les llamó a todos')
-      : r.ausenciasLlamadas === 0 ? (n === 1 ? 'nadie le ha llamado' : 'nadie les ha llamado')
-        : `${r.ausenciasLlamadas} con llamada de Control y ${sinLlamar} sin llamar`;
-    partes.push(`${n === 1 ? '1 no salió' : `${n} no salieron`} sin avisar: ${llamada}.`);
+    // Las cuentas sin ficha no cuentan como «sin llamar»: se dicen aparte.
+    const sf = r.ausenciasSinFicha || 0;
+    const sinLlamar = n - sf - r.ausenciasLlamadas;
+    const llamada = n === sf ? (n === 1 ? 'su cuenta de BOLT no tiene ficha' : 'sus cuentas de BOLT no tienen ficha')
+      : sinLlamar === 0 ? (n === 1 ? 'Control le llamó' : sf ? 'Control llamó a los que tienen ficha' : 'Control les llamó a todos')
+        : r.ausenciasLlamadas === 0 ? (n === 1 ? 'nadie le ha llamado' : 'nadie les ha llamado')
+          : `${r.ausenciasLlamadas} con llamada de Control y ${sinLlamar} sin llamar`;
+    partes.push(`${n === 1 ? '1 no salió' : `${n} no salieron`} sin avisar: ${llamada}${sf && n !== sf ? ` (${sf} sin ficha)` : ''}.`);
   } else if (r.planificados) {
     partes.push('Nadie faltó sin avisar.');
   }
@@ -204,9 +219,11 @@ async function generar(parte, { turno } = {}) {
   const r = resumen(parte, turno);
   const TT = TURNOS[r.turno];
   const ahora = sello();
+  const P = Object.assign({ j: true, sinConductor: true }, parte.puede || {});
+  const sede = parte.sedeNombre || '';
 
   const doc = await PDFDocument.create();
-  doc.setTitle(`Informe de salidas - ${TT.etiqueta} - ${corta(r.dia)}`);
+  doc.setTitle(`Informe de salidas - ${sede ? sede + ' - ' : ''}${TT.etiqueta} - ${corta(r.dia)}`);
   doc.setAuthor(EMPRESA);
   doc.setCreator(`${EMPRESA} - Control y Tráfico`);
   const reg = await doc.embedFont(StandardFonts.Helvetica);
@@ -259,13 +276,13 @@ async function generar(parte, { turno } = {}) {
       let xt = MX;
       if (logo) { pg.drawImage(logo, { x: MX - 4, y: H - 56, width: 46, height: 46 }); xt = MX + 52; }
       texto(EMPRESA, xt, H - 31, { f: bold, s: 15, c: C.gold });
-      texto('Área de Control y Tráfico', xt, H - 47, { s: 9, c: C.cabTexto });
+      texto('Área de Control y Tráfico' + (sede ? ' · ' + sede : ''), xt, H - 47, { s: 9, c: C.cabTexto });
       derecha('INFORME DE SALIDAS', W - MX, H - 31, { f: bold, s: 8, c: C.cabTexto });
       derecha(corta(r.dia), W - MX, H - 47, { f: bold, s: 11, c: C.blanco });
       y = H - alto - 2.5;
     } else {
       if (logo) pg.drawImage(logo, { x: MX - 2, y: H - 32, width: 26, height: 26 });
-      texto(`${EMPRESA}  ·  Informe de salidas  ·  ${TT.etiqueta}  ·  ${corta(r.dia)}`, MX + (logo ? 32 : 0), H - 23, { f: bold, s: 9, c: C.gold });
+      texto(`${EMPRESA}  ·  Informe de salidas  ·  ${sede ? sede + '  ·  ' : ''}${TT.etiqueta}  ·  ${corta(r.dia)}`, MX + (logo ? 32 : 0), H - 23, { f: bold, s: 9, c: C.gold });
       y = H - alto - 2.5 - 8;
     }
   };
@@ -367,17 +384,18 @@ async function generar(parte, { turno } = {}) {
     MX, y, { s: 8.8, c: C.suave });
 
   // ── Las cuatro cifras ──
-  const sinLlamar = r.ausencias.length - r.ausenciasLlamadas;
+  const sinLlamar = r.ausencias.length - r.ausenciasLlamadas - r.ausenciasSinFicha;
+  const conSinFicha = r.ausenciasSinFicha ? ` · ${r.ausenciasSinFicha} sin ficha` : '';
   const cifras = [
     { t: 'SALIERON', n: r.salieron.length, c: C.verde, bg: C.verdeBg,
       sub: r.planificados ? `${pct(r.salieron.length, r.planificados)} % de ${r.planificados} planificados` : 'nadie planificado' },
     { t: 'NO SALDRÁN', n: r.noSaldran.length, c: C.ambar, bg: C.ambarBg, sub: 'avisaron, con motivo' },
     { t: 'SIN AVISAR', n: r.ausencias.length, c: C.rojo, bg: C.rojoBg,
-      sub: r.ausencias.length ? (sinLlamar ? `${sinLlamar} sin llamar` : 'todos llamados') : 'ninguna ausencia' },
+      sub: r.ausencias.length ? (sinLlamar ? `${sinLlamar} sin llamar` : r.ausenciasLlamadas ? 'todos llamados' : 'nadie a quien llamar') + conSinFicha : 'ninguna ausencia' },
     { t: 'SIN CONDUCTOR', n: r.sinConductor.length, c: C.gris, bg: C.grisBg, sub: 'coches del plan vacíos' },
-  ];
+  ].filter(k => P.sinConductor || k.t !== 'SIN CONDUCTOR');
   y -= 18;
-  const HUECO = 10, TW = (ANCHO - HUECO * 3) / 4, TH = 62;
+  const HUECO = 10, TW = (ANCHO - HUECO * (cifras.length - 1)) / cifras.length, TH = 62;
   cifras.forEach((k, i) => {
     const x = MX + i * (TW + HUECO);
     pg.drawRectangle({ x, y: y - TH, width: TW, height: TH, color: k.bg });
@@ -421,7 +439,7 @@ async function generar(parte, { turno } = {}) {
     { t: 'JUSTIFICACIONES', v: String(r.jAprobadas),
       sub: [`aprobadas, ${n1(r.horasJAprobadas)} h`, pl(r.jPendientes, 'pendiente', 'pendientes')] },
     { t: 'FUERA DEL PLAN', v: String(r.fueraDelPlan.length), sub: ['rodaron sin plaza'] },
-  ];
+  ].filter(d => P.j || d.t !== 'JUSTIFICACIONES');
   const DW = ANCHO / datos.length;
   datos.forEach((d, i) => {
     const x = MX + 12 + i * DW;
@@ -443,7 +461,7 @@ async function generar(parte, { turno } = {}) {
 
   // 1. NO SALIERON SIN AVISAR: lo que hay que explicar, con la última llamada.
   seccion('NO SALIERON SIN AVISAR', r.ausencias.length, C.rojo,
-    r.ausencias.length ? `${r.ausenciasLlamadas} con llamada · ${sinLlamar} sin llamar` : '');
+    r.ausencias.length ? `${r.ausenciasLlamadas} con llamada · ${sinLlamar} sin llamar${conSinFicha}` : '');
   if (!r.ausencias.length) vacio('Nadie del plan se quedó sin salir sin avisar.');
   r.ausencias.forEach(c => {
     const ll = c.llamadas || [];
@@ -454,7 +472,8 @@ async function generar(parte, { turno } = {}) {
     const notas = u
       ? [{ t: `Llamada${u.agente ? ' de ' + u.agente : ''}: ${u.resultado || 'sin resultado'}${u.nota ? ' - ' + u.nota : ''}` +
           (ll.length > 1 ? ` (${ll.length} llamadas)` : '') }]
-      : [{ t: 'Sin llamada de Control', f: bold, c: C.rojo }];
+      : c.sinFicha ? [{ t: 'Cuenta de BOLT sin ficha: no se le puede apuntar la llamada' }]
+        : [{ t: 'Sin llamada de Control', f: bold, c: C.rojo }];
     if (c.justificante) {
       const h = Number(c.justificante.horas) || 0;
       notas.push({ t: `Justificación ${c.justificante.estado === 'aprobada' ? 'aprobada' : 'pendiente'}` +
@@ -553,10 +572,11 @@ async function generar(parte, { turno } = {}) {
 
   // ── El pie de todas las páginas ──
   const paginas = doc.getPages();
+  const fuente = 'Fuente: planificador, BOLT y llamadas apuntadas en Control. ' + (P.j
+    ? 'Las horas que cuentan son las de BOLT más las justificaciones aprobadas.' : 'Las horas son las de BOLT.');
   paginas.forEach((p, i) => {
     p.drawLine({ start: { x: MX, y: 36 }, end: { x: W - MX, y: 36 }, thickness: 0.5, color: C.linea });
-    p.drawText(L('Fuente: planificador, BOLT y llamadas apuntadas en Control. Las horas que cuentan son las de BOLT más las justificaciones aprobadas.'),
-      { x: MX, y: 24, size: 6.8, font: reg, color: C.suave });
+    p.drawText(L(fuente), { x: MX, y: 24, size: 6.8, font: reg, color: C.suave });
     const pag = L(`Página ${i + 1} de ${paginas.length}`);
     p.drawText(pag, { x: W - MX - ancho(pag, bold, 6.8), y: 24, size: 6.8, font: bold, color: C.suave });
   });

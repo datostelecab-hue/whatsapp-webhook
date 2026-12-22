@@ -12,6 +12,7 @@
 //   /barcelona/seleccion     su Selección y su ETT: las de Madrid con su sede
 //   /barcelona/ett           (modules/Seleccion, db/320)
 //   /barcelona/control       su Control «En directo» (control.controller.js, 21/12/2026)
+//   /barcelona/callcenter    su Call Center, solo para mirar (callcenter.controller.js, 21/12/2026)
 //
 // Sin clave en el catálogo de permisos a propósito: cualquiera que entre con la
 // sede de Barcelona lo usa (Camilo, 07/10/2026). Ver services/sesion.js (SEDES).
@@ -90,6 +91,10 @@ router.use('/inspecciones', require('../Vehiculos/inspeccion.controller').crear(
 // BOLT, más la llamada y el «No saldrá». Con la llave de Control de Madrid
 // (services/sedes.MODULOS). Sus rutas, en su fichero.
 router.use('/control', require('./control.controller'));
+// SU CALL CENTER (21/12/2026): el de Madrid con las llamadas de su Control, solo
+// para verlas y analizarlas (sin registrar ni resolver). Con la llave del Call
+// Center de Madrid (services/sedes.MODULOS). Sus rutas, en su fichero.
+router.use('/callcenter', require('./callcenter.controller'));
 
 // ── El planificador ────────────────────────────────────────────────────────
 // db/234 (06/11/2026): el de Madrid con los datos de Barcelona; db/236 (el

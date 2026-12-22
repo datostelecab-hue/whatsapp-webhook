@@ -1,11 +1,23 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-21
+actualizado: 2026-12-22
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-22 · Barcelona tiene su Histórico y su Call Center
+
+Hecho el Control de Barcelona, Camilo pidió dos cosas que habían quedado fuera. Lo que eligió el 21/12:
+- **Histórico:** el parte del día como el de Madrid, **con Excel y PDF**. Sin lo que Barcelona no tiene: J, km, trazos, rechazos, alertas de franja, Slack y coches sin conductor.
+- **Call Center:** en esta primera versión, **solo para ver y analizar** las llamadas de su Control. Sin registrar a mano y **sin migración**: `llamada_cc`, donde se teclean las de Madrid, no tiene sede y se queda como está.
+- **Llaves:** las de Madrid (`/control/historico` y `/callcenter`).
+- **Madrid no cambia.**
+
+Cómo se hizo: las mismas pantallas y la misma cuenta, con la sede como dato. El parte se separó en leer y armar (`historico.service.armar`), y las lecturas del Call Center reciben `{ sede }`. Una cuenta de BOLT sin ficha sale en el parte, pero no cuenta como alerta sin atender: no hay a quién apuntarle la llamada.
+
+→ [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]] · [[Barcelona#Call Center (`/barcelona/callcenter`, 22/12/2026)]] · [[Control#El Histórico y el Call Center, para las dos sedes (22/12/2026)]]
 
 ## 2026-12-21 · Los avisos de Control llegan solos, y En directo se calcula una vez para todos
 
@@ -32,7 +44,7 @@ Cómo se hizo, para no tener dos Controles que digan cosas distintas:
 - **Las reglas de Madrid**: `proyectar` y `avisosDe` salen del cockpit a funciones puras, y Barcelona las llama con sus datos. Las horas, con la misma cuenta que su reporte.
 - **Las llamadas y el «No saldrá» llevan una columna `sede`** (db/335): es lo que se decidió el 16/12 para las tablas propias de cada módulo. Mirar la sede de la ficha no vale: hay fichas de Madrid con cuenta de BOLT de Barcelona.
 
-Queda fuera: J y −J, rechazos, km y trazos, Histórico, campañas, Call Center y alertas.
+Queda fuera: J y −J, rechazos, km y trazos, Histórico, campañas, Call Center y alertas. (El Histórico y el Call Center entraron el 22/12/2026, arriba.)
 
 → [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]] · [[Control En directo#Una pantalla para las dos sedes (21/12/2026)]]
 

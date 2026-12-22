@@ -20,6 +20,15 @@
 //
 // Cruzarlo aquí y no en la pantalla es lo que permite que el Excel y la web
 // cuenten exactamente lo mismo.
+//
+// UNA CUENTA PARA LAS DOS SEDES (21/12/2026). El parte se arma en `armar`, con
+// lo leído; cada sede lee lo suyo. Madrid (`parte`): su cockpit, sus llamadas,
+// sus J y las alertas de franja. Otra sede (`parteDeSede`): su «En directo» de
+// ese día, que da el mismo contrato que el cockpit (lo trae quien llama, p. ej.
+// modules/Barcelona/control.service.js), y sus llamadas; sin J ni franjas. Lo
+// que esa sede no tiene lo dice `puede`, que viaja en su parte para que la
+// pantalla, el Excel y el PDF lo apaguen. El parte de Madrid no lleva `puede`
+// ni `sede`: sale igual que antes.
 
 const repo = require('./historico.repo');
 
@@ -144,7 +153,7 @@ function matriculasDelPlan(porT, turno) {
 }
 
 /**
- * EL PARTE DE UN DÍA.
+ * EL PARTE DE UN DÍA DE MADRID.
  *
  * @param {string} dia jornada operativa 'AAAA-MM-DD'
  */
@@ -159,7 +168,42 @@ async function parte(dia) {
     llamadasRepo.justificadosHoy(d).catch(() => ({})),
     alertasDeFranja(d).catch(e => { console.error('⚠️ [HISTÓRICO] franjas:', e.message); return new Map(); }),
   ]);
+  return armar({ dia: d, vivo, llamadas, justis, franjas });
+}
 
+/**
+ * EL PARTE DE UN DÍA DE OTRA SEDE (21/12/2026): su «En directo» de ese día
+ * (`directo(dia)`, con el contrato de enDirecto) y sus llamadas, con la misma
+ * cuenta que Madrid. Sin J ni alertas de franja: no las tiene. El día ya llega
+ * comprobado por quien llama (solo días cerrados o el de hoy).
+ *
+ * @param {string} dia jornada operativa 'AAAA-MM-DD'
+ * @param {{ sede: string, directo: (dia: string) => Promise<Object>, puede?: Object }} o
+ */
+async function parteDeSede(dia, { sede, directo, puede } = {}) {
+  if (typeof directo !== 'function') throw new Error('Falta cómo se lee el «En directo» de la sede');
+  const [vivo, llamadas] = await Promise.all([
+    directo(dia).catch(e => { console.error(`⚠️ [HISTÓRICO · ${sede}] en directo:`, e.message); return null; }),
+    repo.llamadasDelDia(dia, { sede }).catch(() => []),
+  ]);
+  // Sin los apuntes de BOLT, un día cerrado daría a todos por ausentes; sin el
+  // planificador, a nadie con plaza. Mejor decirlo que dar un parte que no es
+  // (22/12/2026): la pantalla lo enseña y el Excel contesta con el motivo.
+  if (!vivo || !vivo.hayActividad) throw new Error('No se ha podido leer la actividad de BOLT de ese día. Vuelve a intentarlo en un momento.');
+  if (vivo.hayCuadrante === false) throw new Error('No se ha podido leer el planificador de ese día. Vuelve a intentarlo en un momento.');
+  return armar({ dia, vivo, llamadas, justis: {}, franjas: new Map(), sede, puede: puede || {} });
+}
+
+/**
+ * EL PARTE, ARMADO CON LO LEÍDO: lo mismo para las dos sedes.
+ *
+ *   vivo      el «En directo» del día (enDirecto o el de la sede), o null
+ *   llamadas  las de la jornada, de su sede (repo.llamadasDelDia)
+ *   justis    las J del día por conductor ({} si la sede no tiene)
+ *   franjas   las alertas de franja por conductor (Map vacío si no tiene)
+ *   sede, puede  solo otra sede: van en su parte; el de Madrid no los lleva
+ */
+async function armar({ dia: d, vivo, llamadas, justis, franjas, sede, puede }) {
   const porT = (vivo && vivo.porTurno) || {};
   // UNA FILA POR PERSONA, no por pestaña.
   //
@@ -168,10 +212,20 @@ async function parte(dia) {
   // vuelcan las tres, ese señor cuenta tres veces en "no salió" y sus rechazos
   // se triplican. Se queda la fila de TodoTurno —que mide la jornada entera, que
   // es lo que de verdad hizo— y si no la hay, la del turno que cubrió.
+  //
+  // UNA CUENTA SIN FICHA (`sinFicha`, Barcelona, 21/12/2026) también es una
+  // persona del plan: tiene que salir, y si no sale es una ausencia. Va por su
+  // clave, sin llamadas ni «No saldrá» (se apuntan a una ficha). Madrid nunca
+  // manda `sinFicha`: sus filas sin conductorId se quedan fuera, como siempre.
+  //
+  // EN OTRA SEDE, UNA FILA POR PERSONA Y TURNO (22/12/2026): su «En directo» no
+  // tiene la fila de TodoTurno que mide la jornada entera, así que juntar a quien
+  // tiene plaza de día y de noche se quedaba con las horas del día y tiraba las
+  // de la noche. Sus dos turnos son dos filas, las del reporte de horas.
   const porPersona = new Map();
   ['todoturno', 'dia', 'noche'].forEach(t => (porT[t] || []).forEach(f => {
-    if (!f.conductorId) return;
-    const k = String(f.conductorId);
+    if (!f.conductorId && !f.sinFicha) return;
+    const k = (f.conductorId ? String(f.conductorId) : 'clave:' + f.clave) + (sede ? '|' + t : '');
     const ya = porPersona.get(k);
     if (!ya) {
       porPersona.set(k, { ...f, turnoPlan: t, turnos: [t],
@@ -188,7 +242,7 @@ async function parte(dia) {
 
   // Quien está en el plan sin nombre en la celda (ya no está en la plantilla
   // del planificador): el nombre de su ficha, para que no salga en blanco.
-  const sinNombre = filas.filter(f => !String(f.conductor || '').trim()).map(f => String(f.conductorId));
+  const sinNombre = filas.filter(f => f.conductorId && !String(f.conductor || '').trim()).map(f => String(f.conductorId));
   if (sinNombre.length) {
     const deFicha = await repo.nombres(sinNombre).catch(() => new Map());
     filas.forEach(f => { if (!String(f.conductor || '').trim()) f.conductor = deFicha.get(String(f.conductorId)) || ''; });
@@ -199,12 +253,26 @@ async function parte(dia) {
     if (!llamPorCond.has(l.conductorId)) llamPorCond.set(l.conductorId, []);
     llamPorCond.get(l.conductorId).push(l);
   });
+  // Las llamadas de una fila. Con dos filas (otra sede, día y noche), cada
+  // llamada va a la del turno en que se apuntó y, si no lo dice, a la primera:
+  // una llamada se cuenta una vez. Con una sola fila, todas son suyas.
+  const turnosDe = new Map();
+  filas.forEach(f => {
+    const cid = f.conductorId ? String(f.conductorId) : '';
+    if (cid) turnosDe.set(cid, [...(turnosDe.get(cid) || []), f.turnoPlan]);
+  });
+  const llamadasDe = (cid, turno) => {
+    const todas = llamPorCond.get(cid) || [];
+    const turnos = turnosDe.get(cid) || [];
+    if (turnos.length < 2) return todas;
+    return todas.filter(l => (turnos.includes(l.turno) ? l.turno : turnos[0]) === turno);
+  };
 
   const conductores = filas.map(f => {
-    const cid = String(f.conductorId);
+    const cid = f.conductorId ? String(f.conductorId) : '';
     const j = justis[cid] || null;
     const a = f.actividad || {};
-    const suyas = llamPorCond.get(cid) || [];
+    const suyas = llamadasDe(cid, f.turnoPlan);
     const horasBolt = Math.round(((a.minutos || 0) / 60) * 10) / 10;
     const jAprobadas = j && j.estado === 'aprobada' ? (j.horas || 0) : 0;
     const jPresuntas = j && j.estado === 'pendiente' ? (j.horas || 0) : 0;
@@ -221,7 +289,10 @@ async function parte(dia) {
       matriculas: (a.matriculas && a.matriculas.length ? a.matriculas : f.matriculas) || [],
       salida: f.salida,
       salidaEtiqueta: SALIDA[f.salida] || f.salida,
-      primera: a.primera || null,
+      // Una fecha, como la del cockpit de Madrid (un Date de la base): el «En
+      // directo» de otra sede la trae en texto ISO, y el Excel y el PDF la
+      // tienen que leer igual (21/12/2026).
+      primera: (typeof a.primera === 'string' ? new Date(a.primera) : a.primera) || null,
       horasBolt,
       // Las horas que CUENTAN (BOLT + J aprobadas) y las que solo serían si se
       // aprueba lo pendiente. Son dos números distintos a propósito.
@@ -262,6 +333,8 @@ async function parte(dia) {
       jRechazadas: jRechazadas.map(r => ({
         horas: r.horas, obs: r.obs, motivo: r.motivo, porQuien: r.porQuien, at: r.at,
       })),
+      // Solo las cuentas sin ficha lo llevan: la pantalla dice por qué no hay llamadas.
+      ...(f.sinFicha ? { sinFicha: true } : {}),
     };
   }).sort((x, y) =>
     // Primero lo que no se cumplió, que es de lo que va el parte.
@@ -271,7 +344,9 @@ async function parte(dia) {
 
   const noSalieron = conductores.filter(c => c.salida === 'no_salio');
   const conAlerta = conductores.filter(c => c.alertas.some(a => a.tono === 'error'));
-  const sinAtender = conAlerta.filter(c => c.alertas.some(a => a.tono === 'error' && !a.contestada));
+  // Sin ficha no se puede apuntar la respuesta (como en En directo): no cuenta
+  // como alerta sin atender. Madrid nunca manda `sinFicha`.
+  const sinAtender = conAlerta.filter(c => !c.sinFicha && c.alertas.some(a => a.tono === 'error' && !a.contestada));
 
   // Por AGENTE: cuántas llamó, a cuántos distintos y con qué resultados.
   const porAgente = {};
@@ -297,8 +372,11 @@ async function parte(dia) {
       conductores: new Set(),
     });
     x.n++;
-    x.conductores.add(c.conductorId);
+    // Cada cuenta sin ficha es una persona, y a ninguna se le puede apuntar la
+    // respuesta: van aparte de las que quedan sin comentar.
+    x.conductores.add(c.conductorId || 'sin ficha:' + c.conductor);
     if (a.contestada) x.contestadas++;
+    else if (c.sinFicha) x.sinFicha = (x.sinFicha || 0) + 1;
   }));
 
   const js = Object.values(justis);
@@ -306,7 +384,8 @@ async function parte(dia) {
   // contar cuántas veces no sale alguien por asuntos propios o por un error de
   // planificación nuestro—. En el orden del catálogo, también los que están a 0.
   const { MOTIVOS_NO_SALE } = require('./marcas.repo');
-  const conNoSale = conductores.filter(c => c.noSale);
+  // La marca es de la persona y del día: quien tiene dos filas cuenta una vez.
+  const conNoSale = [...new Map(conductores.filter(c => c.noSale).map(c => [c.conductorId, c])).values()];
   const noSaldraPorMotivo = MOTIVOS_NO_SALE.map(m => ({
     motivo: m.codigo, etiqueta: m.etiqueta, n: conNoSale.filter(c => c.noSale.motivo === m.codigo).length,
   }));
@@ -375,9 +454,19 @@ async function parte(dia) {
               detalle: av.detalle || '', respuestas: dicha, contestada: dicha.length > 0 };
           }),
         llamadas: suyas,
+        ...(sede && n.sinFicha ? { sinFicha: true } : {}),
       };
     }),
+    // Otra sede: cuál es y lo que no tiene (J, Slack, km, rechazos, trazos,
+    // franjas, coches sin conductor), para que la pantalla, el Excel y el PDF
+    // no pinten ceros que no son. El de Madrid no lleva nada de esto.
+    ...(sede ? { sede, sedeNombre: nombreDeSede(sede), puede: { ...puede } } : {}),
   };
 }
 
-module.exports = { parte, cochesSinConductor, SALIDA, ALERTA, nombreAlerta };
+/** El nombre de una sede para los títulos ('Barcelona'); si no se conoce, el código. */
+function nombreDeSede(sede) {
+  try { return require('../../services/sedes').nombre(sede); } catch (e) { return String(sede); }
+}
+
+module.exports = { parte, parteDeSede, armar, cochesSinConductor, SALIDA, ALERTA, nombreAlerta };

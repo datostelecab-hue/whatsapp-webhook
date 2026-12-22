@@ -1,4 +1,19 @@
-<%- include('partials/control-nav', { sub: 'historico' }) %>
+<%
+  // UNA PANTALLA PARA LAS DOS SEDES (21/12/2026), como En directo. El Histórico
+  // de Barcelona pinta esta misma vista desde /barcelona/control/historico y le
+  // dice de dónde cuelga (`base`), cómo se llama la sede (`sedeNombre`) y lo que
+  // allí no hay (`puede`: J, Slack, km, trazos…). Madrid no manda nada de eso:
+  // los valores por defecto son los de siempre.
+  const _base = typeof base !== 'undefined' && base ? base : '/control';
+  const _sedeNombre = typeof sedeNombre !== 'undefined' && sedeNombre ? sedeNombre : '';
+  const _puede = Object.assign({ j: true, slack: true, km: true, rechazos: true, trazos: true, franjas: true, sinConductor: true },
+    typeof puede !== 'undefined' && puede ? puede : {});
+-%>
+<%- include('partials/control-nav', {
+  sub: 'historico',
+  navBase: typeof base !== 'undefined' ? base : undefined,
+  navSolo: typeof pestanasNav !== 'undefined' ? pestanasNav : undefined,
+}) %>
 <%- include('partials/historial-llamadas') %>
 
 <div class="max-w-[1400px] mx-auto">
@@ -6,7 +21,7 @@
   <div class="flex flex-wrap items-end justify-between gap-3 mb-4">
     <div>
       <h1 class="text-2xl font-bold text-telecab-text flex items-center gap-2">
-        <i class="fa-solid fa-clock-rotate-left text-telecab-gold"></i> Histórico
+        <i class="fa-solid fa-clock-rotate-left text-telecab-gold"></i> Histórico<% if (_sedeNombre) { %> · <%= _sedeNombre %><% } %>
       </h1>
       <p class="text-sm text-telecab-muted mt-1">
         Qué pasó ese día y qué se hizo: quién tuvo ausencia, qué alertas levantó cada uno,
@@ -18,7 +33,7 @@
         text-sm text-telecab-muted hover:text-telecab-text" title="Día anterior">
         <i class="fa-solid fa-chevron-left"></i>
       </button>
-      <input id="h-dia" type="date" value="<%= hoy %>" aria-label="Día"
+      <input id="h-dia" type="date" value="<%= hoy %>"<% if (_sedeNombre) { %> max="<%= hoy %>"<% } %> aria-label="Día"
         class="px-3 py-2 rounded-lg bg-telecab-dark border border-telecab-border text-sm text-telecab-text">
       <button id="h-manana" class="px-2.5 py-2 rounded-lg bg-telecab-card border border-telecab-border
         text-sm text-telecab-muted hover:text-telecab-text" title="Día siguiente">
@@ -31,7 +46,7 @@
         <i class="fa-solid fa-file-excel mr-1"></i> Excel
       </button>
       <button id="h-pdf" class="px-3 py-2 rounded-lg bg-telecab-gold text-telecab-dark text-sm font-semibold
-        shadow-gold hover:brightness-110" title="Una hoja para dirección: quién salió, quién avisó, quién faltó sin avisar y qué coches se quedaron sin nadie">
+        shadow-gold hover:brightness-110" title="Una hoja para dirección: quién salió, quién avisó<%= _puede.sinConductor ? ', quién faltó sin avisar y qué coches se quedaron sin nadie' : ' y quién faltó sin avisar' %>">
         <i class="fa-solid fa-file-pdf mr-1"></i> Informe PDF
       </button>
     </div>
@@ -40,9 +55,10 @@
   <!-- La jornada es 05:00 → 05:00: decirlo aquí evita la pregunta de siempre. -->
   <p class="text-xs text-telecab-muted mb-3">
     <i class="fa-solid fa-circle-info mr-1"></i>
-    Jornada operativa <strong>05:00 → 05:00</strong>. Las horas que cuentan son las de BOLT
+    Jornada operativa <strong>05:00 → 05:00</strong>.
+    <% if (_puede.j) { %>Las horas que cuentan son las de BOLT
     más las <span class="text-emerald-400">justificaciones aprobadas</span>;
-    las <span class="text-sky-400">presuntas</span> están pendientes de aprobar.
+    las <span class="text-sky-400">presuntas</span> están pendientes de aprobar.<% } else { %>Las horas son las de BOLT: viaje y espera, sin el descanso.<% } %>
   </p>
 
   <div id="h-resumen" class="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2 mb-4"></div>
@@ -95,5 +111,9 @@
   .hchevron { transition: transform .15s ease; }
 </style>
 
-<script type="application/json" id="datos-servidor"><%- json({ hoy: (hoy == null ? '' : String(hoy)) }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({
+  hoy: (hoy == null ? '' : String(hoy)),
+  base: _base,
+  puede: _puede,
+}) %></script>
 <script src="<%= est('/assets/js/vistas/Control/controlHistorico.js') %>"></script>

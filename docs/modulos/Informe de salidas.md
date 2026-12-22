@@ -12,9 +12,9 @@ Camilo, 15/10/2026: *«en el reporte del histórico de llamadas que tenemos ahor
 | Pieza | Dónde |
 |---|---|
 | El dibujo y los grupos | `modules/Control/historico.pdf.js` (`resumen`, `frase` y `generar`) |
-| El servicio | `control.service.historicoPdf({ dia, turno })` |
-| La ruta | `GET /control/historico/pdf?dia=&turno=dia\|noche\|todo` (permiso: el del Histórico) |
-| Los coches sin conductor | `historico.service.cochesSinConductor()`, dentro de `parte()` |
+| El servicio | `control.service.historicoPdf({ dia, turno }, opciones)`; sin opciones, Madrid |
+| La ruta | `GET /control/historico/pdf?dia=&turno=dia\|noche\|todo` (permiso: el del Histórico); en Barcelona, `/barcelona/control/historico/pdf` |
+| Los coches sin conductor | `historico.service.cochesSinConductor()`, dentro de `armar()` |
 | El botón | `controlHistorico.ejs`: `#h-pdf` abre un `Dialogo.formulario` para elegir el turno |
 | Comprobador | `scripts/comprobar-historico-pdf.js` (25 casos) |
 
@@ -43,6 +43,16 @@ Arriba van **cuatro cifras**: salieron, no saldrán, sin avisar y **coches sin c
 **Sin la actividad de BOLT no hay informe.** Si el núcleo no responde, el cockpit pone a todos «pendiente» y el PDF diría «salieron 0, a 57 aún no les tocaba». Pasó en una prueba. Por eso `parte()` dice `hayActividad`, y sin ella el servicio da un error claro que la pantalla enseña en un aviso. Por lo mismo, el botón pide el PDF con `fetch` en vez de `location.href`: si falla, no queda una página en blanco con un JSON.
 
 **Formato de la casa**, como los demás PDF (asistencia, cascada de km, Sankey): pdf-lib dibujado en nativo, cabecera oscura con el logo, filo oro y Helvetica. Las fuentes estándar solo escriben WinAnsi: los acentos, la ñ, el «·» y las comillas entran, pero las flechas, los emojis y los saltos de línea se traducen o se quitan (`L()`). No hay IBM Plex porque haría falta `@pdf-lib/fontkit` y la fuente embebida. A4 vertical, y las listas pasan de página repitiendo el título de la sección «(sigue)».
+
+## En las dos sedes (22/12/2026)
+
+Barcelona saca el mismo informe desde su Histórico ([[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]), con el mismo dibujo:
+
+- «Barcelona» va en la cabecera, en el título del documento y en el nombre del fichero (`informe-salidas-barcelona-…`).
+- Son **tres cifras**: salieron, no saldrán y sin avisar. No están los coches sin conductor ni el recuadro de las justificaciones, porque allí no hay esos datos.
+- El pie dice que las horas son las de BOLT.
+
+El de Madrid sale igual que antes. Lo que cambia lo dicen `sedeNombre` y `puede`, que solo lleva el parte de otra sede.
 
 ## Ver también
 

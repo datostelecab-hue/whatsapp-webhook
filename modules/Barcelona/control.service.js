@@ -12,6 +12,9 @@
 //   apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas
 //               los de Madrid (modules/Control/control.service) con la sede de
 //               aquí, después de comprobar que la persona es de Barcelona
+//   historico, historicoExcel, historicoPdf (21/12/2026)
+//               el parte de un día con la cuenta de Madrid: el «En directo» de
+//               aquí de ese día y las llamadas de aquí, por el servicio de Control
 //
 // LAS LLAMADAS Y EL «NO SALDRÁ» LLEVAN SU SEDE (db/335). Barcelona entra por el
 // servicio de Control de Madrid, nunca por sus repositorios (regla de capas).
@@ -58,27 +61,51 @@ const sinEsto = (que, vacio) => e => {
 
 // ── Lo que hace falta para pintar la pantalla ──────────────────────────────
 
+const BASE = '/barcelona/control';
+// Del menú de Control, lo que hay aquí: «En directo» y, desde el 21/12/2026, el
+// «Histórico». El resto de pestañas de Madrid no existe en Barcelona.
+const PESTANAS_NAV = ['directo', 'historico'];
+
 /**
  * LA PANTALLA DE MADRID, COLGADA DE /barcelona/control (etapa 2 del plan): los
  * catálogos de Control (los mismos motivos de «No saldrá» y el mismo buzón de
  * resultados) y lo de Barcelona. Sin J, −J, Slack, trazos ni avisos del coche;
  * sin las columnas de km ni la de aceptados; sin TodoTurno; el ahora cada 60 s
- * (BOLT de Barcelona entra cada 10 minutos) y del menú de Control solo
- * «En directo».
+ * (BOLT de Barcelona entra cada 10 minutos) y del menú de Control «En directo»
+ * e «Histórico».
  */
 const paraLaPantalla = () => ({
   ...control.paraLaPantalla(),
-  base: '/barcelona/control',
+  base: BASE,
   sedeNombre: 'Barcelona',
-  // Sin Histórico, call center ni campañas: los textos de la llamada y del
-  // «No saldrá» no los prometen (21/12/2026).
-  puede: { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: false, campanas: false },
+  // Sin campañas. Lo apuntado aquí sí sale en su Histórico y en su call center
+  // (21/12/2026): los textos de la llamada y del «No saldrá» ya lo pueden decir.
+  puede: { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: true, campanas: false },
   columnas: { km: false, aceptados: false },
   pestanas: ['dia', 'noche', 'nn'],
   // Cada 10 s, como Madrid: desde el 21/12/2026 el ahora sale de la v2 (en
   // directo). Sin ella sale de los apuntes, guardado 15 s: no carga la base.
   refrescoAhoraMs: 10000,
-  pestanasNav: ['directo'],
+  pestanasNav: PESTANAS_NAV,
+});
+
+/**
+ * LO QUE EL HISTÓRICO DE AQUÍ NO TIENE (21/12/2026), lo mismo para la
+ * pantalla, el Excel y el PDF: ni J (horas presuntas ni aprobadas), ni Slack,
+ * ni km ni trazos (el odómetro de Mapon no se ingiere para Barcelona), ni
+ * rechazos, ni alertas de franja, ni coches sin conductor (salen de Flota viva).
+ */
+const PUEDE_HISTORICO = Object.freeze({
+  j: false, slack: false, km: false, rechazos: false, trazos: false, franjas: false, sinConductor: false,
+});
+
+/** La pantalla del Histórico de Madrid (controlHistorico.ejs), colgada de aquí. */
+const paraElHistorico = () => ({
+  base: BASE,
+  sedeNombre: 'Barcelona',
+  puede: { ...PUEDE_HISTORICO },
+  pestanasNav: PESTANAS_NAV,
+  hoy: C.jornadaDe(Date.now()),
 });
 
 // ── El ahora: la API v2 si está al día; si no, los apuntes ─────────────────
@@ -314,8 +341,35 @@ async function historialLlamadas(conductorId) {
   return control.historialLlamadas(await deBarcelona(conductorId));
 }
 
+// ── El Histórico (21/12/2026) ──────────────────────────────────────────────
+// La cuenta del parte es la de Madrid (modules/Control/historico.service.armar):
+// aquí solo se le dice de dónde sale el «En directo» de un día (el de aquí, que
+// ya acepta días cerrados y da el contrato del cockpit) y lo que no hay. Las
+// llamadas las lee el servicio de Control con la sede de aquí (db/335).
+const DEL_HISTORICO = Object.freeze({ ...DE_LA_SEDE, directo: d => directo({ dia: d }), puede: PUEDE_HISTORICO });
+
+/** El parte de un día cerrado o del de hoy (otro día pedido es el de hoy, como en directo()). */
+const historico = dia => control.historico(diaPedido(dia, Date.now()), DEL_HISTORICO);
+
+/**
+ * El Excel del Histórico: un día, o de `desde` a `hasta` (como mucho 7, el tope
+ * de Madrid). Cada fecha, comprobada como un día de directo(): la que no ha
+ * llegado es la de hoy.
+ */
+function historicoExcel({ dia, desde, hasta } = {}) {
+  const ahoraMs = Date.now();
+  const arranque = diaPedido(desde || dia, ahoraMs);
+  const fin = hasta ? diaPedido(hasta, ahoraMs) : arranque;
+  return control.historicoExcel({ desde: arranque, hasta: fin }, DEL_HISTORICO);
+}
+
+/** El informe de salidas en PDF de un turno (dia, noche o todo). */
+const historicoPdf = ({ dia, turno } = {}) =>
+  control.historicoPdf({ dia: diaPedido(dia, Date.now()), turno }, DEL_HISTORICO);
+
 module.exports = {
-  SEDE, paraLaPantalla, directo, ahora, apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas,
+  SEDE, paraLaPantalla, paraElHistorico, directo, ahora, apuntarLlamada, marcarNoSale, quitarNoSale, historialLlamadas,
+  historico, historicoExcel, historicoPdf,
   // Para las pruebas: vaciar lo guardado entre una y otra.
   _olvidar: () => { olvidar(); ahoraGuardado = null; cuentasGuardadas = null; avisoUuids = 0; },
 };

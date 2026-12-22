@@ -204,7 +204,18 @@ async function campanasInforme({ dia, turno } = {}) {
 
 // ── El histórico ───────────────────────────────────────────────────────────
 
-const historico = dia => historicoSrv.parte(dia);
+/**
+ * EL PARTE DE UN DÍA, DE LA SEDE QUE TOQUE (21/12/2026). Sin opciones, el de
+ * Madrid, como siempre. El Histórico de otra sede entra por aquí (nunca por los
+ * repositorios) con `{ sede, directo, puede }`: `directo(dia)` le da su «En
+ * directo» de ese día, `puede` lo que no tiene, y aquí se leen sus llamadas y se
+ * arma con la misma cuenta que Madrid (historico.service.armar).
+ */
+const parteDe = (dia, opciones = {}) => (opciones.directo
+  ? historicoSrv.parteDeSede(dia, { sede: sedeDe(opciones), directo: opciones.directo, puede: opciones.puede })
+  : historicoSrv.parte(dia));
+
+const historico = (dia, opciones) => parteDe(dia, opciones);
 
 /**
  * Los trazos de una persona en una jornada concreta, con los km de cada uno.
@@ -243,10 +254,18 @@ function diaSiguiente(d) {
 }
 
 /**
+ * El trozo de la sede en los nombres de los ficheros y en el registro: nada
+ * para Madrid (sus descargas se llaman como siempre), «barcelona-» para otra.
+ */
+const sedeEnNombre = opciones => (opciones && opciones.directo && sedeDe(opciones) !== llamadas.SEDE_MADRID
+  ? sedeDe(opciones) + '-' : '');
+
+/**
  * EL INFORME DEL HISTÓRICO. Un día por defecto; con `desde`/`hasta` apila
  * varios en las mismas hojas con la fecha delante, para la tabla dinámica.
+ * `opciones`: las de `parteDe` (otra sede); sin ellas, Madrid.
  */
-async function historicoExcel({ desde, hasta, dia } = {}) {
+async function historicoExcel({ desde, hasta, dia } = {}, opciones = {}) {
   const arranque = iso(desde) || iso(dia) || diaOperativoHoy();
   const fin = iso(hasta) || arranque;
   if (fin < arranque) throw new Error('El "hasta" es anterior al "desde"');
@@ -255,7 +274,7 @@ async function historicoExcel({ desde, hasta, dia } = {}) {
   for (let d = arranque; d <= fin && dias.length < MAX_DIAS_INFORME; d = diaSiguiente(d)) dias.push(d);
 
   const partes = [];
-  for (const d of dias) partes.push(await historicoSrv.parte(d));   // de uno en uno: ver la nota 4
+  for (const d of dias) partes.push(await parteDe(d, opciones));   // de uno en uno: ver la nota 4
 
   const bytes = await require('./historico.excel').generar(partes);
   const total = partes.reduce((a, p) => ({
@@ -263,10 +282,11 @@ async function historicoExcel({ desde, hasta, dia } = {}) {
     noSalieron: a.noSalieron + p.resumen.noSalieron,
     alertas: a.alertas + p.conductores.reduce((n, c) => n + c.alertas.length, 0),
   }), { llamadas: 0, noSalieron: 0, alertas: 0 });
-  console.log(`📊 [Control] histórico (Excel) ${dias[0]}→${dias[dias.length - 1]}: ` +
+  const sede = sedeEnNombre(opciones);
+  console.log(`📊 [Control] histórico (Excel)${sede ? ' (' + sede.slice(0, -1) + ')' : ''} ${dias[0]}→${dias[dias.length - 1]}: ` +
     `${total.noSalieron} no salieron · ${total.alertas} alertas · ${total.llamadas} llamadas`);
 
-  const nombre = `control-historico-${dias[0]}` +
+  const nombre = `control-historico-${sede}${dias[0]}` +
     (dias.length > 1 ? `-a-${dias[dias.length - 1]}` : '') + '.xlsx';
   return { bytes, nombre };
 }
@@ -278,20 +298,22 @@ async function historicoExcel({ desde, hasta, dia } = {}) {
  * Excel, así que los tres cuentan lo mismo.
  *
  * @param {{dia: string, turno: 'dia'|'noche'|'todo'}} q
+ * @param {Object} opciones las de `parteDe` (otra sede); sin ellas, Madrid
  */
-async function historicoPdf({ dia, turno } = {}) {
+async function historicoPdf({ dia, turno } = {}, opciones = {}) {
   const d = diaDe(dia);
   const pdf = require('./historico.pdf');
   const t = pdf.TURNOS[turno] ? turno : 'todo';
-  const parte = await historicoSrv.parte(d);
+  const parte = await parteDe(d, opciones);
   // Sin la actividad de BOLT todos saldrían «sin salir aún»: mejor no dar un
   // informe que diga «salieron 0» por un fallo de lectura.
   if (!parte.hayActividad) throw new Error('No se ha podido leer la actividad de BOLT de ese día. Vuelve a intentarlo en un momento.');
   const bytes = await pdf.generar(parte, { turno: t });
   const r = pdf.resumen(parte, t);
-  console.log(`📄 [Control] informe de salidas ${d} (${t}): ${r.salieron.length}/${r.planificados} salieron · ` +
+  const sede = sedeEnNombre(opciones);
+  console.log(`📄 [Control] informe de salidas${sede ? ' (' + sede.slice(0, -1) + ')' : ''} ${d} (${t}): ${r.salieron.length}/${r.planificados} salieron · ` +
     `${r.noSaldran.length} no saldrán · ${r.ausencias.length} sin avisar · ${r.sinConductor.length} coches sin conductor`);
-  return { bytes, nombre: `informe-salidas-${d}-${t === 'todo' ? 'dia-completo' : 'turno-' + t}.pdf` };
+  return { bytes, nombre: `informe-salidas-${sede}${d}-${t === 'todo' ? 'dia-completo' : 'turno-' + t}.pdf` };
 }
 
 // ── Las llamadas de seguimiento ────────────────────────────────────────────

@@ -8,6 +8,15 @@
   const $ = id => document.getElementById(id);
   const VER_WHATSAPP = DEL_SERVIDOR.verWhatsapp;
   const ABRIR_CONDUCTOR = DEL_SERVIDOR.abrirConductor;
+  // UNA PANTALLA PARA LAS DOS SEDES (21/12/2026). Barcelona usa esta misma
+  // pantalla colgada de /barcelona/callcenter: las direcciones salen de su
+  // `base`, y sin `puede.registrar` no hay formulario, ni pendientes, ni
+  // resolver, ni filtros de fuente y estado (la vista no los pinta). Madrid no
+  // manda nada de eso y los valores por defecto son los de siempre.
+  const BASE = DEL_SERVIDOR.base || '/callcenter';
+  const PUEDE = Object.assign({ registrar: true }, DEL_SERVIDOR.puede || {});
+  // El valor de un filtro, o vacío si esta pantalla no lo pinta.
+  const valor = id => ($(id) ? $(id).value : '');
   const esc = Casa.esc;
 
   let CAT = [], UNIV = [], CONDUCTORES = [], DATOS = null, PORCOND = null, HISTORIA = null;
@@ -167,7 +176,7 @@
     const mio = ++fichaPide;
     $('ficha-rapida-cuerpo').innerHTML = '<div class="text-telecab-muted text-sm"><i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Buscando su historia…</div>';
     try {
-      const j = await fetch('/callcenter/api/historia/' + encodeURIComponent(c.id)).then(r => r.json());
+      const j = await fetch(BASE + '/api/historia/' + encodeURIComponent(c.id)).then(r => r.json());
       if (mio !== fichaPide) return;                    // llegó tarde: manda la última
       if (j.status !== 'ok') throw new Error(j.msg);
       pintaFichaRapida(c, j);
@@ -218,18 +227,20 @@
   // ── Carga y pintado del panel ───────────────────────────────────────────────
   async function cargaDatos() {
     const r = rangoPeriodo();
-    const res = await fetch(`/callcenter/api/datos?desde=${r.desde}&hasta=${r.hasta}`);
+    const res = await fetch(`${BASE}/api/datos?desde=${r.desde}&hasta=${r.hasta}`);
     DATOS = await res.json();
     if (DATOS.status !== 'ok') { toast(DATOS.msg || 'Error cargando datos', true); return; }
-    pintaKpis(); pintaPendientes(); pintaGraficos(); pintaTabla();
+    pintaKpis(); if (PUEDE.registrar) pintaPendientes(); pintaGraficos(); pintaTabla();
   }
 
   function pintaKpis() {
     const k = DATOS.kpis;
     $('k-total').textContent = k.total;
-    $('k-fuentes').innerHTML = k.total
-      ? `<span class="text-telecab-azul">${k.deControl}</span> de Control · <span class="text-telecab-gold">${k.delCallCenter}</span> del Call Center`
-      : 'sin llamadas';
+    // Sin Call Center propio (Barcelona), todas son de Control: no se dice «0 del Call Center».
+    $('k-fuentes').innerHTML = !k.total ? 'sin llamadas'
+      : PUEDE.registrar
+        ? `<span class="text-telecab-azul">${k.deControl}</span> de Control · <span class="text-telecab-gold">${k.delCallCenter}</span> del Call Center`
+        : 'todas de Control';
     $('k-conductores').textContent = k.conductores;
     $('k-media-cond').textContent = k.conductores
       ? (Math.round(k.total / k.conductores * 10) / 10).toString().replace('.', ',') + ' llamadas por persona' : '';
@@ -237,10 +248,12 @@
     $('k-contacto').textContent = k.total ? (100 - k.pctNoContactadas) + '%' : '—';
     $('k-nocontacto').innerHTML = k.total
       ? `${contactadas} contactadas · <span class="text-telecab-red">${k.noContactadas} no</span>` : '';
-    $('k-pendientes').textContent = DATOS.pendientes.length;
-    $('k-media').textContent = k.conSeguimiento ? k.mediaResolucionH + ' h' : '—';
-    $('k-enllamada').textContent = k.resueltasEnLlamada
-      ? `${k.resueltasEnLlamada} se cerraron en la propia llamada` : 'nada con seguimiento';
+    if (PUEDE.registrar) {
+      $('k-pendientes').textContent = DATOS.pendientes.length;
+      $('k-media').textContent = k.conSeguimiento ? k.mediaResolucionH + ' h' : '—';
+      $('k-enllamada').textContent = k.resueltasEnLlamada
+        ? `${k.resueltasEnLlamada} se cerraron en la propia llamada` : 'nada con seguimiento';
+    }
     $('k-reinc').textContent = k.reincidencias.length;
     $('k-tdia').textContent = k.porTurno['Día']; $('k-tnoche').textContent = k.porTurno['Noche']; $('k-tsin').textContent = k.porTurno['—'];
     $('n-llamadas').textContent = k.total ? '· ' + k.total : '';
@@ -305,8 +318,8 @@
         <td class="px-5 py-2 text-telecab-text truncate max-w-[16rem]">${esc(c.nombre)}</td>
         <td class="px-2 py-2 text-center font-semibold text-telecab-text tabular-nums">${c.n}</td>
         <td class="px-2 py-2 text-center text-telecab-muted tabular-nums">${c.motivos}</td>
-        <td class="px-2 py-2 text-center tabular-nums ${c.pendientes ? 'text-telecab-warn font-semibold' : 'text-telecab-muted'}">${c.pendientes || '—'}</td>
-      </tr>`).join('') || '<tr><td colspan="4" class="px-5 py-6 text-sm text-telecab-muted text-center">Sin datos.</td></tr>';
+        ${PUEDE.registrar ? `<td class="px-2 py-2 text-center tabular-nums ${c.pendientes ? 'text-telecab-warn font-semibold' : 'text-telecab-muted'}">${c.pendientes || '—'}</td>` : ''}
+      </tr>`).join('') || '<tr><td colspan="' + (PUEDE.registrar ? 4 : 3) + '" class="px-5 py-6 text-sm text-telecab-muted text-center">Sin datos.</td></tr>';
 
     $('t-reincidencias').innerHTML = k.reincidencias.map(r => `
       <div data-cond="${esc(r.conductorId || '')}"
@@ -323,7 +336,7 @@
 
   function pintaTabla() {
     const txt = $('fil-texto').value.trim().toLowerCase();
-    const fc = $('fil-cluster').value, fe = $('fil-estado').value, ff = $('fil-fuente').value;
+    const fc = $('fil-cluster').value, fe = valor('fil-estado'), ff = valor('fil-fuente');
     const filas = DATOS.llamadas.filter(x =>
       (!fc || x.cluster === fc) && (!fe || x.estado === fe) &&
       (!ff || (ff === 'control' ? x.fuente === 'control' : x.fuente !== 'control')) &&
@@ -365,7 +378,7 @@
     const r = rangoPeriodo();
     $('t-por-conductor').innerHTML =
       '<tr><td colspan="7" class="px-5 py-8 text-center text-sm text-telecab-muted"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Leyendo…</td></tr>';
-    const j = await fetch(`/callcenter/api/por-conductor?desde=${r.desde}&hasta=${r.hasta}`).then(x => x.json());
+    const j = await fetch(`${BASE}/api/por-conductor?desde=${r.desde}&hasta=${r.hasta}`).then(x => x.json());
     if (j.status !== 'ok') { toast(j.msg || 'Error cargando conductores', true); return; }
     PORCOND = j;
     $('cond-rango').textContent = `${j.desde.split('-').reverse().join('/')} → ${j.hasta.split('-').reverse().join('/')}`;
@@ -437,7 +450,7 @@
     $('cond-lista').classList.add('hidden');
     $('cond-ficha').classList.remove('hidden');
     $('cond-ficha').innerHTML = '<div class="py-16 text-center text-telecab-muted"><i class="fa-solid fa-circle-notch fa-spin mr-1.5"></i>Leyendo su historia…</div>';
-    const j = await fetch('/callcenter/api/historia/' + encodeURIComponent(id)).then(x => x.json());
+    const j = await fetch(BASE + '/api/historia/' + encodeURIComponent(id)).then(x => x.json());
     if (j.status !== 'ok') { toast(j.msg || 'No se pudo leer', true); volverLista(); return; }
     HISTORIA = j;
     pintaHistoria(j);
@@ -459,6 +472,8 @@
       d.llamadas.push(l);
     });
 
+    // Donde solo se mira (Barcelona) no hay seguimientos: su tarjeta, solo si trae alguno.
+    const conPendientes = PUEDE.registrar || r.pendientes > 0;
     $('cond-ficha').innerHTML = `
       <div class="flex flex-wrap items-center gap-3 mb-5">
         <button data-volver class="w-9 h-9 rounded-xl bg-telecab-card border border-telecab-border hover:border-telecab-gold/40 text-telecab-muted transition flex items-center justify-center" title="Volver (Esc)">
@@ -475,12 +490,13 @@
           <i class="fa-solid fa-phone mr-1.5"></i>Llamar</a>` : ''}
       </div>
 
-      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
+      <div class="grid grid-cols-2 ${conPendientes ? 'md:grid-cols-5' : 'md:grid-cols-4'} gap-3 mb-4">
         ${[['Llamadas', r.total, 'text-telecab-text', r.primera ? 'desde ' + fmtFecha(r.primera).slice(0, 5) : ''],
            ['En 30 días', r.ultimos30, 'text-telecab-azul', ''],
            ['Sin contacto', r.noContacto, r.noContacto ? 'text-telecab-red' : 'text-telecab-muted', r.total ? Math.round(r.noContacto / r.total * 100) + '% de las veces' : ''],
            ['Pendientes', r.pendientes, r.pendientes ? 'text-telecab-warn' : 'text-telecab-muted', 'de seguimiento'],
            ['Motivos ≠', r.porMotivo.length, 'text-telecab-violet', 'razones distintas']]
+          .filter(([t]) => conPendientes || t !== 'Pendientes')
           .map(([t, v, c, sub]) => `
             <div class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft p-4">
               <div class="text-[11px] text-telecab-muted uppercase tracking-wide mb-1">${t}</div>
@@ -524,7 +540,7 @@
             <i class="fa-solid fa-timeline text-telecab-violet text-sm"></i>
             <h3 class="font-semibold text-sm uppercase tracking-wide text-telecab-muted">Todas las llamadas</h3>
             <span class="ml-auto text-[11px] text-telecab-muted">
-              ${r.deControl} de Control · ${r.delCallCenter} del Call Center</span>
+              ${r.deControl} de Control${PUEDE.registrar || r.delCallCenter ? ` · ${r.delCallCenter} del Call Center` : ''}</span>
           </div>
           <div class="p-5 max-h-[46rem] overflow-y-auto">
             ${dias.length ? dias.map(d => `
@@ -580,55 +596,65 @@
     $('modal-resolver').classList.remove('hidden');
     $('m-nota').focus();
   }
-  $('m-cancelar').onclick = () => $('modal-resolver').classList.add('hidden');
-  $('m-ok').onclick = async () => {
-    const nota = $('m-nota').value.trim();
-    if (!nota) { toast('Cuenta cómo se resolvió: sin nota no hay cierre.', true); return; }
-    try {
-      await Api.post('/callcenter/api/resolver',
-        { clave: resolviendo.clave, resolucion: nota, resultado: $('m-resultado').value || undefined },
-        { boton: $('m-ok') });
-    } catch (e) { toast(e.message || 'No se pudo resolver', true); return; }
-    $('modal-resolver').classList.add('hidden');
-    toast('Seguimiento resuelto');
-    cargaDatos();
-  };
 
-  // ── Registrar ───────────────────────────────────────────────────────────────
-  $('form-llamada').onsubmit = async ev => {
-    ev.preventDefault();
-    const b = $('btn-guardar'); b.disabled = true;
-    try {
-      const res = await fetch('/callcenter/api/registrar', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          direccion, conductor: $('f-conductor').value, telefono: $('f-telefono').value,
-          matricula: $('f-matricula').value, turno: $('f-turno').value,
-          // El id de la persona, cuando se eligió de la lista: así la llamada
-          // queda atada a SU ficha y no a cómo se escribiera su nombre hoy.
-          conductorId: (CONDUCTORES.find(c => c.nombre === $('f-conductor').value.trim()) || {}).id,
-          cluster: $('f-cluster').value, subcluster: $('f-subcluster').value,
-          motivo: $('f-motivo').value, resultado: $('f-resultado').value,
-          accion: $('f-accion').value, notas: $('f-notas').value,
-          estado: $('f-pendiente').checked ? 'pendiente' : 'resuelta'
-        })
-      });
-      const j = await res.json();
-      if (j.status !== 'ok') { toast(j.msg || 'No se pudo registrar', true); return; }
-      toast('Llamada registrada');
-      ['f-conductor', 'f-telefono', 'f-matricula', 'f-accion', 'f-notas'].forEach(id => $(id).value = '');
-      $('f-turno').value = ''; $('f-pendiente').checked = false;
-      $('ficha-rapida-cuerpo').innerHTML = 'Elige un conductor y aquí sale de qué se le ha llamado antes.';
-      $('ficha-rapida-cuerpo').className = 'p-5 text-sm text-telecab-muted';
-      PORCOND = null;                       // la pestaña de conductores ya no vale
+  // Resolver y registrar solo existen donde se teclean llamadas (Madrid): en
+  // Barcelona la vista no pinta ni el modal ni el formulario (21/12/2026).
+  if (PUEDE.registrar) {
+    $('m-cancelar').onclick = () => $('modal-resolver').classList.add('hidden');
+    $('m-ok').onclick = async () => {
+      const nota = $('m-nota').value.trim();
+      if (!nota) { toast('Cuenta cómo se resolvió: sin nota no hay cierre.', true); return; }
+      try {
+        await Api.post(BASE + '/api/resolver',
+          { clave: resolviendo.clave, resolucion: nota, resultado: $('m-resultado').value || undefined },
+          { boton: $('m-ok') });
+      } catch (e) { toast(e.message || 'No se pudo resolver', true); return; }
+      $('modal-resolver').classList.add('hidden');
+      toast('Seguimiento resuelto');
       cargaDatos();
-      $('f-conductor').focus();
-    } finally { b.disabled = false; }
-  };
+    };
+
+    // ── Registrar ─────────────────────────────────────────────────────────────
+    $('form-llamada').onsubmit = async ev => {
+      ev.preventDefault();
+      const b = $('btn-guardar'); b.disabled = true;
+      try {
+        const res = await fetch(BASE + '/api/registrar', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            direccion, conductor: $('f-conductor').value, telefono: $('f-telefono').value,
+            matricula: $('f-matricula').value, turno: $('f-turno').value,
+            // El id de la persona, cuando se eligió de la lista: así la llamada
+            // queda atada a SU ficha y no a cómo se escribiera su nombre hoy.
+            conductorId: (CONDUCTORES.find(c => c.nombre === $('f-conductor').value.trim()) || {}).id,
+            cluster: $('f-cluster').value, subcluster: $('f-subcluster').value,
+            motivo: $('f-motivo').value, resultado: $('f-resultado').value,
+            accion: $('f-accion').value, notas: $('f-notas').value,
+            estado: $('f-pendiente').checked ? 'pendiente' : 'resuelta'
+          })
+        });
+        const j = await res.json();
+        if (j.status !== 'ok') { toast(j.msg || 'No se pudo registrar', true); return; }
+        toast('Llamada registrada');
+        ['f-conductor', 'f-telefono', 'f-matricula', 'f-accion', 'f-notas'].forEach(id => $(id).value = '');
+        $('f-turno').value = ''; $('f-pendiente').checked = false;
+        $('ficha-rapida-cuerpo').innerHTML = 'Elige un conductor y aquí sale de qué se le ha llamado antes.';
+        $('ficha-rapida-cuerpo').className = 'p-5 text-sm text-telecab-muted';
+        PORCOND = null;                       // la pestaña de conductores ya no vale
+        cargaDatos();
+        $('f-conductor').focus();
+      } finally { b.disabled = false; }
+    };
+
+    document.querySelectorAll('.btn-dir').forEach(b => b.onclick = () => { direccion = b.dataset.d; pintaDireccion(); });
+    $('f-subcluster').onchange = pintaMotivos;
+    $('f-motivo').onchange = pintaResultados;
+    $('f-resultado').onchange = sugierePendiente;
+    $('f-conductor').onchange = autorrellena;
+  }
 
   // ── Eventos ─────────────────────────────────────────────────────────────────
   document.querySelectorAll('.cc-tab').forEach(b => b.onclick = () => verTab(b.dataset.tab));
-  document.querySelectorAll('.btn-dir').forEach(b => b.onclick = () => { direccion = b.dataset.d; pintaDireccion(); });
   document.querySelectorAll('.chip-p').forEach(b => b.onclick = () => {
     periodo = b.dataset.p;
     document.querySelectorAll('.chip-p').forEach(x => x.className = 'chip-p px-3 py-1.5 rounded-lg text-xs font-semibold ' +
@@ -637,32 +663,35 @@
     cargaDatos();
     if (tab === 'conductores') cargaConductores();
   });
-  $('f-subcluster').onchange = pintaMotivos;
-  $('f-motivo').onchange = pintaResultados;
-  $('f-resultado').onchange = sugierePendiente;
-  $('f-conductor').onchange = autorrellena;
-  ['fil-texto', 'fil-cluster', 'fil-estado', 'fil-fuente'].forEach(id => { $(id).oninput = pintaTabla; });
+  // Los de estado y fuente solo están donde hay Call Center propio (ver arriba).
+  ['fil-texto', 'fil-cluster', 'fil-estado', 'fil-fuente'].forEach(id => { if ($(id)) $(id).oninput = pintaTabla; });
   $('cond-busca').oninput = () => { condBusca = $('cond-busca').value.trim().toLowerCase(); pintaPorConductor(); };
   $('cond-orden').onchange = () => { condOrden = $('cond-orden').value; pintaPorConductor(); };
   $('btn-refrescar').onclick = () => { PORCOND = null; cargaDatos(); if (tab === 'conductores') cargaConductores(); };
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
-    if (!$('modal-resolver').classList.contains('hidden')) { $('modal-resolver').classList.add('hidden'); return; }
+    if ($('modal-resolver') && !$('modal-resolver').classList.contains('hidden')) { $('modal-resolver').classList.add('hidden'); return; }
     if (!$('cond-ficha').classList.contains('hidden')) volverLista();
   });
 
   // ── Arranque ────────────────────────────────────────────────────────────────
   (async () => {
+    // La lista de conductores es para el formulario: sin él, no se pide.
     const [cat, cond] = await Promise.all([
-      fetch('/callcenter/api/catalogo').then(r => r.json()),
-      fetch('/callcenter/api/conductores').then(r => r.json()).catch(() => ({ conductores: [] }))
+      fetch(BASE + '/api/catalogo').then(r => r.json()),
+      PUEDE.registrar
+        ? fetch(BASE + '/api/conductores').then(r => r.json()).catch(() => ({ conductores: [] }))
+        : { conductores: [] }
     ]);
     CAT = cat.catalogo || []; UNIV = cat.universales || [];
     CONDUCTORES = cond.conductores || [];
-    $('lista-conductores').innerHTML = CONDUCTORES.map(c =>
-      `<option value="${esc(c.nombre)}">${esc([c.matricula, c.turno].filter(Boolean).join(' · '))}</option>`).join('');
     $('fil-cluster').innerHTML += CAT.map(c => `<option>${esc(c.cluster)}</option>`).join('');
-    pintaClusters(); pintaDireccion(); verTab('panel');
+    if (PUEDE.registrar) {
+      $('lista-conductores').innerHTML = CONDUCTORES.map(c =>
+        `<option value="${esc(c.nombre)}">${esc([c.matricula, c.turno].filter(Boolean).join(' · '))}</option>`).join('');
+      pintaClusters(); pintaDireccion();
+    }
+    verTab('panel');
     document.querySelector('.chip-p[data-p="7"]').click();
     // Desde el chat de WhatsApp («Sus llamadas») se llega con su historia abierta.
     if (ABRIR_CONDUCTOR) abreConductor(ABRIR_CONDUCTOR);

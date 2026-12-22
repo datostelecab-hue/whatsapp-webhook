@@ -18,6 +18,10 @@
 //
 // Varios días se apilan en las mismas hojas con la fecha delante: así el mes
 // entero se filtra y se suma en una tabla dinámica sin pegar seis ficheros.
+//
+// OTRA SEDE (21/12/2026): su parte trae `sedeNombre` y `puede` (lo que no
+// tiene: J, Slack, km, rechazos, franjas), y aquí no salen esas columnas, esas
+// líneas ni la hoja de Justificantes. El de Madrid no lo trae: sale todo.
 
 const ExcelJS = require('exceljs');
 const E = require('../../services/excelEstilo');
@@ -77,6 +81,10 @@ function hoja(wb, idLogo, nombre, titulo, subtitulo, cols, filas, vacio) {
   return ws;
 }
 
+/** La hora de Madrid de un instante, 'HH:MM'. */
+const HORA = new Intl.DateTimeFormat('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit', hour12: false });
+const horaDe = v => (v ? HORA.format(new Date(v)) : '');
+
 /** La columna de fecha que abre todas las hojas cuando el informe es de varios días. */
 const colFecha = varios => (varios
   ? [{ titulo: 'Fecha', ancho: 11, al: 'center', fija: true, valor: d => esFecha(d.dia) }]
@@ -88,7 +96,12 @@ const colFecha = varios => (varios
 async function generar(partes) {
   const dias = partes.map(p => p.dia);
   const varios = dias.length > 1;
-  const rango = varios ? `${esFecha(dias[0])} – ${esFecha(dias[dias.length - 1])}` : esFecha(dias[0]);
+  const primero = partes[0] || {};
+  const P = Object.assign({ j: true, slack: true, km: true, rechazos: true, franjas: true }, primero.puede || {});
+  /** Las columnas de algo que la sede tiene; si no lo tiene, ninguna. */
+  const si = (hay, ...cols) => (hay ? cols : []);
+  const rango = (primero.sedeNombre ? primero.sedeNombre + ' · ' : '') +
+    (varios ? `${esFecha(dias[0])} – ${esFecha(dias[dias.length - 1])}` : esFecha(dias[0]));
   const pie = `Jornada operativa 05:00 → 05:00 · generado ${new Date().toLocaleString('es-ES', { timeZone: 'Europe/Madrid' })}`;
 
   const wb = new ExcelJS.Workbook();
@@ -101,7 +114,8 @@ async function generar(partes) {
     .flatMap(c => (c.llamadas || []).map(l => ({ ...l, dia: p.dia, conductor: c.conductor, telefono: c.telefono }))));
   const alertas = partes.flatMap(p => [...p.conductores, ...p.sinPlan]
     .flatMap(c => (c.alertas || []).map(a => ({ ...a, dia: p.dia, conductor: c.conductor,
-      telefono: c.telefono, turno: c.turno, salida: c.salida, salidaEtiqueta: c.salidaEtiqueta || 'Fuera del plan' }))));
+      telefono: c.telefono, turno: c.turno, salida: c.salida, salidaEtiqueta: c.salidaEtiqueta || 'Fuera del plan',
+      sinFicha: !!c.sinFicha }))));
   const justis = partes.flatMap(p => p.conductores.flatMap(c => {
     const out = [];
     if (c.justificante) out.push({ ...c.justificante, dia: p.dia, conductor: c.conductor, estado: c.justificante.estado });
@@ -144,7 +158,7 @@ async function generar(partes) {
   linea('Conductores con plaza en el cuadrante', T.conductores);
   linea('NO SALIÓ', T.noSalieron, T.noSalieron ? SI_NO.no : null);
   linea('«No saldrá» con su motivo apuntado', T.noSaldra || 0);
-  linea('Con traza por Slack', T.trazasSlack || 0);
+  if (P.slack) linea('Con traza por Slack', T.trazasSlack || 0);
   linea('Con alguna alerta', T.conAlerta);
   linea('Con alertas SIN comentario de llamada', T.sinAtender, T.sinAtender ? SI_NO.no : SI_NO.si);
   linea('Rodaron sin estar en el plan (NN)', sinPlan.length);
@@ -153,13 +167,15 @@ async function generar(partes) {
   linea('Llamadas apuntadas', T.llamadas);
   linea('Conductores llamados', T.llamados);
   linea('Respuestas apuntadas alerta por alerta', T.respuestasPorAlerta);
-  f += 1;
-  titulo('LAS HORAS JUSTIFICADAS');
-  linea('J aprobadas (las únicas que cuentan)', T.jAprobadas, TONO_J.aprobada);
-  linea('Horas aprobadas', Math.round(T.horasJAprobadas * 10) / 10, TONO_J.aprobada);
-  linea('J pendientes (horas presuntas)', T.jPendientes, TONO_J.pendiente);
-  linea('Horas presuntas', Math.round(T.horasJPendientes * 10) / 10, TONO_J.pendiente);
-  linea('J rechazadas', T.jRechazadas, T.jRechazadas ? TONO_J.rechazada : null);
+  if (P.j) {
+    f += 1;
+    titulo('LAS HORAS JUSTIFICADAS');
+    linea('J aprobadas (las únicas que cuentan)', T.jAprobadas, TONO_J.aprobada);
+    linea('Horas aprobadas', Math.round(T.horasJAprobadas * 10) / 10, TONO_J.aprobada);
+    linea('J pendientes (horas presuntas)', T.jPendientes, TONO_J.pendiente);
+    linea('Horas presuntas', Math.round(T.horasJPendientes * 10) / 10, TONO_J.pendiente);
+    linea('J rechazadas', T.jRechazadas, T.jRechazadas ? TONO_J.rechazada : null);
+  }
   f += 2;
 
   // Los «No saldrá», por motivo, sumando todos los días del informe (db/170).
@@ -187,15 +203,18 @@ async function generar(partes) {
   // Alertas por tipo, sumando todos los días del informe.
   const porTipo = {};
   partes.forEach(p => p.alertas.forEach(a => {
-    const x = porTipo[a.codigo] || (porTipo[a.codigo] = { ...a, n: 0, contestadas: 0 });
-    x.n += a.n; x.contestadas += a.contestadas;
+    const x = porTipo[a.codigo] || (porTipo[a.codigo] = { ...a, n: 0, contestadas: 0, sinFicha: 0 });
+    x.n += a.n; x.contestadas += a.contestadas; x.sinFicha += a.sinFicha || 0;
   }));
   titulo('LAS ALERTAS, POR TIPO');
+  const sinFichaTotal = Object.values(porTipo).reduce((n, a) => n + a.sinFicha, 0);
   f = E.cabeceraTabla(ws, f, ['Alerta', 'Veces', 'Con comentario', 'Sin comentario', '% atendidas']);
   Object.values(porTipo).sort((a, b) => b.n - a.n).forEach(a => {
     const r = ws.getRow(f++);
-    const pct = a.n ? a.contestadas / a.n : 0;
-    [a.etiqueta, a.n, a.contestadas, a.n - a.contestadas, pct].forEach((v, i) => {
+    // Las de cuentas sin ficha no se podían comentar: ni faltan ni bajan el %.
+    const comentables = a.n - a.sinFicha;
+    const pct = comentables ? a.contestadas / comentables : (a.n ? 1 : 0);
+    [a.etiqueta, a.n, a.contestadas, comentables - a.contestadas, pct].forEach((v, i) => {
       const c = r.getCell(i + 1);
       c.value = v;
       c.border = E.TODOS_BORDES;
@@ -204,6 +223,11 @@ async function generar(partes) {
       if (i === 4) { c.numFmt = '0%'; c.fill = E.relleno(pct >= 0.999 ? SI_NO.si.bg : SI_NO.no.bg); }
     });
   });
+  if (sinFichaTotal) {
+    const c = ws.getRow(f++).getCell(1);
+    c.value = `${sinFichaTotal === 1 ? '1 es de una cuenta' : `${sinFichaTotal} son de cuentas`} de BOLT sin ficha: no se le puede apuntar la llamada.`;
+    c.font = { size: 9, italic: true, color: { argb: E.TENUE } };
+  }
   f += 2;
 
   const agentes = {};
@@ -239,11 +263,11 @@ async function generar(partes) {
       valor: d => (d.noSale ? d.noSale.etiqueta : ''), tono: d => (d.noSale ? TONO_SALIDA.descanso : null) },
     { titulo: 'Por qué no saldrá', ancho: 40, parrafo: true,
       valor: d => (d.noSale ? `${d.noSale.comentario} (${d.noSale.quien || '—'}, ${d.noSale.hora})` : '') },
-    { titulo: 'Traza por Slack', ancho: 30, parrafo: true,
-      valor: d => (d.slack ? (d.slack.canales || []).map(c => '#' + c).join(', ') : '') },
-    { titulo: '1.ª conexión', ancho: 12, al: 'center', valor: d => d.primera || '' },
+    ...si(P.slack, { titulo: 'Traza por Slack', ancho: 30, parrafo: true,
+      valor: d => (d.slack ? (d.slack.canales || []).map(c => '#' + c).join(', ') : '') }),
+    { titulo: '1.ª conexión', ancho: 12, al: 'center', valor: d => horaDe(d.primera) },
     { titulo: 'h BOLT', ancho: 9, al: 'center', formato: '0.0', valor: d => d.horasBolt },
-    { titulo: 'h que cuentan', ancho: 13, al: 'center', formato: '0.0', fuerte: true,
+    ...si(P.j, { titulo: 'h que cuentan', ancho: 13, al: 'center', formato: '0.0', fuerte: true,
       valor: d => d.horasFirmes,
       tono: d => (d.horasFirmes >= 8 ? TONO_J.aprobada : d.horasFirmes < 6 ? TONO_J.rechazada : null) },
     { titulo: 'h con presuntas', ancho: 14, al: 'center', formato: '0.0',
@@ -251,21 +275,21 @@ async function generar(partes) {
       tono: d => (d.horasPresuntas > d.horasFirmes ? TONO_J.pendiente : null) },
     { titulo: 'J', ancho: 11, al: 'center',
       valor: d => (d.justificante ? d.justificante.estado : ((d.jRechazadas || []).length ? 'rechazada' : '')),
-      tono: d => TONO_J[d.justificante ? d.justificante.estado : ((d.jRechazadas || []).length ? 'rechazada' : '')] },
-    { titulo: 'Km', ancho: 9, al: 'center', formato: '0.0', valor: d => d.km },
-    { titulo: 'Km fuera app', ancho: 12, al: 'center', formato: '0.0', valor: d => d.kmFuera },
-    { titulo: 'Ofertas', ancho: 9, al: 'center', valor: d => (d.rechazos ? d.rechazos.ofertas : '') },
-    { titulo: 'Rechazó', ancho: 9, al: 'center',
-      valor: d => (d.rechazos ? d.rechazos.rechazados : ''),
-      tono: d => (d.rechazos && d.rechazos.rechazados ? SI_NO.no : null) },
-    { titulo: 'Sin contestar', ancho: 12, al: 'center', valor: d => (d.rechazos ? d.rechazos.sinResponder : '') },
-    { titulo: '% aceptados', ancho: 11, al: 'center', formato: '0%',
-      valor: d => (d.rechazos && d.rechazos.tasa != null ? d.rechazos.tasa / 100 : ''),
-      tono: d => (d.rechazos && d.rechazos.tasa != null
-        ? (d.rechazos.tasa >= 80 ? SI_NO.si : d.rechazos.tasa < 60 ? SI_NO.no : TONO_SALIDA.descanso) : null) },
+      tono: d => TONO_J[d.justificante ? d.justificante.estado : ((d.jRechazadas || []).length ? 'rechazada' : '')] }),
+    ...si(P.km, { titulo: 'Km', ancho: 9, al: 'center', formato: '0.0', valor: d => d.km },
+      { titulo: 'Km fuera app', ancho: 12, al: 'center', formato: '0.0', valor: d => d.kmFuera }),
+    ...si(P.rechazos, { titulo: 'Ofertas', ancho: 9, al: 'center', valor: d => (d.rechazos ? d.rechazos.ofertas : '') },
+      { titulo: 'Rechazó', ancho: 9, al: 'center',
+        valor: d => (d.rechazos ? d.rechazos.rechazados : ''),
+        tono: d => (d.rechazos && d.rechazos.rechazados ? SI_NO.no : null) },
+      { titulo: 'Sin contestar', ancho: 12, al: 'center', valor: d => (d.rechazos ? d.rechazos.sinResponder : '') },
+      { titulo: '% aceptados', ancho: 11, al: 'center', formato: '0%',
+        valor: d => (d.rechazos && d.rechazos.tasa != null ? d.rechazos.tasa / 100 : ''),
+        tono: d => (d.rechazos && d.rechazos.tasa != null
+          ? (d.rechazos.tasa >= 80 ? SI_NO.si : d.rechazos.tasa < 60 ? SI_NO.no : TONO_SALIDA.descanso) : null) }),
     { titulo: 'Alertas', ancho: 9, al: 'center', fuerte: true,
       valor: d => d.alertas.length || '',
-      tono: d => (d.alertas.some(a => a.tono === 'error' && !a.contestada) ? SI_NO.no
+      tono: d => (d.sinFicha ? null : d.alertas.some(a => a.tono === 'error' && !a.contestada) ? SI_NO.no
         : d.alertas.length ? SI_NO.si : null) },
     { titulo: 'Qué alertas', ancho: 46, parrafo: true,
       valor: d => d.alertas.map(a => a.nombre).join(' · ') },
@@ -299,19 +323,20 @@ async function generar(partes) {
     { titulo: 'Turno', ancho: 11, al: 'center', valor: d => TURNO[d.turno] || d.turno },
     { titulo: '¿Salió?', ancho: 15, al: 'center', valor: d => d.salidaEtiqueta, tono: d => TONO_SALIDA[d.salida] },
     { titulo: 'Alerta', ancho: 30, fuerte: true, valor: d => d.nombre },
-    { titulo: 'Franja', ancho: 10, al: 'center', valor: d => (d.franja === 'manana' ? 'Mañana' : d.franja === 'noche' ? 'Noche' : 'Jornada') },
+    ...si(P.franjas, { titulo: 'Franja', ancho: 10, al: 'center', valor: d => (d.franja === 'manana' ? 'Mañana' : d.franja === 'noche' ? 'Noche' : 'Jornada') }),
     { titulo: 'Dato', ancho: 26, valor: d => d.etiqueta },
     { titulo: 'Qué dice el sistema', ancho: 60, parrafo: true, valor: d => d.detalle },
     { titulo: '¿Se llamó?', ancho: 11, al: 'center', fuerte: true,
-      valor: d => (d.contestada ? 'SÍ' : 'NO'), tono: d => (d.contestada ? SI_NO.si : SI_NO.no) },
+      valor: d => (d.contestada ? 'SÍ' : d.sinFicha ? 'Sin ficha' : 'NO'),
+      tono: d => (d.contestada ? SI_NO.si : d.sinFicha ? null : SI_NO.no) },
     { titulo: 'Quién llamó', ancho: 18, valor: d => d.respuestas.map(r => r.agente).join(', ') },
     { titulo: 'Hora', ancho: 8, al: 'center', valor: d => d.respuestas.map(r => r.hora).join(', ') },
     { titulo: 'Qué contestó', ancho: 60, parrafo: true,
       valor: d => d.respuestas.map(r => r.comentario).join(' | ') },
   ], alertas, 'Ningún conductor levantó alertas.');
 
-  // ── 5. JUSTIFICANTES ────────────────────────────────────────────────────
-  hoja(wb, idLogo, 'Justificantes', 'Control · Horas justificadas', `${rango} · ${pie}`, [
+  // ── 5. JUSTIFICANTES (solo donde hay J) ─────────────────────────────────
+  if (P.j) hoja(wb, idLogo, 'Justificantes', 'Control · Horas justificadas', `${rango} · ${pie}`, [
     ...colFecha(varios),
     { titulo: 'Conductor', ancho: 30, fija: true, valor: d => d.conductor },
     { titulo: 'Horas', ancho: 9, al: 'center', formato: '0.0', valor: d => d.horas },
@@ -337,8 +362,8 @@ async function generar(partes) {
     { titulo: 'Por qué no estaba', ancho: 28, valor: d => d.situacion },
     { titulo: 'Coche', ancho: 16, al: 'center', valor: d => (d.matriculas || []).join(', ') },
     { titulo: 'Horas', ancho: 9, al: 'center', formato: '0.0', valor: d => d.horasBolt },
-    { titulo: 'Km en BOLT', ancho: 11, al: 'center', formato: '0.0', valor: d => d.km },
-    { titulo: 'Km fuera app', ancho: 12, al: 'center', formato: '0.0', valor: d => d.kmFuera },
+    ...si(P.km, { titulo: 'Km en BOLT', ancho: 11, al: 'center', formato: '0.0', valor: d => d.km },
+      { titulo: 'Km fuera app', ancho: 12, al: 'center', formato: '0.0', valor: d => d.kmFuera }),
     { titulo: 'Alertas', ancho: 40, parrafo: true, valor: d => d.alertas.map(a => a.nombre).join(' · ') },
     { titulo: 'Llamadas', ancho: 60, parrafo: true,
       valor: d => d.llamadas.map(l => `${l.hora} ${l.agente}: ${l.resultado || l.tipo || '—'}` +

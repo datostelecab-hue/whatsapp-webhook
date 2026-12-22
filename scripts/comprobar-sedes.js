@@ -42,6 +42,12 @@ const FICHEROS = {
     ficheros: ['modules/Barcelona/control.controller.js', 'modules/Barcelona/control.service.js',
       'modules/Barcelona/barcelona.control.js'],
   },
+  // El Call Center de Barcelona (21/12/2026): solo ver y analizar las llamadas
+  // de su Control. La pantalla y la cuenta son las de Madrid.
+  '/callcenter': {
+    prueba: 'callcenter',
+    ficheros: ['modules/Barcelona/callcenter.controller.js', 'modules/Control/callcenter.service.js'],
+  },
 };
 
 const SOLO_DE_MADRID = [

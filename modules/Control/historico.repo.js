@@ -5,13 +5,17 @@
 // el cockpit, con las J y con las alertas de franja— vive en `historico.service`.
 
 const db = require('../../services/db');
-// El Histórico es de Madrid: solo sus llamadas (db/335, 21/12/2026). Antes de
-// aplicar la migración no hay columna y se leen todas, como siempre.
+// Cada Histórico lee las llamadas de SU sede (db/335, 21/12/2026); sin sede,
+// las de Madrid. Antes de aplicar la migración no hay columna: Madrid lee todas,
+// como siempre, y otra sede ninguna (las suyas aún no se pueden apuntar).
 const { SEDE_MADRID, modoSede } = require('../../services/repo/llamadas');
 
-/** Todas las llamadas de una jornada, con lo que se contestó de cada alerta. */
-async function llamadasDelDia(dia) {
-  const porSede = (await modoSede('llamada_seguimiento', SEDE_MADRID)) === 'columna';
+/** Todas las llamadas de una jornada de una sede, con lo que se contestó de cada alerta. */
+async function llamadasDelDia(dia, { sede = SEDE_MADRID } = {}) {
+  const s = String(sede || '').trim().toLowerCase() || SEDE_MADRID;
+  const modo = await modoSede('llamada_seguimiento', s);
+  if (modo === 'nada') return [];
+  const porSede = modo === 'columna';
   const r = await db.consulta(
     `SELECT l.id, l.conductor_id, l.tipo, l.resultado, l.nota, l.origen, l.turno,
             l.creado_at,
@@ -25,7 +29,7 @@ async function llamadasDelDia(dia) {
        FROM llamada_seguimiento l
        LEFT JOIN usuario u ON u.id = l.usuario_id
       WHERE l.dia_operativo = $1::date${porSede ? ' AND l.sede = $2' : ''}
-      ORDER BY l.creado_at`, porSede ? [dia, SEDE_MADRID] : [dia]);
+      ORDER BY l.creado_at`, porSede ? [dia, s] : [dia]);
   return r.rows.map(x => ({
     id: String(x.id), conductorId: String(x.conductor_id), hora: x.hora, at: x.creado_at,
     agente: x.agente, tipo: x.tipo || '', resultado: x.resultado || '',

@@ -18,19 +18,36 @@
    cerrada —se marcó lo que pasó y ya está— y una del Call Center puede quedar
    pendiente de seguimiento. Esconder la diferencia haría pensar que las 548 de
    Control están «resueltas» por alguien.
-*/ %>
+
+   UNA PANTALLA PARA LAS DOS SEDES (21/12/2026). El Call Center de Barcelona
+   pinta esta misma vista desde /barcelona/callcenter y le dice de dónde cuelga
+   (`base`) y qué se puede hacer allí (`puede`): solo mirar las llamadas de su
+   Control. Sin registrar, sin pendientes ni resolver (eso es de `llamada_cc`,
+   que no tiene sede) y sin el filtro de fuente, que allí es siempre Control.
+   Madrid no manda nada de eso: los valores por defecto son los de siempre.
+*/
+  const _base = typeof base !== 'undefined' && base ? base : '/callcenter';
+  const _sedeNombre = typeof sedeNombre !== 'undefined' && sedeNombre ? sedeNombre : '';
+  const _puede = Object.assign({ registrar: true }, typeof puede !== 'undefined' && puede ? puede : {});
+%>
 <div class="max-w-[95rem] mx-auto">
 
   <!-- ══ Cabecera ══════════════════════════════════════════════════════════ -->
   <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
     <div>
       <h1 class="text-2xl font-bold text-telecab-text flex items-center gap-2.5">
-        <i class="fa-solid fa-headset text-telecab-gold"></i> Call Center
+        <i class="fa-solid fa-headset text-telecab-gold"></i> Call Center<% if (_sedeNombre) { %> · <%= _sedeNombre %><% } %>
       </h1>
       <p class="text-sm text-telecab-muted mt-1 max-w-2xl">
+        <% if (_puede.registrar) { %>
         Todas las llamadas a conductores en un sitio: las que se teclean aquí y las del
         telefonito de <b class="text-telecab-text">Control · En directo</b>. Cada una queda clasificada
         <b class="text-telecab-text">cluster → motivo → resultado</b>, y de ahí salen los KPIs y las reincidencias.
+        <% } else { %>
+        Las llamadas del telefonito de <b class="text-telecab-text">Control · En directo</b> de la sede.
+        Cada una queda clasificada <b class="text-telecab-text">cluster → motivo → resultado</b>, y de ahí
+        salen los KPIs y las reincidencias.
+        <% } %>
       </p>
     </div>
     <div class="flex items-end gap-2 flex-wrap">
@@ -53,9 +70,11 @@
     <button data-tab="panel" class="cc-tab px-4 py-2.5 text-sm font-medium -mb-px border-b-2 transition whitespace-nowrap">
       <i class="fa-solid fa-gauge-high mr-1.5"></i> Panel
     </button>
+    <% if (_puede.registrar) { %>
     <button data-tab="registrar" class="cc-tab px-4 py-2.5 text-sm font-medium -mb-px border-b-2 transition whitespace-nowrap">
       <i class="fa-solid fa-phone-volume mr-1.5"></i> Registrar llamada
     </button>
+    <% } %>
     <button data-tab="conductores" class="cc-tab px-4 py-2.5 text-sm font-medium -mb-px border-b-2 transition whitespace-nowrap">
       <i class="fa-solid fa-address-book mr-1.5"></i> Por conductor
       <span id="n-conductores" class="ml-1 text-[11px] opacity-70"></span>
@@ -71,7 +90,7 @@
        ══════════════════════════════════════════════════════════════════════ -->
   <section data-panel="panel" class="space-y-4">
 
-    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+    <div class="grid <%= _puede.registrar ? 'grid-cols-2 md:grid-cols-3 xl:grid-cols-6' : 'grid-cols-2 xl:grid-cols-4' %> gap-3">
       <div class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft p-4">
         <div class="text-[11px] text-telecab-muted uppercase tracking-wide mb-1">Llamadas</div>
         <div id="k-total" class="text-3xl font-bold text-telecab-text tabular-nums">—</div>
@@ -87,6 +106,8 @@
         <div id="k-contacto" class="text-3xl font-bold text-telecab-green tabular-nums">—</div>
         <div id="k-nocontacto" class="text-[11px] text-telecab-muted mt-1 leading-tight"></div>
       </div>
+      <% if (_puede.registrar) { %>
+      <%# Pendientes y cierre: solo de las del Call Center; una de Control nace cerrada. %>
       <div class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft p-4">
         <div class="text-[11px] text-telecab-muted uppercase tracking-wide mb-1">Pendientes</div>
         <div id="k-pendientes" class="text-3xl font-bold text-telecab-warn tabular-nums">—</div>
@@ -97,6 +118,7 @@
         <div id="k-media" class="text-3xl font-bold text-telecab-text tabular-nums">—</div>
         <div id="k-enllamada" class="text-[11px] text-telecab-muted mt-1 leading-tight"></div>
       </div>
+      <% } %>
       <div class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft p-4">
         <div class="text-[11px] text-telecab-muted uppercase tracking-wide mb-1">Reincidencias</div>
         <div id="k-reinc" class="text-3xl font-bold text-telecab-violet tabular-nums">—</div>
@@ -104,6 +126,7 @@
       </div>
     </div>
 
+    <% if (_puede.registrar) { %>
     <!-- Pendientes de seguimiento: lo único que pide acción -->
     <div id="caja-pendientes" class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft overflow-hidden">
       <div class="px-5 py-3 border-b border-telecab-border flex items-center gap-2">
@@ -113,6 +136,7 @@
       </div>
       <div id="lista-pendientes" class="p-4 space-y-2"></div>
     </div>
+    <% } %>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div class="rounded-2xl bg-telecab-card border border-telecab-border shadow-soft overflow-hidden">
@@ -144,7 +168,7 @@
               <tr><th class="text-left font-semibold px-5 py-2">Conductor</th>
                   <th class="text-center font-semibold px-2 py-2">Llam.</th>
                   <th class="text-center font-semibold px-2 py-2">Motivos</th>
-                  <th class="text-center font-semibold px-2 py-2">Pend.</th></tr>
+                  <% if (_puede.registrar) { %><th class="text-center font-semibold px-2 py-2">Pend.</th><% } %></tr>
             </thead>
             <tbody id="t-conductores"></tbody>
           </table>
@@ -166,6 +190,7 @@
     </div>
   </section>
 
+  <% if (_puede.registrar) { %>
   <!-- ══════════════════════════════════════════════════════════════════════
        REGISTRAR
        ══════════════════════════════════════════════════════════════════════ -->
@@ -272,6 +297,7 @@
       </div>
     </div>
   </section>
+  <% } %>
 
   <!-- ══════════════════════════════════════════════════════════════════════
        POR CONDUCTOR
@@ -330,15 +356,19 @@
         <h2 class="font-semibold text-sm uppercase tracking-wide text-telecab-muted">Llamadas del periodo</h2>
         <div class="ml-auto flex items-center gap-2 flex-wrap">
           <input id="fil-texto" placeholder="Buscar…" aria-label="Buscar llamada" class="px-3 py-1.5 rounded-lg bg-telecab-dark border border-telecab-border text-xs text-telecab-text w-40">
+          <% if (_puede.registrar) { %>
           <select id="fil-fuente" aria-label="Fuente" class="px-2 py-1.5 rounded-lg bg-telecab-dark border border-telecab-border text-xs text-telecab-text w-40">
             <option value="">Las dos fuentes</option>
             <option value="control">Solo Control</option>
             <option value="callcenter">Solo Call Center</option>
           </select>
+          <% } %>
           <select id="fil-cluster" aria-label="Cluster" class="px-2 py-1.5 rounded-lg bg-telecab-dark border border-telecab-border text-xs text-telecab-text w-44"><option value="">Todos los clusters</option></select>
+          <% if (_puede.registrar) { %>
           <select id="fil-estado" aria-label="Estado" class="px-2 py-1.5 rounded-lg bg-telecab-dark border border-telecab-border text-xs text-telecab-text w-36">
             <option value="">Todas</option><option value="resuelta">Resueltas</option><option value="pendiente">Pendientes</option>
           </select>
+          <% } %>
         </div>
       </div>
       <div class="overflow-x-auto max-h-[42rem] overflow-y-auto">
@@ -362,6 +392,7 @@
   </section>
 </div>
 
+<% if (_puede.registrar) { %>
 <!-- ══ Modal resolver ══ -->
 <div id="modal-resolver" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
   <div class="bg-telecab-card border border-telecab-border rounded-2xl shadow-soft w-full max-w-md p-5">
@@ -381,8 +412,10 @@
     </div>
   </div>
 </div>
+<% } %>
 
 <div id="toast" class="hidden fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl border text-sm font-medium shadow-lg"></div>
 
-<script type="application/json" id="datos-servidor"><%- json({ verWhatsapp: typeof verWhatsapp !== 'undefined' && !!verWhatsapp, abrirConductor: typeof abrirConductor !== 'undefined' ? abrirConductor : '' }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({ verWhatsapp: typeof verWhatsapp !== 'undefined' && !!verWhatsapp, abrirConductor: typeof abrirConductor !== 'undefined' ? abrirConductor : '',
+  base: _base, puede: _puede }) %></script>
 <script src="<%= est('/assets/js/vistas/Control/callCenter.js') %>"></script>

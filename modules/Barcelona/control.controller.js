@@ -11,17 +11,38 @@
 //   POST /barcelona/control/api/no-saldra      apuntar el «No saldrá»
 //   POST /barcelona/control/api/no-saldra/quitar
 //   /barcelona/control/api/historial-llamadas/:conductorId
+//   /barcelona/control/historico               el Histórico de Madrid (21/12/2026)
+//   /barcelona/control/api/historico?dia=      el parte de un día
+//   /barcelona/control/historico/excel?dia=    (o ?desde=&hasta=, hasta 7 días)
+//   /barcelona/control/historico/pdf?dia=&turno=
 //
-// Nada más (Camilo, 21/12/2026: «En directo» más la llamada y el «No saldrá»):
-// el resto de Control (histórico, campañas, km, reportes, J) no existe aquí y
-// da 404. La llave es la de Control de Madrid, '/control': services/sedes.MODULOS
-// hace que permisos lea /barcelona/control/... como /control/..., también al
-// escribir. Contesta con la misma forma que el controlador de Madrid.
+// Nada más (Camilo, 21/12/2026: «En directo» más la llamada y el «No saldrá»;
+// ese mismo día, su Histórico con el Excel y el PDF): el resto de Control
+// (campañas, km, reportes, J, trazos) no existe aquí y da 404. La llave es la
+// de Control de Madrid: services/sedes.MODULOS hace que permisos lea
+// /barcelona/control/... como /control/..., también al escribir, y el Histórico
+// con la suya ('/control/historico'). Contesta con la misma forma que el
+// controlador de Madrid.
 
 const express = require('express');
 const router = express.Router();
 const ctl = require('./control.service');
 const actor = require('../../services/repo/actor');   // quién firma
+
+/** Un descargable: el servicio dice los bytes y el nombre, aquí solo se sirven. */
+const descarga = (fn, mime) => async (req, res) => {
+  try {
+    const { bytes, nombre } = await fn(req);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+    res.send(bytes);
+  } catch (e) {
+    console.error(`❌ [Barcelona · Control] ${req.path}: ${e.stack || e.message}`);
+    res.status(400).json({ status: 'error', msg: e.message });
+  }
+};
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const PDF = 'application/pdf';
 
 /** Envoltorio: el error, legible. Un error que dice su código (`estado`) lo lleva. */
 const responde = (fn, codigo = 500) => async (req, res) => {
@@ -51,5 +72,18 @@ router.post('/api/no-saldra', responde(async req =>
   ctl.marcarNoSale(req.body || {}, req.usuario, await actor.idDe(req)), 400));
 router.post('/api/no-saldra/quitar', responde(async req =>
   ctl.quitarNoSale(req.body || {}, req.usuario, await actor.idDe(req)), 400));
+
+// EL HISTÓRICO (21/12/2026): la pantalla de Madrid con su `base`, y sus descargas.
+router.get('/historico', (req, res) => {
+  res.render('controlHistorico', {
+    titulo: 'Barcelona · Control · Histórico', seccion: 'bcn-control', layout: 'layout-gestion',
+    ...ctl.paraElHistorico(),
+  });
+});
+router.get('/api/historico', responde(req => ctl.historico(req.query.dia)));
+router.get('/historico/excel', descarga(req =>
+  ctl.historicoExcel({ dia: req.query.dia, desde: req.query.desde, hasta: req.query.hasta }), XLSX));
+router.get('/historico/pdf', descarga(req =>
+  ctl.historicoPdf({ dia: req.query.dia, turno: req.query.turno }), PDF));
 
 module.exports = router;

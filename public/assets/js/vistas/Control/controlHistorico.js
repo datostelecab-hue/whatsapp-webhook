@@ -4,6 +4,12 @@
 
 (function () {
   const DEL_SERVIDOR = Casa.datos();
+  // UNA PANTALLA PARA LAS DOS SEDES (21/12/2026), como En directo: las URL
+  // salen de su `base` y lo que allí no hay (J, Slack, km, trazos) no se pinta.
+  // Madrid no manda nada: los valores por defecto son los de siempre.
+  const BASE = DEL_SERVIDOR.base || '/control';
+  const PUEDE = Object.assign({ j: true, slack: true, km: true, rechazos: true, trazos: true, franjas: true, sinConductor: true },
+    DEL_SERVIDOR.puede || {});
   const $ = s => document.querySelector(s);
   const esc = Casa.esc;
   const num = n => String(Math.round(Number(n || 0) * 10) / 10).replace('.', ',');
@@ -18,7 +24,7 @@
     : '');
   // La hora de un instante, para los trazos. Las llamadas ya vienen con la
   // suya hecha del servidor; esto es para lo que llega en crudo.
-  const hora = t => t ? new Date(t).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
+  const hora = t => t ? new Date(t).toLocaleTimeString('es-ES', { timeZone: 'Europe/Madrid', hour: '2-digit', minute: '2-digit' }) : '';
 
   let datos = null, vista = 'todo', filtro = '';
 
@@ -71,9 +77,9 @@
                      : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300',
         'Alertas rojas para las que nadie apuntó qué dijo el conductor') +
       tarjeta('Llamadas', r.llamadas, null, r.llamados + ' conductores distintos') +
-      tarjeta('Horas J', num(r.horasJAprobadas) + ' / ' + num(r.horasJPendientes),
+      (PUEDE.j ? tarjeta('Horas J', num(r.horasJAprobadas) + ' / ' + num(r.horasJPendientes),
         'border-telecab-border bg-telecab-card',
-        'Aprobadas (cuentan) / presuntas (pendientes de aprobar)');
+        'Aprobadas (cuentan) / presuntas (pendientes de aprobar)') : '');
 
     $('#h-agentes').innerHTML = datos.agentes.length
       ? datos.agentes.map(a =>
@@ -89,14 +95,17 @@
 
     $('#h-alertas').innerHTML = datos.alertas.length
       ? datos.alertas.map(a => {
-          const falta = a.n - a.contestadas;
+          // Las de cuentas sin ficha no se pueden comentar: no faltan (como en la tarjeta).
+          const sinFicha = a.sinFicha || 0, falta = a.n - a.contestadas - sinFicha;
           return '<div class="px-4 py-2.5 flex items-center gap-3 text-sm">' +
             '<span class="flex-1 truncate ' + (a.tono === 'error' ? 'text-telecab-text' : 'text-telecab-muted') + '">' +
               esc(a.etiqueta) + '</span>' +
-            '<span class="text-xs text-telecab-muted">' + a.conductores + ' pers.</span>' +
+            '<span class="text-xs text-telecab-muted">' + a.conductores + ' pers.' +
+              (sinFicha ? ' · ' + sinFicha + ' sin ficha' : '') + '</span>' +
             (falta
               ? '<span class="text-xs px-2 py-0.5 rounded-full border border-red-500/30 bg-red-500/10 text-red-300">' +
                 falta + ' sin comentar</span>'
+              : !a.contestadas && sinFicha ? ''
               : '<span class="text-xs px-2 py-0.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 text-emerald-300">' +
                 'todas</span>') +
             '<span class="font-bold text-telecab-gold w-8 text-right">' + a.n + '</span>' +
@@ -127,9 +136,17 @@
         : '') +
     '</div>').join('');
 
+  // UNA CUENTA DE BOLT SIN FICHA (Barcelona, 21/12/2026): no se le pudo apuntar
+  // llamada ni «No saldrá», y se dice por qué. Madrid nunca manda `sinFicha`.
+  const chipSinFicha = () =>
+    '<span class="text-[11px] px-1.5 py-0.5 rounded border border-telecab-border text-telecab-muted" title="' +
+      esc('Su cuenta de BOLT no está enlazada a una ficha: no se le pudo apuntar la llamada ni el «No saldrá». Enlázala en la Plantilla.') +
+      '">Sin ficha</span>';
+
   function filaConductor(c) {
-    const sinComentar = c.alertas.filter(a => a.tono === 'error' && !a.contestada).length;
-    const barra = c.alertas.length ? (sinComentar ? 'hsin' : 'hcon') : '';
+    const sinComentar = c.sinFicha ? 0 : c.alertas.filter(a => a.tono === 'error' && !a.contestada).length;
+    // Sin ficha, ni rojo ni verde: no había a quién apuntarle la respuesta.
+    const barra = c.alertas.length && !c.sinFicha ? (sinComentar ? 'hsin' : 'hcon') : '';
     const jEstado = c.justificante ? c.justificante.estado : (c.jRechazadas.length ? 'rechazada' : '');
 
     const chips = c.alertas.map(a =>
@@ -159,7 +176,7 @@
           esc(TURNO[c.turno] || c.turno) + '</span>' +
         '<span class="text-[11px] px-2 py-0.5 rounded-full border ' +
           (TONO_SALIDA[c.salida] || TONO_SALIDA.pendiente) + '">' + esc(c.salidaEtiqueta) + '</span>' +
-        '<span class="text-xs text-telecab-muted w-24 text-right" title="Horas que cuentan (BOLT + J aprobadas)">' +
+        '<span class="text-xs text-telecab-muted w-24 text-right" title="' + (PUEDE.j ? 'Horas que cuentan (BOLT + J aprobadas)' : 'Horas de BOLT') + '">' +
           '<strong class="text-telecab-text">' + num(c.horasFirmes) + ' h</strong>' +
           (c.horasPresuntas > c.horasFirmes
             ? '<span class="text-sky-400"> +' + num(c.horasPresuntas - c.horasFirmes) + '</span>' : '') +
@@ -170,7 +187,7 @@
         '<span class="text-xs text-telecab-muted w-20 text-right">' +
           (c.llamadas.length
             ? '<i class="fa-solid fa-phone mr-1"></i>' + c.llamadas.length
-            : '<span class="opacity-50">sin llamar</span>') + '</span>' +
+            : c.sinFicha ? chipSinFicha() : '<span class="opacity-50">sin llamar</span>') + '</span>' +
       '</summary>' +
       '<div class="px-4 pb-3 pt-1 grid grid-cols-1 lg:grid-cols-2 gap-3">' +
         '<div class="space-y-2">' +
@@ -180,9 +197,10 @@
               (esc(c.telefono) || '—') + '</a>' +
               (c.cuadrante ? ' · Cuadrante ' + esc(c.cuadrante) : '') +
               ((c.matriculas || []).length ? ' · ' + esc(c.matriculas.join(', ')) : '') + '</div>' +
-            '<div>Primera conexión: ' + (esc(c.primera) || '—') +
-              ' · ' + num(c.horasBolt) + ' h en BOLT · ' + num(c.km) + ' km' + marcaGps(c) +
-              (c.kmFuera ? ' · <span class="text-amber-300">' + num(c.kmFuera) + ' km fuera de la app</span>' : '') + '</div>' +
+            '<div>Primera conexión: ' + (hora(c.primera) || '—') +
+              ' · ' + num(c.horasBolt) + ' h en BOLT' +
+              (PUEDE.km ? ' · ' + num(c.km) + ' km' + marcaGps(c) +
+                (c.kmFuera ? ' · <span class="text-amber-300">' + num(c.kmFuera) + ' km fuera de la app</span>' : '') : '') + '</div>' +
             (c.rechazos
               ? '<div>' + c.rechazos.ofertas + ' ofertas · ' + c.rechazos.aceptados + ' aceptadas' +
                 (c.rechazos.tasa != null ? ' (' + c.rechazos.tasa + ' %)' : '') +
@@ -201,7 +219,8 @@
                         '<i class="fa-solid fa-quote-left text-telecab-gold/60 mr-1 text-[10px]"></i>' +
                         esc(r.comentario) + ' <span class="text-telecab-muted">— ' + esc(r.agente) +
                         ', ' + esc(r.hora) + '</span></p>').join('')
-                    : '<p class="text-red-300/80 mt-0.5">Nadie apuntó qué dijo.</p>') +
+                    : c.sinFicha ? '<p class="text-telecab-muted mt-0.5">Sin ficha: no se le pudo apuntar.</p>'
+                      : '<p class="text-red-300/80 mt-0.5">Nadie apuntó qué dijo.</p>') +
                 '</li>').join('') + '</ul>'
             : '<p class="text-xs text-telecab-muted">Sin alertas.</p>') +
         '</div>' +
@@ -232,7 +251,9 @@
             : '') +
           (c.llamadas.length
             ? '<div class="space-y-1.5">' + pintaLlamadas(c.llamadas) + '</div>'
-            : '<p class="text-xs text-telecab-muted">No se apuntó ninguna llamada.</p>') +
+            : '<p class="text-xs text-telecab-muted">' + (c.sinFicha
+              ? 'Su cuenta de BOLT no está enlazada a una ficha: no se le pudo apuntar ninguna llamada.'
+              : 'No se apuntó ninguna llamada.') + '</p>') +
           (c.justificante
             ? '<div class="rounded-lg border ' + TONO_J[c.justificante.estado] + ' px-3 py-2 text-xs">' +
                 '<strong>' + num(c.justificante.horas) + ' h · ' + esc(J_ETQ[c.justificante.estado]) + '</strong>' +
@@ -252,13 +273,15 @@
         '</div>' +
         // LOS TRAZOS DE SU JORNADA, con los km de cada uno. Se piden al abrir la
         // fila y no con el parte: son treinta líneas por persona y el parte trae
-        // ochenta personas.
-        '<div class="lg:col-span-2">' +
-          '<p class="text-[11px] uppercase tracking-wide text-telecab-muted">Sus trazos de la jornada</p>' +
-          '<p class="text-[10px] text-telecab-muted/70 mb-1">Los km de cada trazo salen de los trayectos de Mapon, ' +
-            'repartidos por tiempo. En ámbar, los que rodó fuera de BOLT.</p>' +
-          '<div class="htrazos text-telecab-muted text-xs">Se cargan al abrir…</div>' +
-        '</div>' +
+        // ochenta personas. Sin Mapon (Barcelona) no hay trazos que pedir.
+        (PUEDE.trazos
+          ? '<div class="lg:col-span-2">' +
+              '<p class="text-[11px] uppercase tracking-wide text-telecab-muted">Sus trazos de la jornada</p>' +
+              '<p class="text-[10px] text-telecab-muted/70 mb-1">Los km de cada trazo salen de los trayectos de Mapon, ' +
+                'repartidos por tiempo. En ámbar, los que rodó fuera de BOLT.</p>' +
+              '<div class="htrazos text-telecab-muted text-xs">Se cargan al abrir…</div>' +
+            '</div>'
+          : '') +
       '</div>' +
     '</details>';
   }
@@ -267,11 +290,12 @@
     { id: 'todo', etq: 'Todo lo que pasó', hay: c => c.alertas.length || c.llamadas.length || c.salida === 'no_salio' || c.justificante || c.noSale || c.slack },
     { id: 'nosalio', etq: 'Ausencias', hay: c => c.salida === 'no_salio' },
     { id: 'nosaldra', etq: 'No saldrá', hay: c => !!c.noSale },
-    { id: 'sincomentar', etq: 'Alertas sin comentar', hay: c => c.alertas.some(a => a.tono === 'error' && !a.contestada) },
+    // Sin ficha no se puede comentar (como en el resumen): no es trabajo pendiente.
+    { id: 'sincomentar', etq: 'Alertas sin comentar', hay: c => !c.sinFicha && c.alertas.some(a => a.tono === 'error' && !a.contestada) },
     { id: 'llamados', etq: 'Con llamada', hay: c => c.llamadas.length > 0 },
     { id: 'justificados', etq: 'Con justificante', hay: c => c.justificante || c.jRechazadas.length },
     { id: 'todos', etq: 'Toda la plantilla', hay: () => true },
-  ];
+  ].filter(x => PUEDE.j || x.id !== 'justificados');
 
   function pintaLista() {
     const v = VISTAS.find(x => x.id === vista) || VISTAS[0];
@@ -308,7 +332,7 @@
       // `stopPropagation` para que pulsar el botón no cierre la fila: está
       // dentro del <details> y el clic llegaría al summary.
       if (b) b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation();
-        HistorialLlamadas.abrir(b.dataset.histllam); });
+        HistorialLlamadas.abrir(b.dataset.histllam, BASE); });
     });
   }
 
@@ -323,9 +347,9 @@
           '<span class="text-[11px] px-1.5 py-0.5 rounded border border-telecab-border text-telecab-muted">' +
             esc(n.turnoEtiqueta || n.turno) + '</span>' +
           '<span class="text-xs text-telecab-muted">' + esc(n.situacion) + '</span>' +
-          '<span class="text-xs text-telecab-muted">' + num(n.horasBolt) + ' h · ' + num(n.km) + ' km' +
-            marcaGps(n) +
-            (n.kmFuera ? ' · <span class="text-amber-300">' + num(n.kmFuera) + ' km fuera</span>' : '') + '</span>' +
+          '<span class="text-xs text-telecab-muted">' + num(n.horasBolt) + ' h' +
+            (PUEDE.km ? ' · ' + num(n.km) + ' km' + marcaGps(n) +
+              (n.kmFuera ? ' · <span class="text-amber-300">' + num(n.kmFuera) + ' km fuera</span>' : '') : '') + '</span>' +
         '</div>' +
         (n.alertas.length
           ? '<div class="flex flex-wrap gap-1 mt-1">' + n.alertas.map(a =>
@@ -346,7 +370,7 @@
     const dia = $('#h-dia').value;
     if (!cid) { caja.textContent = 'Sin ficha enlazada a BOLT — sin trazos.'; return; }
     try {
-      const r = await fetch('/control/api/trazos/' + encodeURIComponent(cid) + '?dia=' + encodeURIComponent(dia));
+      const r = await fetch(BASE + '/api/trazos/' + encodeURIComponent(cid) + '?dia=' + encodeURIComponent(dia));
       const d = await r.json();
       if (d.status !== 'ok') throw new Error(d.msg || 'No se pudieron leer');
       const h = d.historial || [];
@@ -373,10 +397,13 @@
     const dia = $('#h-dia').value;
     $('#h-lista').innerHTML = '<p class="px-4 py-10 text-center text-sm text-telecab-muted">Cargando…</p>';
     try {
-      const r = await fetch('/control/api/historico?dia=' + encodeURIComponent(dia));
+      const r = await fetch(BASE + '/api/historico?dia=' + encodeURIComponent(dia));
       const d = await r.json();
       if (d.status !== 'ok') throw new Error(d.msg || 'No se pudo leer el día');
       datos = d;
+      // Otra sede cambia un día que no ha llegado por el de hoy: el campo dice el
+      // día que se ve (de él salen también el Excel y el PDF). Madrid no manda `sede`.
+      if (d.sede && d.dia && d.dia !== $('#h-dia').value) $('#h-dia').value = d.dia;
       pintaResumen(d.resumen);
       pintaLista();
       pintaNN();
@@ -396,8 +423,8 @@
   $('#h-excel').addEventListener('click', e => {
     const dia = $('#h-dia').value;
     location.href = e.shiftKey
-      ? '/control/historico/excel?desde=' + mueve(dia, -6) + '&hasta=' + dia
-      : '/control/historico/excel?dia=' + dia;
+      ? BASE + '/historico/excel?desde=' + mueve(dia, -6) + '&hasta=' + dia
+      : BASE + '/historico/excel?dia=' + dia;
   });
   $('#h-excel').title = 'Excel del día. Con Mayúsculas pulsado, la semana que termina ese día.';
 
@@ -414,13 +441,14 @@
         { valor: 'noche', texto: 'Turno de noche (17:00 a 05:00)' },
         { valor: 'todo', texto: 'Día completo (los dos turnos)' },
       ],
-    }], { textoBoton: 'Descargar', nota: 'Del ' + dia.split('-').reverse().join('/') + '. Quien dobla (TodoTurno) sale en los dos turnos.' });
+    }], { textoBoton: 'Descargar', nota: 'Del ' + dia.split('-').reverse().join('/') + '. ' +
+      (BASE !== '/control' ? 'Quien tiene plaza de día y de noche sale en los dos turnos.' : 'Quien dobla (TodoTurno) sale en los dos turnos.') });
     if (!v || !v.turno) return;
     // Se pide y se guarda aquí (y no con location.href) para que un fallo —p. ej.
     // que no se pudo leer la actividad de BOLT— salga en un aviso y no como una
     // página en blanco con el error. El logo de carga tapa mientras se genera.
     try {
-      const r = await fetch('/control/historico/pdf?dia=' + encodeURIComponent(dia) + '&turno=' + encodeURIComponent(v.turno));
+      const r = await fetch(BASE + '/historico/pdf?dia=' + encodeURIComponent(dia) + '&turno=' + encodeURIComponent(v.turno));
       if (!r.ok) {
         const e = await r.json().catch(() => ({}));
         throw new Error(e.msg || 'No se pudo generar el informe');

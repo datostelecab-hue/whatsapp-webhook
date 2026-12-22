@@ -144,5 +144,13 @@ La sede de Madrid es una constante en `v_empleo`, `v_state_log` y `v_pedido`: al
 
 `node scripts/comprobar-sedes.js` falla si a un módulo de la lista le falta el montaje, el menú o la prueba, o si sus ficheros leen a pelo lo que solo es de Madrid (una línea que de verdad lo necesita lleva `sede-ok: <por qué>`).
 
-**Ya en las dos sedes:** [[Inspeccion de vehiculos]] (16/12/2026) y el **Control «En directo»** (21/12/2026, `/control`, ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]). El Control no es una fábrica `crear({ sede })`: Barcelona no tiene Flota viva ni el Cuadrante de Madrid, así que lee lo suyo en `modules/Barcelona/control.service.js` y arma el contrato del cockpit en `barcelona.control.js` (puro), con las reglas de Madrid (`salidaDe`, `proyectar`, `avisosDe`). La pantalla es la de Madrid con su `base`. Las llamadas y el «No saldrá» llevan su sede en una columna (db/335): no vale mirar la sede de la ficha, porque hay fichas de Madrid con cuenta de BOLT de Barcelona.
+**Ya en las dos sedes:** [[Inspeccion de vehiculos]] (16/12/2026), el **Control «En directo»**, el **Histórico** de Control y el **Call Center** (22/12/2026).
+
+**El Control «En directo»** (21/12/2026, `/control`, ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]]) no es una fábrica `crear({ sede })`: Barcelona no tiene Flota viva ni el Cuadrante de Madrid, así que lee lo suyo en `modules/Barcelona/control.service.js` y arma el contrato del cockpit en `barcelona.control.js` (puro), con las reglas de Madrid (`salidaDe`, `proyectar`, `avisosDe`). La pantalla es la de Madrid con su `base`. Las llamadas y el «No saldrá» llevan su sede en una columna (db/335): no vale mirar la sede de la ficha, porque hay fichas de Madrid con cuenta de BOLT de Barcelona.
+
+**El Histórico de Control** (22/12/2026, `/control/historico`) entra con `/control`: no necesita línea propia en `MODULOS`. La cuenta es una (`historico.service.armar`) y cada sede lee lo suyo: Madrid con `parte`, otra sede con `parteDeSede`, a la que se le pasa su «En directo» de ese día.
+
+**El Call Center** (22/12/2026, `/callcenter`, ver [[Barcelona#Call Center (`/barcelona/callcenter`, 22/12/2026)]]) tiene su línea en `MODULOS` y sus lecturas reciben `{ sede }`. En Barcelona solo se lee: lo que se teclea en el de Madrid (`llamada_cc`) no tiene sede. El día que Barcelona quiera registrar a mano, esa tabla necesita su columna.
+
+Cómo se reparte el código, en [[Control#El Histórico y el Call Center, para las dos sedes (22/12/2026)]].
 

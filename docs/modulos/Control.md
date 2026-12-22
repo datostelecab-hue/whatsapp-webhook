@@ -25,6 +25,8 @@ No es un módulo de consulta: existe para decidir a quién se llama en los próx
 | `/justificantes` | la cola de aprobación de las J | `justificantes.ejs` |
 | `/flota-viva/api/…` | las APIs que consume el cockpit (sin pantalla) | — |
 
+**En directo, el Histórico y el Call Center son para las dos sedes.** Barcelona los tiene en `/barcelona/control`, `/barcelona/control/historico` y `/barcelona/callcenter`, con las mismas vistas y las mismas llaves. Ver [[#El Histórico y el Call Center, para las dos sedes (22/12/2026)]].
+
 **Cumpleaños** (15/10/2026): en En directo, la fila de quien cumple hoy va en azul con «Cumple hoy», y si tiene una alerta sin atender late en azul en vez de en rojo. Ver [[Cumpleanos]].
 
 **Copiar el nombre, el teléfono y la matrícula** (15/10/2026). Camilo: *«en control necesito que los nombres se puedan copiar directamente, el teléfono y la matrícula … control no deja, abre directamente las observaciones del conductor, déjales el cuadrito de pegado al lado»*. En En directo cada fila se abre al pulsarla y no deja seleccionar el texto, así que al lado de cada dato hay un botón pequeño que lo copia (`Copiar.boton`, pieza de la casa en `public/assets/js/copiar.js`). Copia el teléfono en sus 9 cifras. Vale igual para las filas de los NN. Al copiar, el botón enseña un visto un momento y la fila no se abre.
@@ -125,6 +127,26 @@ Camilo: *«todas las justificaciones que haga Gabriel, Gabriela y Karen (…) qu
 
 **La auditoría de los lunes no tiene botón, a propósito.** Se pidió como un vistazo puntual, no como un reporte semanal: se baja por URL (`/control/auditoria-lunes/excel?lunes=8`, máximo 12).
 
+## El Histórico y el Call Center, para las dos sedes (22/12/2026)
+
+Como En directo ([[Control En directo#Una pantalla para las dos sedes (21/12/2026)]]): una sola pantalla y una sola cuenta, y cada sede pone sus datos. Madrid no manda nada nuevo, los valores por defecto son los de siempre y sale igual que antes. La única diferencia es un arreglo del mismo día: la «Primera conexión» salía como un instante en UTC (`2026-12-10T06:41:00.000Z`, y en el Excel, como una fecha) y ahora es la hora de Madrid, en la pantalla, el Excel y el PDF.
+
+**El Histórico.** El parte se partió en leer y armar (`historico.service.js`):
+- `armar` hace la cuenta con lo ya leído, y es la misma para las dos sedes.
+- `parte(dia)` es Madrid: lee el cockpit, sus llamadas, las J y las alertas de franja, y arma.
+- `parteDeSede(dia, { sede, directo, puede })` es otra sede. `directo(dia)` le da su «En directo» de ese día, con el contrato del cockpit; las llamadas se leen con su sede (`historico.repo.llamadasDelDia(dia, { sede })`); y `puede` dice lo que no tiene.
+- **Se entra por `control.service`**: `historico`, `historicoExcel` y `historicoPdf` aceptan esas opciones como último parámetro. Sin ellas, Madrid.
+- El parte de otra sede lleva `sede`, `sedeNombre` y `puede`, y la pantalla, el Excel y el PDF quitan lo que no hay en vez de pintar ceros. El de Madrid no lleva ninguno de los tres.
+- Una fila **`sinFicha`** (una cuenta de BOLT sin ficha, solo en Barcelona) cuenta como persona del plan, pero no como alerta sin atender. Cada tipo de alerta trae cuántas son de esas (`alertas[].sinFicha`), y la pantalla, el Excel y el PDF las restan de lo pendiente.
+- **En otra sede, una fila por persona y turno**: quien tiene plaza de día y de noche sale dos veces, y cada llamada va a la fila de su turno. En Madrid, una por persona, con la de TodoTurno mandando.
+
+**El Call Center** (`callcenter.service.js`):
+- `llamadasEntre`, `panelDelPeriodo` y `porConductor` reciben `{ sede }`. Sin ella, Madrid con sus dos fuentes; con otra sede, solo las de su Control. `llamada_cc` no tiene sede: es de Madrid.
+- `paraLaPantalla({ sede })` da la `base`, el nombre de la sede y `puede.registrar`. Sin registrar no se pintan el formulario, los pendientes, el cierre medio ni los filtros de fuente y estado.
+- La historia de una persona (`historiaConductor`) no se filtra por sede.
+
+**Las pantallas** (`controlHistorico` y `callCenter`) piden todo a su `base` y apagan con `puede` lo que la sede no tiene. Lo de Barcelona, en [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]] y [[Barcelona#Call Center (`/barcelona/callcenter`, 22/12/2026)]].
+
 ## El núcleo está fuera, y por qué
 
 `services/flotaViva/` es el **núcleo de la ingesta**: `fv_tramo`, `fv_ruta`, las franjas y las fuentes de [[BOLT]] y [[Mapon]]. Lo leen también Nóminas, Visibilidad, Bitácora, Sanciones e Inicio. Meterlo dentro de Control obligaría a media casa a entrar por la puerta de este módulo.
@@ -143,4 +165,4 @@ Lo que se quedó fuera y no por descuido: `services/repo/llamadas` y `services/r
 
 ## Ver también
 
-[[Control En directo]] · [[Control Reportes]] · [[Control Alertas]] · [[Control Coches sin cuadrante]] · [[Citas del taller]] · [[Flota viva]] · [[Jornada y turnos]] · [[Usuarios y permisos|Permisos]] · [[Glosario]]
+[[Control En directo]] · [[Control Reportes]] · [[Control Alertas]] · [[Control Coches sin cuadrante]] · [[Citas del taller]] · [[Informe de salidas]] · [[Barcelona]] · [[Flota viva]] · [[Jornada y turnos]] · [[Usuarios y permisos|Permisos]] · [[Glosario]]

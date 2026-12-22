@@ -21,7 +21,7 @@ Las piezas de datos (de dónde salen sus horas y sus coches, y por qué van en t
 El login tiene un selector **Madrid / Barcelona** (se recuerda el último en ese navegador). La sede viaja en la cookie de sesión como el tema (`services/sesion.js`, `SEDES` y `sedeValida`), y se conserva al re-emitirla (cambiar el tema o la contraseña). Ver [[Usuarios y permisos]].
 
 - **Madrid** es el ERP de siempre.
-- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**. Desde el 21/12/2026, **Control** (con la llave de Control de Madrid).
+- **Barcelona** cae en `/barcelona` y su menú solo tiene sus pantallas: Planificador, Reporte de horas, Visibilidad, Mantenimientos, Recaudación y, desde el 02/12/2026, **Plantilla**, **Selección** y **ETT**. Desde el 21/12/2026, **Control** (con la llave de Control de Madrid) y, desde el 22/12/2026, **Call Center** (con la del Call Center de Madrid).
 - En las dos, arriba del menú, **«Ir a Madrid» / «Ir a Barcelona»** cambia de sede sin volver a entrar (`POST /sede`).
 - **El menú lateral es el de la PÁGINA, no el de la sesión** (11/12/2026). Lo que cuelga de `/barcelona` lleva el de Barcelona y lo demás (Inicio, Chat, Tablero y todo Madrid) el de Madrid: `sesion.sedeDeLaPagina`, en `res.locals.sedeMenu`. Antes salía de la sesión, que es una para todas las pestañas: con una pestaña en cada sede, o abriendo un enlace de la otra sede, se veía el menú equivocado. Selección y ETT ya pintaban el de su página, y por eso pasaba «a veces». La sede de la sesión solo decide adónde se cae al entrar.
 - **Cualquier usuario** puede elegir Barcelona (Camilo). Por eso `/barcelona` no tiene clave en el catálogo de permisos: lo que no está en el catálogo es libre para quien está dentro.
@@ -621,8 +621,8 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 
 ### Lo que decidió Camilo (21/12/2026)
 
-- **Alcance:** «En directo» más apuntar la **llamada** y el **«No saldrá»**. Sin J y sin Histórico.
-- **Llave:** la de Control de Madrid (`/control`). Quien la tiene entra en los dos.
+- **Alcance:** «En directo» más apuntar la **llamada** y el **«No saldrá»**. Sin J. El mismo día añadió el **Histórico** (abajo) y el **Call Center** ([[#Call Center (`/barcelona/callcenter`, 22/12/2026)]]).
+- **Llave:** la de Control de Madrid (`/control`). Quien la tiene entra en los dos. El Histórico, con la suya (`/control/historico`).
 - **Horarios:** los de Madrid. El día se reclama desde las 05:00 y acaba a las 17:00; la noche, de 17:00 a 05:00. Jornada de 8 h.
 - **Frescura:** la que hay. BOLT de Barcelona entra cada 10 minutos (unos 5 de retraso) y no se toca la ingesta: arriba se dice «Datos de BOLT de las 13:48 · hace 6 min», en ámbar si pasa de 20.
 - **El ahora, en directo (21/12/2026).** Camilo preguntó por qué Barcelona iba 10 minutos por detrás: era el ERP, no BOLT (Madrid pregunta a la API v2 cada 5 s; Barcelona solo tenía la ingesta). Desde ese día, quién está conectado y en qué sale de **su propio sondeo de la v2** (`enLinea.deSede('barcelona')`, aparte del de Madrid para que un fallo suyo no toque a Madrid). Las horas siguen saliendo de los apuntes. Arriba se lee «En directo · horas de BOLT de las 13:48 · hace 6 min». Sin lista al día, o si la lista no habla de ninguna cuenta de la sede, el ahora vuelve a los apuntes como antes.
@@ -651,17 +651,45 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 - **Una lectura para todos:** `directo()` se guarda 20 s y quien llega mientras se lee espera a la misma lectura. Cada escritura lo vacía.
 - **Las llamadas y el «No saldrá» llevan su sede** (db/335). Se entra por `modules/Control/control.service` con `{ sede: 'barcelona' }`, nunca por sus repositorios. Antes de escribir se comprueba que la persona es de Barcelona (cuenta de BOLT de la sede o ficha de la sede); si no, 400 «Esa persona no es de Barcelona.».
 - **El «No saldrá» es uno por persona, jornada y sede** (db/335 cambia el índice único): en las fichas de Madrid con cuenta de BOLT de Barcelona, lo que marca o quita un Control no toca lo del otro.
-- **Sin db/335** se ve todo (sin marcas ni llamadas) y al apuntar sale «Falta aplicar db/335…».
+- **Sin db/335** se ve todo (sin marcas ni llamadas) y al apuntar sale «Falta aplicar db/335…». Está aplicada en producción desde el 21/12/2026.
+
+### El Histórico (`/barcelona/control/historico`, 22/12/2026)
+
+El parte de un día, **como el de Madrid**: quién tenía que salir, quién no salió, qué alertas levantó cada uno y qué se hizo con ellas. Es la segunda pestaña del menú de Control. La jornada va de 05:00 a 05:00, y un día que no ha llegado es el de hoy.
+
+- **Qué trae:** el resumen (con plaza, no salieron, «No saldrá», con alertas, sin comentar y llamadas), los «No saldrá» por motivo, las llamadas por agente, las alertas por tipo con su respuesta, una fila por persona que se abre con lo suyo, y quien rodó sin plaza.
+- **El Excel** (`/barcelona/control/historico/excel?dia=`, o `?desde=&hasta=` con el tope de 7 días de Madrid): las hojas Resumen, Conductores, Llamadas, Alertas y Sin plan. El fichero se llama `control-historico-barcelona-…`.
+- **El PDF** (`/barcelona/control/historico/pdf?dia=&turno=`): el [[Informe de salidas]] de un turno o del día completo, con «Barcelona» en la cabecera y tres cifras (salieron, no saldrán y sin avisar).
+- **Lo que no sale**, ni en la pantalla ni en el Excel ni en el PDF: J, km, trazos, rechazos, alertas de franja, Slack y coches sin conductor. Barcelona no tiene esos datos y un cero diría lo que no es. Las horas son las de BOLT: viaje y espera, sin el descanso.
+- **Las cuentas sin ficha también son del plan.** Salen en el parte y, si no salieron, cuentan como ausencia. Llevan el chip «Sin ficha» y no cuentan ni en «sin comentar» ni en «sin llamar», ni en la pantalla ni en el Excel ni en el PDF: no había a quién apuntarle la llamada. Donde hace falta, se dicen aparte («3 sin ficha»).
+- **Quien tiene plaza de día y de noche** el mismo día sale en **dos filas**, una por turno, cada una con sus horas, su salida y las llamadas que se le hicieron en ese turno. Barcelona no tiene la fila de la jornada entera (TodoTurno) que sí da el cockpit de Madrid; con una sola fila se perdían las horas de la noche. El «No saldrá» es de la persona y del día: sale en las dos filas y cuenta una vez.
+- **Si no se han podido leer los apuntes de BOLT o el planificador**, no hay parte: la pantalla lo dice y se vuelve a intentar. Un día cerrado sin apuntes daría a todos por ausentes.
+- **Un día que no ha llegado** enseña el de hoy, y el campo de la fecha pasa a hoy.
+- **Cómo está hecho.** La cuenta es la de Madrid (`historico.service.armar`): Barcelona le da su «En directo» de ese día (`directo({ dia })`), sus llamadas y lo que no tiene (`PUEDE_HISTORICO`), siempre por `modules/Control/control.service`. Por eso las horas del parte son las del directo y las del reporte de ese día. Ver [[Control#El Histórico y el Call Center, para las dos sedes (22/12/2026)]].
+- **Los textos de la llamada y del «No saldrá»** vuelven a decir que lo apuntado queda en el Histórico y en el call center: desde hoy es verdad (`puede.historico`).
 
 ### Lo que queda fuera
 
 - J y −J: en Barcelona aún no hay bitácora ni nómina que las use.
 - Rechazos y ofertas sin contestar: los pedidos de Barcelona entran cada 60 min.
 - Km, trazos y avisos del coche: el odómetro de Mapon no se ingiere para Barcelona.
-- TodoTurno, Histórico, campañas, Call Center, alertas por WhatsApp, cumpleaños y las herramientas del asistente de IA. Las rutas no existen: dan 404.
+- TodoTurno, campañas, alertas por WhatsApp, cumpleaños y las herramientas del asistente de IA. Las rutas no existen: dan 404.
 - Traer BOLT de Barcelona más a menudo.
 
-Pruebas: `test/barcelona-control.test.js` (las reglas con un reloj fijo, las horas contra el reporte, las sedes de las llamadas, el 400, las llaves y el 404). La prueba de humo contra la copia local está en «Scripts de análisis/control-barcelona/humo-control.js».
+Pruebas: `test/barcelona-control.test.js` (las reglas con un reloj fijo, las horas contra el reporte, las sedes de las llamadas, el 400, las llaves y el 404) y `test/barcelona-historico.test.js` (el parte de un día cerrado, sus horas contra el directo y el reporte, lo de una sede que no sale en la otra, el Excel y el PDF). La prueba de humo contra la copia local está en «Scripts de análisis/control-barcelona/humo-control.js».
+
+## Call Center (`/barcelona/callcenter`, 22/12/2026)
+
+La pantalla del Call Center de Madrid con las llamadas del Control de Barcelona, **solo para ver y analizar**. Es lo que eligió Camilo el 21/12/2026 para esta primera versión.
+
+- **De dónde salen las llamadas.** Solo de su Control: `llamada_seguimiento` con `sede = 'barcelona'` (db/335). Se clasifican igual que las de Madrid (cluster → motivo → resultado). Las que se teclean en el Call Center (`llamada_cc`) son de Madrid, no llevan sede, y las listas de Barcelona ni las leen.
+- **Qué se ve.** Las pestañas Panel, Por conductor y Llamadas: cuántas llamadas y a cuántos conductores, el contacto, las reincidencias, los clusters, y la lista con buscador y filtro por cluster.
+- **Solo lectura.** No hay formulario, ni pendientes, ni resolver, ni filtro de fuente. No existe ninguna ruta POST. Para apuntar una llamada se usa el telefonito de Control · En directo. Así no hizo falta migración.
+- **Su llave** es la del Call Center de Madrid (`/callcenter`): quien la tiene entra en los dos. Sin ella, 403 y la entrada no sale en el menú.
+- **La historia de una persona** se abre desde «Por conductor» o con `/barcelona/callcenter?conductor=<id>`. Antes se comprueba que es de Barcelona; si no, 400 «Esa persona no es de Barcelona.». Y **no se filtra por sede**, como se decidió en db/335: si a esa persona también se la llamó desde Madrid (su Control o su Call Center), esas llamadas salen en su historia. En las listas del periodo, nunca.
+- **Sin el botón de WhatsApp**: el bot es de Madrid.
+
+Está en `modules/Barcelona/callcenter.controller.js`, que solo pone la sede: la cuenta es la de `modules/Control/callcenter.service.js` con `{ sede: 'barcelona' }`. Pruebas: `test/barcelona-callcenter.test.js`.
 
 ## Las piezas
 
@@ -672,7 +700,9 @@ mantenimientos.controller.js · mantenimientos.service.js
 visibilidad.service.js    la Visibilidad: los datos de Barcelona con las cuentas de Madrid
 control.controller.js · control.service.js · barcelona.control.js
                           el Control (21/12/2026): las rutas, lo que se lee y se comprueba, y el armado puro con
-                          el contrato del cockpit de Madrid
+                          el contrato del cockpit de Madrid. Y el Histórico (22/12/2026), con su Excel y su PDF:
+                          su «En directo» de un día y sus llamadas, con la cuenta de Madrid
+callcenter.controller.js  el Call Center (22/12/2026): solo lectura, el servicio de Madrid con la sede de aquí
 recaudacion.controller.js · recaudacion.service.js
                           la recaudación de Madrid armada con sus tablas, su efectivo y su llave
 barcelona.service.js      el planificador (el tablero de un día, las comprobaciones de cada escritura) y el reporte

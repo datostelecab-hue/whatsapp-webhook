@@ -1,6 +1,6 @@
 ---
 tags: [estado, pendientes]
-actualizado: 2026-12-21
+actualizado: 2026-12-22
 ---
 
 # Estado y pendientes
@@ -8,9 +8,8 @@ actualizado: 2026-12-21
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
 - **Aplicar `db/331`** (16/12/2026), después de desplegar: las vistas comunes de las sedes (`v_empleo`, `v_cuenta_persona`, `v_state_log`, `v_pedido`). Solo crea vistas; no cambia ningún dato y hoy no las lee ninguna pantalla. Es el cimiento de [[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]].
-- **Aplicar `db/335`** (21/12/2026), después de desplegar: la columna `sede` en `llamada_seguimiento` y `control_no_sale`, para el Control de Barcelona, y el «No saldrá» vigente pasa a ser uno por persona, jornada y sede (`uq_no_sale_vigente_sede`). Todas las filas que hay quedan de Madrid. Hasta aplicarla, Madrid sigue igual y el Control de Barcelona se ve, pero al apuntar dice «Falta aplicar db/335». Después, comprobar en producción las filas de hoy de `/barcelona/control` contra las plazas del planificador, y que las cuentas de llamadas de Madrid no se mueven. Ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].
-- **Control de Barcelona, pendiente** (21/12/2026): visto en el entorno local a 1529×729 y 1280×593, con la llamada, el «No saldrá» y el historial; falta que se pruebe en producción con los datos de verdad. Y enlazar en la Plantilla las cuentas de BOLT sin ficha (5 de las 24 plazas de hoy: salen, pero sin llamada ni «No saldrá»).
-- **Barcelona con los módulos de Madrid** (plan del 16/12/2026): hechas la Inspección de vehículos y la primera versión del Control (21/12/2026). Siguen, en este orden: el resto de flota y taller (facturas de taller, alertas Mapon, mapa, multas y ¿Quién tenía el coche?), el portal y el bot, RR. HH. (con el convenio de Barcelona, que es otro) y el resto de control (histórico, alertas, cobertura, Call Center, Banco de KM).
+- **Enlazar en la Plantilla de Barcelona las cuentas de BOLT sin ficha** (21/12/2026): eran 5 de las 24 plazas de ese día. Salen en su Control y en su Histórico con sus horas, pero sin ficha no se les puede apuntar la llamada ni el «No saldrá». Ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].
+- **Barcelona con los módulos de Madrid** (plan del 16/12/2026): hechas la Inspección de vehículos, el Control con su Histórico y el Call Center, solo para ver y analizar (21 y 22/12/2026). Siguen, en este orden: el resto de flota y taller (facturas de taller, alertas Mapon, mapa, multas y ¿Quién tenía el coche?), el portal y el bot, RR. HH. (con el convenio de Barcelona, que es otro) y el resto de control (alertas, cobertura, Banco de KM).
 - **Aplicar `db/328`** (15/12/2026), después de desplegar: las propuestas y los ficheros de la IA ([[Asistentes de IA#Cómo cambia cosas la IA]]). Hasta aplicarla, las herramientas que cambian algo fallan al prepararse y «Cambios de la IA» no carga; leer sigue igual. `db/327` ya está aplicada (14/12).
 - **Aplicar `db/326`** (11/12/2026): 51 facturas de taller nuevas leídas de los PDF (iPark de octubre y noviembre, 42 de CABS Atelier, 6 de Discom y una de Hergar), con sus mantenimientos y piezas; 44 reparaciones se enlazan al apunte a mano que ya tenían. Las que ya estaban no se tocan. Después, en Facturas, «Subir PDFs» con la carpeta «Facturas de taller para subir (db-326)» de Descargas: cada fichero casa con su factura por el nombre. Ver la cabecera de `db/326`.
 - **Aplicar `db/325`** (11/12/2026), después de desplegar: la situación «Baja por paternidad o maternidad», su letra «N» en la Bitácora y su asiento del convenio. Pasa las seis paternidades que estaban apuntadas como permiso o baja médica (fichas 23, 322, 99 y 317). Hasta aplicarla nadie la puede elegir, y el código funciona igual que antes. Ver [[Ausencias#La baja por paternidad o maternidad (11/12/2026, db/325)]].

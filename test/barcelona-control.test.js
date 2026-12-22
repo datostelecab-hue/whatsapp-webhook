@@ -223,7 +223,7 @@ test('las llaves: /barcelona/control es el Control de Madrid, también al escrib
   assert.ok(sedes.MODULOS.includes('/control'));
   const p = ctl.paraLaPantalla();
   assert.equal(p.base, '/barcelona/control');
-  assert.deepEqual(p.puede, { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: false, campanas: false });
+  assert.deepEqual(p.puede, { j: false, menosJ: false, slack: false, trazos: false, incidencias: false, historico: true, campanas: false });
   assert.deepEqual(p.pestanas, ['dia', 'noche', 'nn']);
   assert.equal(p.refrescoAhoraMs, 10000, 'cada 10 s, como Madrid: el ahora sale de la v2 (21/12/2026)');
   assert.ok(Array.isArray(p.motivosNoSale) && p.motivosNoSale.length === 6, 'los seis motivos de Madrid');
@@ -402,7 +402,7 @@ test('por HTTP: /barcelona/control contesta como el de Madrid, no apunta a los d
     assert.equal((await fetch(`${url}/api/historial-llamadas/${mad}`)).status, 400);
     assert.equal((await fetch(`${url}/api/historial-llamadas/${ficha}`)).status, 200);
 
-    for (const ruta of ['/historico', '/api/historico', '/campanas', '/km', '/reportes', '/api/justificar-directo', '/api/traza-slack']) {
+    for (const ruta of ['/campanas', '/km', '/reportes', '/api/justificar-directo', '/api/traza-slack']) {
       const r = ruta.startsWith('/api/justificar') || ruta.startsWith('/api/traza') ? await post(ruta, {}) : await fetch(url + ruta);
       assert.equal(r.status, 404, `${ruta} no existe en Barcelona`);
     }

@@ -24,8 +24,20 @@
 // se LEE. Las de Control se clasifican al vuelo con `DESDE_CONTROL` (abajo) y
 // cada llamada sigue viviendo donde nació. Copiar da dos versiones de un hecho
 // y la copia envejece; leer no puede desincronizarse.
+//
+// ── EN LAS DOS SEDES (21/12/2026) ────────────────────────────────────────────
+// Barcelona tiene su Call Center en /barcelona/callcenter, para VER Y ANALIZAR
+// las llamadas de su Control (Camilo eligió eso para la primera versión). Las
+// lecturas del periodo (`llamadasEntre`, `panelDelPeriodo`, `porConductor`)
+// reciben `{ sede }`, y sin ella son Madrid, igual que siempre. Con otra sede
+// solo cuentan las de su Control (`llamada_seguimiento`, que lleva la sede desde
+// db/335): `llamada_cc` no tiene sede, así que allí ni se lee ni se escribe, y
+// no hay pendientes. La historia de UNA persona no se filtra (db/335); quien la
+// abre desde Barcelona comprueba antes que la persona es de allí.
 
 const TZ = 'Europe/Madrid';
+const sedes = require('../../services/sedes');
+const SEDE_MADRID = 'madrid';
 
 // ── Catálogo ──────────────────────────────────────────────────────────────────
 // Cada motivo aparece UNA vez, en UN cluster. Los resultados son por motivo; a
@@ -534,12 +546,22 @@ function aLlamadaDeControl(x) {
 const marcarCC = ll => ({ ...ll, fuente: 'callcenter', dia: '', tipo: '', alertas: [] });
 
 /**
+ * ¿Lee esta sede las llamadas del Call Center (`llamada_cc`)? Solo Madrid: la
+ * tabla no tiene sede y lo que hay en ella se tecleó en el Call Center de Madrid
+ * (21/12/2026). La sede pasa por `sedes.validar`: una que no existe es un error.
+ */
+const leeLlamadasCC = sede => sedes.validar(sede) === SEDE_MADRID;
+
+/**
  * TODAS LAS LLAMADAS DE UNA VENTANA, de las dos fuentes, la última primero.
  *
  * `desde`/`hasta` son epoch en segundos (no fechas) a propósito: convertir una
  * fecha a instante depende de la zona horaria, y hacerlo una sola vez —arriba,
  * donde se sabe qué día pidió el usuario— evita el clásico de perder un día
  * entero al cruzar `date` con `timestamptz`.
+ *
+ * `sede` (21/12/2026): sin ella, Madrid, con sus dos fuentes. Otra sede solo
+ * tiene las de su Control.
  */
 // Tope por fuente. A ~100 llamadas al día hacen falta seis meses para rozarlo,
 // pero un tope que recorta en silencio es peor que no tenerlo: la pantalla
@@ -547,10 +569,11 @@ const marcarCC = ll => ({ ...ll, fuente: 'callcenter', dia: '', tipo: '', alerta
 // `llamadasEntre` avisa cuando lo toca, y el panel lo escribe.
 const TOPE = 20000;
 
-async function llamadasEntre(desde, hasta) {
+async function llamadasEntre(desde, hasta, { sede = SEDE_MADRID } = {}) {
+  const s = sedes.validar(sede);
   const [cc, ct] = await Promise.all([
-    repo.listar({ desde, hasta, limite: TOPE }),
-    repoControl.paraCallCenter({ desde, hasta, limite: TOPE }),
+    leeLlamadasCC(s) ? repo.listar({ desde, hasta, limite: TOPE }) : [],
+    repoControl.paraCallCenter({ desde, hasta, limite: TOPE, sede: s }),
   ]);
   const todas = [...cc.map(marcarCC), ...ct.map(aLlamadaDeControl)].sort((a, b) => b.ts - a.ts);
   todas.tope = cc.length >= TOPE || ct.length >= TOPE;
@@ -696,17 +719,21 @@ async function conductoresForm() {
  *
  * El tope de 800 llamadas en la tabla es para que un mes entero no mande un
  * JSON de varios megas al navegador. Los KPIs se calculan antes de recortar.
+ *
+ * `sede` (21/12/2026): sin ella, Madrid. Las pendientes son del Call Center
+ * (`llamada_cc`), así que otra sede no tiene: una de Control nace cerrada.
  */
-async function panelDelPeriodo({ desde, hasta } = {}) {
+async function panelDelPeriodo({ desde, hasta, sede = SEDE_MADRID } = {}) {
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const hoy = hoyMadrid();
   const d = ISO.test(desde || '') ? desde : hoy;
   const h = ISO.test(hasta || '') ? hasta : hoy;
   const d0 = inicioDia(d), d1 = finDia(h);
+  const conCC = leeLlamadasCC(sede);   // antes de leer nada: una sede que no existe no lee
 
   const [anchas, pendientes] = await Promise.all([
-    llamadasEntre(d0 - 30 * 86400, d1),
-    repo.pendientes(),
+    llamadasEntre(d0 - 30 * 86400, d1, { sede }),
+    conCC ? repo.pendientes() : [],
   ]);
   const periodo = anchas.filter(x => x.ts >= d0 && x.ts < d1);
   return {
@@ -728,13 +755,15 @@ async function panelDelPeriodo({ desde, hasta } = {}) {
  * Se agrupa por ID cuando lo hay y por nombre cuando no. Agrupar solo por
  * nombre juntaría a dos personas que se llaman igual y separaría a la misma
  * persona escrita de dos maneras, que es lo que pasaba en la hoja.
+ *
+ * `sede` (21/12/2026): sin ella, Madrid; otra sede, las de su Control.
  */
-async function porConductor({ desde, hasta } = {}) {
+async function porConductor({ desde, hasta, sede = SEDE_MADRID } = {}) {
   const ISO = /^\d{4}-\d{2}-\d{2}$/;
   const hoy = hoyMadrid();
   const d = ISO.test(desde || '') ? desde : hoy;
   const h = ISO.test(hasta || '') ? hasta : hoy;
-  const L = await llamadasEntre(inicioDia(d), finDia(h));
+  const L = await llamadasEntre(inicioDia(d), finDia(h), { sede });
 
   const m = new Map();
   L.forEach(x => {
@@ -839,9 +868,24 @@ async function historiaConductor(conductorId) {
   };
 }
 
+/**
+ * LO QUE LA PANTALLA SABE DE SU SEDE (21/12/2026): de dónde cuelga (`base`), el
+ * nombre de la sede para el título y qué se puede hacer allí (`puede`). Madrid
+ * no lo pide: la vista trae lo de siempre por defecto. En otra sede solo se
+ * mira: sin registrar llamadas ni resolver pendientes, que son de `llamada_cc`.
+ */
+function paraLaPantalla({ sede = SEDE_MADRID } = {}) {
+  const s = sedes.validar(sede);
+  return {
+    base: sedes.ruta(s, '/callcenter'),
+    sedeNombre: s === SEDE_MADRID ? '' : sedes.nombre(s),
+    puede: { registrar: leeLlamadasCC(s) },
+  };
+}
+
 module.exports = {
   CATALOGO, RESULTADOS_UNIVERSALES, DESDE_CONTROL, DESDE_ALERTA,
   validarClasificacion, clasificarControl, registrar, resolver, listar, kpis,
-  conductoresForm, panelDelPeriodo, porConductor, historiaConductor,
+  conductoresForm, panelDelPeriodo, porConductor, historiaConductor, paraLaPantalla,
   inicioDia, finDia, hoyMadrid
 };

@@ -270,7 +270,7 @@ Con la copia del 27/10/2026 (octubre hasta el 26): los cuadrantes al **84,9 %**,
 
 ## Informe del Histórico
 
-`GET /control/historico/excel?desde=&hasta=` — no está en la pantalla de Reportes sino en `/control/historico`, pero es un descargable más. Al lado está su versión para dirección, el [[Informe de salidas]] en PDF (`/control/historico/pdf?dia=&turno=`), una hoja por turno. Un día por defecto; con rango, apila varios en las mismas hojas con la fecha delante, para la tabla dinámica. **Tope de 7 días** y el calendario se camina día a día: ver [[Control]].
+`GET /control/historico/excel?desde=&hasta=` — no está en la pantalla de Reportes sino en `/control/historico`, pero es un descargable más. Al lado está su versión para dirección, el [[Informe de salidas]] en PDF (`/control/historico/pdf?dia=&turno=`), una hoja por turno. Un día por defecto; con rango, apila varios en las mismas hojas con la fecha delante, para la tabla dinámica. **Tope de 7 días** y el calendario se camina día a día: ver [[Control]]. Barcelona tiene los dos desde el 22/12/2026, en `/barcelona/control/historico`, sin las columnas de lo que allí no hay: ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].
 
 ## La auditoría de los lunes
 
