@@ -19,8 +19,12 @@
 //     una sede a otra) sale aquí con su contrato, pero sus datos se cambian en
 //     la Plantilla de Madrid: aquí solo se ven.
 //
+//   · Su SITUACIÓN (vacaciones, baja médica, un permiso…): las mismas que en
+//     Madrid y por su mismo servicio (23/12/2026). Ver «SU SITUACIÓN», abajo.
+//
 // Lo contractual y lo personal es de RR. HH.: Tráfico lo ve y no lo toca, como
-// en Madrid.
+// en Madrid. La situación, como allí, la pone quien entra en la Plantilla, menos
+// las vacaciones y los permisos, que tienen su llave.
 'use strict';
 
 const db = require('../../services/db');
@@ -200,15 +204,16 @@ const enMadrid = v => (v ? new Date(v).toLocaleString('sv-SE', { timeZone: 'Euro
 
 // Lo que viaja a la pantalla de la ficha: los campos de siempre y nada más (ni
 // el IBAN cifrado, ni el PIN de la gasolinera).
-const DE_LA_FICHA = ['id', 'sede', 'nombre_completo', 'nombre_legal', 'nombre_bolt', 'telefono', 'naf', 'direccion', 'tuvo_madrid'];
+const DE_LA_FICHA = ['id', 'sede', 'nombre_completo', 'nombre_legal', 'nombre_bolt', 'telefono', 'naf', 'direccion', 'tuvo_madrid', 'alta_en_madrid'];
 
 async function ficha(id, quien) {
   const p = await laPersona(id);
   const deAqui = p.sede === SEDE;
-  const [contratos, cuentas, plazas, madrid, docsFaltan, plazasHoy, papeles, paraFichaAlta] = await Promise.all([
+  const [contratos, cuentas, plazas, madrid, docsFaltan, plazasHoy, papeles, situaciones, cat, paraFichaAlta] = await Promise.all([
     repo.contratos(id), repo.cuentasDe(id), repo.plazasDe(id), p.tuvo_madrid ? repo.periodosMadrid(id) : [],
     repo.docsQueFaltan(id), repo.plazasDeHoy(id),
     documentosSvc().listar('conductor', Number(id)).catch(() => []),
+    plantillaMadrid().historialDeSituaciones(id), plantillaMadrid().catalogos(),
     // Lo que le falta a su ficha de alta, ANTES de pulsar el botón. La de una
     // ficha de Madrid se genera allí.
     deAqui ? seleccion().faltaParaFichaDeConductor(Number(id)).catch(e => {
@@ -227,12 +232,15 @@ async function ficha(id, quien) {
   const permiso = vigente.find(x => x.tipo === 'permiso');
   const fotoDoc = vigente.find(x => x.tipo === 'foto');
   const abierto = manda && (!manda.baja || manda.baja >= h) ? manda : null;
+  const ausencia = ausenciaDe(situaciones, cat.situaciones, h);
   return {
     ficha: {
       ...out,
       iban_guardado: con.ibanEnmascarado(p.iban_cifrado),
       contratos, cuentas, plazas, madrid,
       contrato: manda, situacion,
+      // Su situación de hoy (vacaciones, baja médica…) y el historial entero.
+      situaciones, ausencia, situacion_hoy: ausencia ? ausencia.estado : 'activo',
       baja_programada: !!(manda && manda.baja && manda.baja >= h && manda.alta <= h),
       de_madrid: p.sede !== SEDE,
       // Qué le falta (la regla de Madrid) y qué le falta a su ficha de alta.
@@ -247,7 +255,9 @@ async function ficha(id, quien) {
       carnet_expedicion: permiso ? isoDe(permiso.fecha_emision) : null,
       carnet_caducidad: permiso ? isoDe(permiso.fecha_caduca) : null,
       puede: { rrhh: esRRHH(quien), datos: esRRHH(quien) && p.sede === SEDE, operativo: p.sede === SEDE,
-        aPropia: esRRHH(quien) && !!(abierto && abierto.tipo === 'ett' && !abierto.baja) },
+        aPropia: esRRHH(quien) && !!(abierto && abierto.tipo === 'ett' && !abierto.baja),
+        // Cambiar su situación: con contrato abierto aquí y sin estar de alta en Madrid.
+        situacion: !!abierto && !p.alta_en_madrid },
       causas: CAUSAS, ett: ETT_DE_SIEMPRE, hoy: h,
     },
   };
@@ -359,7 +369,11 @@ async function darDeAlta(id, datos, quien) {
   if (abierto) throw fallo(`Ya tiene un contrato abierto desde el ${dmy(abierto.alta)}`);
   if (!String(p.dni_nie || '').trim()) throw fallo(FALTA_DOCUMENTO + EN_SU_FICHA);
   const c = contratoEnLimpio({ ...(datos || {}), baja: null });
-  const contratoId = await enTransaccion(cli => repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId }));
+  const contratoId = await enTransaccion(async cli => {
+    const kid = await repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId });
+    await repo.cerrarSituaciones(cli, id);
+    return kid;
+  });
   await candidaturaAlContratar(id, c.alta, quien);
   return { contratoId };
 }
@@ -391,7 +405,11 @@ async function darDeBaja(id, datos, quien) {
   const causa = String(d.causa || '');
   if (!CAUSAS[causa]) throw fallo('Di la causa de la baja');
   const motivo = (String(d.motivo || '').trim() || CAUSAS[causa]).slice(0, 255);
-  await enTransaccion(cli => repo.cerrarContrato(cli, abierto.id, { fecha, causa, motivo }, { usuarioId: quien.usuarioId }));
+  await enTransaccion(async cli => {
+    await repo.cerrarContrato(cli, abierto.id, { fecha, causa, motivo }, { usuarioId: quien.usuarioId });
+    await repo.cerrarSituaciones(cli, id);
+  });
+  if (fecha < hoy()) alCambiarSituacion(fecha);
   return { fecha, programada: fecha >= hoy() };
 }
 
@@ -417,8 +435,139 @@ async function corregirContrato(contratoId, datos, quien) {
     motivo: antes.motivo_baja, jornadaHoras: antes.jornada_horas, ...(datos || {}) };
   if (d.baja === '') d.baja = null;
   const c = contratoEnLimpio(d);
-  await enTransaccion(cli => repo.cambiarContrato(cli, contratoId, c, { usuarioId: quien.usuarioId, confirma: true }));
+  await enTransaccion(async cli => {
+    await repo.cambiarContrato(cli, contratoId, c, { usuarioId: quien.usuarioId, confirma: true });
+    await repo.cerrarSituaciones(cli, antes.conductor_id);
+  });
   return { conductorId: Number(antes.conductor_id) };
+}
+
+// ── SU SITUACIÓN: VACACIONES, BAJAS, PERMISOS… (23/12/2026) ────────────────
+// Camilo: «Agrega las situaciones en Barcelona de los conductores en su ficha,
+// los mismos que hay en Madrid, vacaciones, bajas médicas, etc».
+//
+// Es la MISMA tabla (`conductor_estado_hist`), el mismo catálogo y el mismo
+// servicio que en Madrid (Conductores/plantilla.service): las fechas, los tramos
+// que se pisan, «Corregir» y «Borrar», y las llaves de aprobar vacaciones y
+// permisos. Aquí solo se mira que la persona sea de Barcelona y se dice la sede
+// (`quien.sede`), que es lo que deja fuera lo que sale del convenio de MADRID:
+// lo que da cada permiso, el banco de asuntos propios, la capacidad de la flota
+// y los días que libra en vacaciones. Barcelona tiene otro convenio.
+//
+// «Baja en la empresa» no es una situación: es el final del contrato, y va por
+// `darDeBaja`, que pide la causa.
+//
+// El planificador, los reportes y el Control de Barcelona leen estos mismos
+// tramos (barcelona.repo.planEntre): quien está fuera no trabaja y su turno
+// queda en hueco.
+
+/** La ausencia de un día en su historial, según el catálogo, con las fechas en texto; o null si trabaja. */
+function ausenciaDe(situaciones, catalogo, dia) {
+  const fuera = new Set(catalogo.filter(c => c.es_ausencia && !c.es_fin_contrato).map(c => c.codigo));
+  const x = (situaciones || []).find(s => fuera.has(s.estado) && isoDe(s.desde) <= dia && (!s.hasta || isoDe(s.hasta) >= dia));
+  return x ? { estado: x.estado, etiqueta: x.etiqueta || x.estado, desde: isoDe(x.desde), hasta: isoDe(x.hasta) } : null;
+}
+
+/** Lo que necesita la pantalla para los diálogos: el catálogo y si quien mira aprueba vacaciones. */
+async function situacionesParaLaPantalla(quien) {
+  const m = plantillaMadrid();
+  const [cat, vac] = await Promise.all([m.catalogos(), m.vacacionesParaLaPantalla(quien)]);
+  return {
+    // La baja en la empresa, solo a quien puede darla. Los tipos de permiso, sin
+    // lo que da cada uno: esos días son del convenio de Madrid.
+    situaciones: cat.situaciones.filter(x => esRRHH(quien) || !x.es_fin_contrato),
+    tiposPermiso: (cat.tiposPermiso || []).map(({ codigo, etiqueta }) => ({ codigo, etiqueta })),
+    vacaciones: { puede: vac.puede },
+  };
+}
+
+/** El error de una regla de la Plantilla de Madrid, con su código, para que salga tal cual en pantalla. */
+async function porMadrid(fn) {
+  try { return await fn(); } catch (e) {
+    const x = legible(e);
+    if (!x.estado && !x.code && x.constructor === Error) x.estado = x.status || 400;
+    throw x;
+  }
+}
+
+/**
+ * La persona, si su situación se lleva desde aquí. Quien hoy está de alta en
+ * Madrid la lleva Madrid. Y `fecha`: a quien trabajó antes en Madrid no se le
+ * toca desde aquí nada de aquellos días, que cuentan en su nómina y sus
+ * vacaciones de allí. `abierto`: hace falta un contrato que siga (para poner
+ * algo nuevo; corregir lo que hay se puede siempre).
+ */
+async function paraSuSituacion(id, { fecha = null, abierto = false } = {}) {
+  const p = await laPersona(id);
+  if (p.alta_en_madrid) throw fallo('Está de alta en Madrid: su situación se cambia en la Plantilla de Madrid');
+  const suyos = await repo.contratos(id);
+  if (abierto && !suyos.some(c => !c.baja || c.baja >= hoy())) throw fallo('No está de alta en Barcelona: no hay situación que cambiar');
+  if (fecha && p.tuvo_madrid) {
+    const desde = suyos.map(c => c.alta).sort()[0];
+    if (!desde || fecha < desde) {
+      throw fallo(`Esos días son de cuando estaba en Madrid${desde ? ` (en Barcelona entró el ${dmy(desde)})` : ''}: se cambian en la Plantilla de Madrid`);
+    }
+  }
+  return p;
+}
+const conSede = quien => ({ ...(quien || {}), sede: SEDE });
+const diaDe = v => { if (v && !ISO.test(String(v))) throw fallo('La fecha no es válida'); return v ? String(v) : null; };
+
+/** «Situación»: la abre desde un día y cierra la que tuviera. */
+async function cambiarSituacion(id, datos, quien) {
+  const d = datos || {};
+  const desde = diaDe(d.desde) || hoy();
+  diaDe(d.hastaPrevisto);
+  if (d.estado === 'baja_empresa') throw fallo('La baja en la empresa se da con «Dar de baja»: pide la causa');
+  await paraSuSituacion(id, { fecha: desde, abierto: true });
+  const r = await porMadrid(() => plantillaMadrid().cambiarSituacion(id, { ...d, desde }, conSede(quien)));
+  alCambiarSituacion(desde);
+  return { vigencia: Number(r.vigencia.id) };
+}
+
+/** «Añadir tramo»: apunta unos días sin tocar lo que ya hay. */
+async function anadirAusencia(id, datos, quien) {
+  const d = datos || {};
+  const desde = diaDe(d.desde);
+  diaDe(d.hasta);
+  await paraSuSituacion(id, { fecha: desde, abierto: true });
+  const r = await porMadrid(() => plantillaMadrid().anadirAusencia(id, d, conSede(quien)));
+  alCambiarSituacion(desde);
+  return { anadida: Number(r.anadida.id), solapes: r.solapes };
+}
+
+/** El tramo que se corrige o se borra, si es suyo. */
+async function suTramo(id, filaId) {
+  const t = /^\d+$/.test(String(filaId || '')) ? await con.ausenciaDe(Number(id), Number(filaId)) : null;
+  if (!t) throw fallo('Esa ausencia no existe (o no es de esta persona)', 404);
+  return t;
+}
+
+async function editarAusencia(id, filaId, datos, quien) {
+  const d = datos || {};
+  await paraSuSituacion(id);
+  const t = await suTramo(id, filaId);
+  const nueva = diaDe(d.desde);
+  diaDe(d.hasta);
+  const desde = nueva && nueva < t.desde ? nueva : t.desde;
+  await paraSuSituacion(id, { fecha: desde });
+  const r = await porMadrid(() => plantillaMadrid().editarAusencia(id, filaId, d, conSede(quien)));
+  alCambiarSituacion(desde);
+  return { sinCambios: !!r.sinCambios };
+}
+
+async function borrarAusencia(id, filaId, quien) {
+  await paraSuSituacion(id);
+  const t = await suTramo(id, filaId);
+  await paraSuSituacion(id, { fecha: t.desde });
+  await porMadrid(() => plantillaMadrid().borrarAusencia(id, filaId, conSede(quien)));
+  alCambiarSituacion(t.desde);
+  return { borrada: Number(filaId) };
+}
+
+/** Los promedios del planificador se guardan unos minutos: si cambia un día que ya pasó, se rehacen. */
+function alCambiarSituacion(desde) {
+  require('./barcelona.service').olvidarPromediosSi(desde);
 }
 
 // ── SELECCIÓN DE BARCELONA (db/320, 02/12/2026) ────────────────────────────
@@ -525,6 +674,7 @@ async function contratarCandidato(id, datos, quien) {
   }
   const contratoId = await enTransaccion(async cli => {
     const kid = await repo.abrirContrato(cli, id, c, { usuarioId: quien.usuarioId, origen: 'seleccion' });
+    await repo.cerrarSituaciones(cli, id);
     if (libre) await repo.enlazar(cli, id, cuenta.driver_uuid, { usuarioId: quien.usuarioId, origen: 'seleccion' });
     return kid;
   });
@@ -714,11 +864,14 @@ const CAMPOS_CONTRATO = {
   tipo: 'Contrato', ett_nombre: 'ETT', alta: 'Alta', baja: 'Baja', causa_baja: 'Causa de la baja',
   motivo_baja: 'Motivo', jornada_horas: 'Jornada (h/semana)', fechas_de_bolt: 'Fechas por confirmar',
 };
+const CAMPOS_SITUACION = { estado: 'Situación', desde: 'Desde', hasta: 'Hasta' };
 const CAMPOS_DOCUMENTO = { tipo: 'Qué es', fecha_emision: 'Expedición', fecha_caduca: 'Caducidad', notas: 'Notas', vigente: 'Vigente' };
 
 async function historial(id) {
   await laPersona(id);
-  const [{ libro, iban }, tipos] = await Promise.all([repo.historial(id), documentosSvc().tipos('conductor').catch(() => [])]);
+  const [{ libro, iban }, tipos, cat] = await Promise.all([repo.historial(id), documentosSvc().tipos('conductor').catch(() => []),
+    plantillaMadrid().catalogos()]);
+  const etqSit = new Map(cat.situaciones.map(x => [x.codigo, x.etiqueta]));
   const etqDoc = new Map(tipos.map(t => [t.codigo, t.etiqueta]));
   const etqConductor = { ...Object.fromEntries(Object.entries(con.CAMPOS).map(([k, d]) => [k, d.etiqueta])),
     nombre_bolt: 'Nombre en BOLT', observaciones: 'Observaciones' };
@@ -764,6 +917,16 @@ async function historial(id) {
     } else if (a.tabla === 'sede_conductor_bolt') {
       const cuenta = a.bolt_nombre || a.registro;
       que = borrado ? `Cuenta de BOLT soltada: ${cuenta}` : `Cuenta de BOLT enlazada: ${cuenta}`;
+    } else if (a.tabla === 'conductor_estado_hist') {
+      // Sin el motivo: el de una baja médica es texto libre y puede llevar un diagnóstico.
+      const nombre = `${etqSit.get(fila.estado) || fila.estado} del ${dmy(fila.desde)}${fila.hasta ? ` al ${dmy(fila.hasta)}` : ''}`;
+      if (alta) que = `Situación puesta: ${nombre}`;
+      else if (borrado) que = `Situación borrada: ${nombre}`;
+      else {
+        que = `Situación corregida: ${nombre}`;
+        cambios = cambiosDe(a.cambios, CAMPOS_SITUACION, (campo, x) => (campo === 'estado' ? (etqSit.get(x) || x || '') : valor(campo, x)));
+        if (!cambios.length) continue;
+      }
     } else continue;
     filas.push({ en: a.en, quien: a.quien || 'el sistema', que, cambios, motivo: a.motivo || null });
   }
@@ -1466,6 +1629,7 @@ async function aplicarExcel({ base64 } = {}, quien) {
             if (p.contrato && p.contrato.corrige) {
               await repo.cambiarContrato(cli, p.contrato.corrige, p.contrato.datos, { usuarioId: quien.usuarioId, confirma: p.contrato.confirma });
             }
+            if (p.contrato) await repo.cerrarSituaciones(cli, p.id);
             if (p.cuenta) await repo.enlazar(cli, p.id, p.cuenta, { usuarioId: quien.usuarioId, origen: 'excel' });
           });
           if (p.contrato && p.contrato.nuevo && !p.contrato.nuevo.baja) await candidaturaAlContratar(p.id, p.contrato.nuevo.alta, quien);
@@ -1525,6 +1689,8 @@ module.exports = {
   actualizar, telefono, crear, darDeAlta, darDeBaja, cancelarBaja, corregirContrato, enlazarCuenta, soltarCuenta,
   // Para la Selección y la ETT de Barcelona (db/320).
   situacionPorTelefono, contratarCandidato, contratoAbiertoDe,
+  // Su situación: vacaciones, bajas, permisos… (23/12/2026).
+  situacionesParaLaPantalla, cambiarSituacion, anadirAusencia, editarAusencia, borrarAusencia,
   // Los documentos de la ficha (02/12/2026).
   tiposDocumento, documentos, subirDocumento, retirarDocumento, descargarDocumento, casarDocumentos,
   _leerNombreDocumento: leerNombreDocumento,

@@ -38,7 +38,7 @@ Es el mismo diseño y el mismo lenguaje que [[Planificacion]] (zonas, cuadrantes
 
 | | Madrid | Barcelona |
 |---|---|---|
-| Las personas | fichas, con alta, ausencias y libranza excepcional | **cuentas de BOLT** de su empresa: activa = `estado_externo = 'active'` |
+| Las personas | fichas, con alta, ausencias y libranza excepcional | **cuentas de BOLT** de su empresa: activa = `estado_externo = 'active'`. Desde el 23/12/2026, con las ausencias de su ficha (abajo, «Las situaciones de la persona y del coche») |
 | La plaza | `plaza` + `vehiculo_id` | **la matrícula** (hay coches que solo están en BOLT) |
 | El CT | por coche (`vehiculo_sin_ct`: sin fila, lleva CT) | **una casilla del cuadrante** por jornada (`sede_cuadrante_ct`): sin casilla, el cuadrante no lleva CT, que es lo de por defecto |
 | Quién trabaja cada día | `f_cobertura` (SQL) | `barcelona.plan.js` (JS puro) |
@@ -67,9 +67,11 @@ Las de Madrid (`f_cobertura` con db/203) escritas en JS, con las casillas:
 - **Las libranzas son siempre de cada fijo** (`sede_descanso` con `turno` 'dia' o 'noche'). Un fijo trabaja todos los días menos los que libra su plaza.
 - **El día que libra un fijo**: si el cuadrante tiene ese día una casilla que coge ese turno (la suya o la todoturno), lleva el coche su persona (**hueco** si está vacía); si no la tiene, **el coche no sale**: es lo planificado, no un hueco. Un coche sin cuadrante, igual que sin casilla.
 - **Hueco** = el turno tiene que salir y nadie lo lleva: sin fijo un día que su plaza no libra, o la casilla vacía el día que le toca coger esa plaza.
-- Cada turno de cada coche, en el tablero: `'trabaja'` (su fijo), `'cubre-ct'` (libra y lo coge la casilla), `'hueco'` o `'libra'` (no sale).
+- Cada turno de cada coche, en el tablero: `'trabaja'` (su fijo), `'cubre-ct'` (libra y lo coge la casilla), `'hueco'` o `'libra'` (no sale). Desde el 23/12/2026, también `'parado'` (el coche no puede salir).
+- **Quien está fuera** (vacaciones, baja, permiso…) no trabaja, aunque conserve la plaza: su turno es un **hueco**. La casilla de CT solo coge libranzas, no cubre ausencias. Si quien está fuera es la persona de la casilla, hueco también.
+- **Un coche parado** (taller, siniestro…) no quita el turno a sus conductores: les sigue tocando y necesitan otro coche.
 
-`P.crear({ asignaciones, casillas, descansos, cochesCuadrante, cts })` devuelve las preguntas de un día: `cuadranteDe` (en qué cuadrante estaba un coche ese día), `descansoDe`, `libra`, `trabaja`, `casillasEn`, `cubreEl` (lo que coge una casilla ese día), `cubreSemana`, `libraCasilla`, `repetidasSemana`, `doblesSemana`, `estadoDelTurno`, `plazasRepetidas` y **`planDelDia(dia)`: quién TRABAJA ese día y dónde**, con la persona de cada casilla en la matrícula y el turno que coge ese día (una todoturno puede ir de día un día y de noche otro). Es lo que leen **todos** los que preguntan «¿a quién le tocaba?»: el tablero, el reparto de horas por turno (`barcelona.horas.planDesde`), el reporte diario, el semanal, el promedio y la Visibilidad. Así el reparto de horas por turno, el «No salió» o «Libra» del reporte y el promedio siguen saliendo bien con CT.
+`P.crear({ asignaciones, casillas, descansos, cochesCuadrante, cts, ausencias, parados })` devuelve las preguntas de un día: `cuadranteDe` (en qué cuadrante estaba un coche ese día), `descansoDe`, `libra`, `trabaja`, `casillasEn`, `cubreEl` (lo que coge una casilla ese día), `cubreSemana`, `libraCasilla`, `repetidasSemana`, `doblesSemana`, `estadoDelTurno`, `plazasRepetidas` y **`planDelDia(dia)`: quién TRABAJA ese día y dónde**, con la persona de cada casilla en la matrícula y el turno que coge ese día (una todoturno puede ir de día un día y de noche otro). Es lo que leen **todos** los que preguntan «¿a quién le tocaba?»: el tablero, el reparto de horas por turno (`barcelona.horas.planDesde`), el reporte diario, el semanal, el promedio y la Visibilidad. Así el reparto de horas por turno, el «No salió» o «Libra» del reporte y el promedio siguen saliendo bien con CT.
 
 **Lo de antes de db/236 sigue contando para sus días** (se cerró, no se borró): el descanso común del coche (`turno` NULL) y el CT por coche (`cts`, de `sede_coche_ct`, y las plazas `rol = 'ct'` con sus `dias`). El reporte de un día viejo dice lo mismo que decía.
 
@@ -99,6 +101,7 @@ La fecha va de un mes atrás a dos meses adelante. **Agregar o quitar una casill
 | `POST /api/cuadrantes` · `PUT` · `DELETE /api/cuadrantes/:id` | Crear (con **el siguiente número libre** de la sede), cambiar zona o nombre, dar de baja (solo sin coches y sin casillas de hoy en adelante). |
 | `POST /api/cuadrantes/:id/coche` `{ matricula, quitar?, fecha? }` | Meter o sacar un coche, **desde hoy** (con historial, db/237: lo de antes se cierra la víspera). Al meterlo, sus plazas pasan a las que cogen las casillas del cuadrante: sin repetir plaza **de hoy en adelante** y sin que nadie doble. `fecha` es solo el día del tablero que vuelve. |
 | `POST /api/ct` · `POST /api/cuadrantes/:id/ct` | Lo de antes (CT por coche y CT del cuadrante coche a coche): un 400 que dice *«Los correturnos ya no van por coche: son casillas del cuadrante (día, noche o todoturno). Usa «+ CT» en la cabecera del cuadrante…»*, para quien tenga abierta la pantalla de antes. |
+| `POST /api/coche/estado` `{ matricula, estado, fecha? }` | **La situación del coche, desde hoy** (23/12/2026): `operativo`, `X` (taller), `S` (siniestro), `P` (policía) o `E` (emergencia). `fecha` es solo el tablero que vuelve. |
 | `GET /planificador/excel?fecha=&zona=&q=` | **El planificador de ese día en Excel**, con la zona y el buscador (abajo). |
 
 Las escrituras devuelven `{ tablero }` del día desde el que valen (y lo propio de cada una: `movidaDe`, `cambio`, `casilla`, `cuadrante`, `zona`). Las de zonas y cuadrantes no tienen día: devuelven el tablero solo si se manda `fecha` (en el cuerpo o en `?fecha=`); si no, la pantalla vuelve a pedir el del día que mira.
@@ -145,11 +148,17 @@ Se probó el 10/11/2026 contra la copia local **dentro de una transacción con R
   coches: [{ matricula, modelo, enBolt, enErp, activo, estadoBolt, cuadranteId,   // el cuadrante de ESE día (db/237)
              descansoTurno: { dia: [1..7], noche: [1..7] },
              plazas: { fijoDia: persona|null, fijoNoche: persona|null },
-             turnos: { dia: 'trabaja'|'cubre-ct'|'hueco'|'libra', noche } }],
+             parado: { estado, etiqueta, desde, hasta }|null,     // su situación, si no puede salir
+             turnos: { dia: 'trabaja'|'cubre-ct'|'hueco'|'libra'|'parado', noche } }],
   conductores: [persona + plazas],                                // los activos en BOLT
   sinPlaza: [persona + plazas],                                   // activos sin plaza ni casilla ese día
-  resumen: { coches, turnos, cubiertos, huecos, libran, sinPlaza, casillas } }
-// persona: { uuid, nombre, telefono, activa, desde, hasta, rol, dias, libraHoy, trabajaHoy, promedio }
+  cambios: [{ motivo: 'coche'|'persona'|'baja', uuid, nombre, rol, matricula, turno, cuadrante,
+              por: { estado, etiqueta, desde, hasta },            // qué pasa y hasta cuándo
+              libres: ['MAT'] }],                                 // con el coche parado: dónde cabe su fijo
+  cambiosProximos: [lo mismo + { fecha, dias }],                  // en los 7 días siguientes, el primero y cuántos
+  resumen: { coches, turnos, cubiertos, huecos, libran, sinPlaza, casillas, parados, cambios } }
+// persona: { uuid, nombre, telefono, activa, desde, hasta, rol, dias, libraHoy, trabajaHoy, promedio,
+//            ausencia: { estado, etiqueta, desde, hasta }|null, bajaEl: su último día si ya no tiene contrato }
 // plazas[]: { matricula, turno, rol: 'fijo', desde, hasta, libraHoy, trabajaHoy }
 //         o { matricula|null, turno|null, rol: 'ct', cuadranteId, cuadrante, jornada, dias, desde, hasta, libraHoy, trabajaHoy }
 ```
@@ -192,14 +201,30 @@ Camilo: *«Arregla de una vez la impresión del planificador, perdona, no era im
 
 - **El periodo**: el mes corrido, del día 1 a ayer. Un día no está cerrado hasta las 12:00 del siguiente (acaba su noche): hasta entonces no cuenta.
 - **Las horas de un día**: lo trabajado ese día, su turno de día más su turno de noche (viaje + espera), como la semana.
-- **Salió**: un día cerrado con horas, **tuviera plaza o no**. **Ausencia**: un día cerrado en el que tenía una plaza que **trabajaba** ese día y no hizo nada. **No cuentan** las libranzas, los días sin plaza sin horas ni los de antes de su primera plaza. Barcelona no tiene fichas: no hay vacaciones ni bajas que mirar.
+- **Salió**: un día cerrado con horas, **tuviera plaza o no**. **Ausencia**: un día cerrado en el que tenía una plaza que **trabajaba** ese día y no hizo nada. **No cuentan** las libranzas, los días sin plaza sin horas ni los de antes de su primera plaza. Desde el 23/12/2026 tampoco cuentan los días en que está de vacaciones, de baja o de permiso, ni los que tenía el coche parado.
 - **Mínimo, 5 días que salió**. Los primeros días del mes (el mes lleva menos de 5 días **cerrados**) se da **el del mes anterior** si llega a 5, rotulado, como la letra del mes cerrado de Madrid (db/175). Si no, **N/E** con el motivo («salió menos de 5 días en el mes (3)»). Se cuentan los cerrados y no los del calendario: el día 6 antes de las 12:00 el 05 aún no ha cerrado, el mes lleva cuatro y nadie puede llegar a cinco. Contando el calendario, toda Barcelona salía en N/E el día 6 de 00:00 a 12:00, también quien había salido todos los días (`periodosDelPromedio(hoy, ahoraMs)`).
 - Cada persona lleva `{ horas, total, salio, ausencias, media, periodo, etiqueta, mesAnterior, ne }`: `horas` es el promedio, `total` las horas del periodo y `media` la de los días que salió (el detalle de la ayuda).
 - **Al vuelo**, con tres minutos de memoria (`promediosGuardados`): Barcelona es pequeña. Con los datos reales de octubre (copia local, 19.232 apuntes) sale en 175 ms. Una escritura en un día ya pasado lo vuelve a calcular.
 
+### Las situaciones de la persona y del coche (23/12/2026)
+
+Camilo: *«Agrega las situaciones en Barcelona de los conductores en su ficha, los mismos que hay en Madrid»* y *«las situaciones de los coches también, que se vea en el planificador de Barcelona la situación del coche y que avise si hay que cambiar conductores»*. No hay tablas nuevas ni migración: se escribe donde ya se escribía en Madrid.
+
+- **La persona**: `conductor_estado_hist`, desde su ficha (abajo, en «La Plantilla»). `repo.planEntre` la trae por cuenta de BOLT (`ausencias`). Una cuenta sin ficha enlazada no puede tener situación.
+- **El coche**: `vehiculo_estado_hist`, el historial de [[Vehiculos]]. En Barcelona los coches viven en «Baja» (`B`) porque los demás estados operativos salen en el cuadrante de Madrid: **ahí `B` sin fecha de baja es «Operativo»**, y al volver a operativo se escribe `B`. Está parado con cualquier estado no operativo que no sea ese. Un coche que solo está en BOLT no tiene situación hasta darlo de alta en Vehículos.
+- **Desde el planificador**: la etiqueta bajo la matrícula («Operativo», «En taller · desde 23/12») es un botón. Vale desde hoy.
+- **«Hay que cambiar conductores»**, encima de las zonas (oculto si no hay nada):
+  - *coche*: a quien le toca salir ese día y tiene el coche parado, con las matrículas que tienen esa plaza libre. «Ponerle otro coche» lo mueve;
+  - *persona*: quien está fuera y nadie lleva su turno. «Cambiar conductor» abre la plaza;
+  - *baja*: quien ya no tiene contrato y sigue en una plaza;
+  - debajo, **los 7 días siguientes** (`DIAS_AVISO`), una línea por persona y plaza con el primer día. De un día pasado no se avisa.
+- **Quién lo respeta**: el tablero, su Excel, el reporte y la semana («Vacaciones», «Baja médica», «Coche parado» en vez de «No salió»; si trabajó, mandan sus horas), el promedio, la Visibilidad, el Control (quien está fuera no tiene fila, y si trabaja sale en NN diciéndolo; a quien tiene el coche parado se le ve al lado de la matrícula), el Histórico y el asistente de IA.
+
+Pruebas: `test/barcelona-situaciones.test.js` y `test/barcelona-coches-situacion.test.js`.
+
 ### Lo que NO se ha hecho todavía
 
-La libranza excepcional, los eventos y el CT2, las vacantes y «Ver mis turnos» del bot para Barcelona. Son los siguientes pasos.
+La libranza excepcional como día suelto en el tablero (se pone en la ficha, como en Madrid), los eventos y el CT2, las vacantes y «Ver mis turnos» del bot para Barcelona. Son los siguientes pasos.
 
 ### Antes: fijo hasta que se cambie, sin libranzas (07/10/2026)
 
@@ -226,6 +251,8 @@ En «Por conductor» va también **Libró** (los días que libró, que no son d�
 | Aún no ha salido | su ventana está abierta y no ha hecho nada todavía |
 | Por empezar | su ventana no ha empezado |
 | **No salió** | le tocaba trabajar y no hizo ni un minuto en su ventana, ya cerrada |
+| **Vacaciones, Baja médica…** | estaba fuera según su ficha y no trabajó (23/12/2026). No cuenta como «No salió» |
+| **Coche parado** | le tocaba, su coche estaba en taller, siniestro… y no trabajó con otro (23/12/2026). No cuenta como «No salió» |
 | **Libra** | era su día de libranza (db/234): no le tocaba, y no cuenta como «No salió». Si trabajó, se dice en las observaciones: si ese día trabajaba en otra plaza suya (la coge su casilla de CT en otro coche, o hace su turno de noche), sus horas van en la fila de esa plaza (*«Libraba; ese día trabajó en 2222BBB (CT)»*); si no tenía otra, van en «Sin plaza», por su hora de inicio |
 
 **A quién le tocaba lo dice el plan del día** (`barcelona.plan.planDelDia`), no la asignación en crudo: el fijo que libra sale «Libra»; **la persona de una casilla de CT sale solo los días que coge una plaza**, en esa matrícula y ese turno (y con «· CT» en el turno); el día que no coge nada, libra y no sale. Hasta el 06/11/2026 Barcelona no tenía libranzas y todo el que tenía plaza tenía que salir.
@@ -537,7 +564,19 @@ Camilo: *«prosigamos con todas las fichas, ¿ya están hechas para recibir dato
   - En producción va por el índice del libro (`idx_auditoria_registro`).
 - **El Excel de la lista** lleva, solo en el Excel, los datos personales y «Le falta». El IBAN no viaja nunca.
 
-Fuera, como antes: vacaciones, ausencias, nómina, gestoría y el expediente de RR. HH. Prueba: `test/barcelona-fichas.test.js`.
+Fuera, como antes: nómina, gestoría y el expediente de RR. HH. (las ausencias entraron el 23/12/2026, abajo). Prueba: `test/barcelona-fichas.test.js`.
+
+### Las situaciones: vacaciones, bajas, permisos (23/12/2026)
+
+El botón **«Situación»** y el **«Historial de situaciones»** de la ficha de Madrid, con el mismo catálogo: poner, añadir un tramo, corregirlo y quitarlo. La de hoy se ve en la ficha y en la lista («Baja médica · hasta el 05/01/2027»), y la próxima si hoy trabaja.
+
+- **Una sola pieza**: los diálogos son `public/assets/js/situacionConductor.js` y la usan las dos sedes. Las reglas son `Conductores/plantilla.service` y `conductores.repo`, que reciben la sede de la persona. La sede sale de su ficha, nunca de lo que mande la pantalla.
+- **Lo que NO se aplica**, porque es del convenio de Madrid y Barcelona tiene otro: los topes y saldos de los permisos, el banco de asuntos propios, la capacidad de vacaciones de la flota y los días que libra en vacaciones. Aquí esos días solo se apuntan.
+- **Lo que sí**: las llaves de aprobar vacaciones y permisos (las de Madrid), «las vacaciones, solo a futuro» y las semanas de paternidad y maternidad, que son de ley.
+- **Quién puede**: quien tiene la llave de Plantilla. «Baja en la empresa» cierra su contrato de Barcelona, pide causa y es solo de RR. HH.
+- **Una ausencia no pasa del contrato** (`cerrarSituaciones`): al dar de baja o corregir la fecha se recorta la abierta y se borran las posteriores. No se toca si el contrato siguiente empieza al otro día (de ETT a propia) ni si la baja está programada.
+- **Quien pasó de Madrid**: sus ausencias de cuando estaba allí se ven y no se tocan desde aquí.
+- **Madrid no las cuenta**: ver [[Sedes#Las ausencias, cada una en su sede (23/12/2026)]].
 
 ### Un candidato no es de la plantilla
 
@@ -555,7 +594,8 @@ plantilla.repo.js         el SQL: la gente de la sede (fichas, contratos y cuent
                           de quién es un documento (duenoDocumento), las fichas de un DNI (fichasPorDni),
                           los papeles que faltan, las plazas de hoy y el libro de una persona (historial)
 vistas/barcelona-plantilla.ejs · public/assets/js/vistas/Barcelona/plantilla.js
-services/repo/sedeFicha.js   deMadrid(): el filtro de Madrid
+services/repo/sedeFicha.js   deMadrid(), situacionDeMadrid() y sinLaOtraSede(): los filtros de Madrid
+public/assets/js/situacionConductor.js   los diálogos de «Situación», los de las dos sedes
 test/barcelona-plantilla.test.js · test/barcelona-documentos.test.js · test/barcelona-fichas.test.js (con un Drive de mentira)
 ```
 
@@ -631,7 +671,7 @@ La primera versión del Control de tráfico de Barcelona. Hasta hoy, quién ten�
 
 **La pantalla de Madrid** (`controlDirecto.ejs`), colgada de `/barcelona/control` con su `base`. No es una copia: lo que no hay se apaga con `puede` y `columnas` (ver [[Control En directo]]).
 
-- **Pestañas Día, Noche y NN.** Una fila por persona que hoy TRABAJA según el planificador: los fijos que no libran y la persona de cada casilla de CT, en la plaza que coge hoy (`barcelona.plan.planDelDia`). Quien libra no tiene fila; si trabaja, va a NN («Libra hoy · 1234ABC»).
+- **Pestañas Día, Noche y NN.** Una fila por persona que hoy TRABAJA según el planificador: los fijos que no libran y la persona de cada casilla de CT, en la plaza que coge hoy (`barcelona.plan.planDelDia`). Quien libra no tiene fila; si trabaja, va a NN («Libra hoy · 1234ABC»). Quien está de vacaciones o de baja, igual («Vacaciones»). A quien tiene el coche parado se le sigue llamando, para darle otro, y se ve junto a la matrícula («En taller») (23/12/2026).
 - **NN:** quien trabaja hoy sin plaza, o en su libranza, partido en día y noche por su hora de inicio (como `informe.sinPlan`). «Solo en BOLT · sin ficha» si su cuenta no tiene ficha.
 - **Cada fila:** nombre, teléfono, matrícula y cuadrante («C3 · zona»), qué hace ahora, sus horas efectivas del turno, su promedio del mes **sin letra** y los avisos de horas («No llegará», «No terminará la jornada») y el de **más de media hora en espera** (21/12/2026, el mismo de Madrid; ver [[Control En directo#Más de media hora en espera (21/12/2026)]]). Los grupos y los tres filtros, los de Madrid.
 - **Se apunta** la llamada (con resultado y nota) y el «No saldrá» (los seis motivos y el comentario). El historial de llamadas de la persona también se abre.

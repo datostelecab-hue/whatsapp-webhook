@@ -67,9 +67,26 @@ const PLAZAS = `
     FROM sede_cuadrante_ct t LEFT JOIN sede_cuadrante q ON q.id = t.cuadrante_id
    WHERE t.sede = $1 AND t.driver_uuid IS NOT NULL`;
 
+// LA SITUACIÓN DE HOY (23/12/2026): vacaciones, baja médica, un permiso… Es el
+// historial de siempre (`conductor_estado_hist`, el de Madrid), una tabla para
+// las dos sedes. Sin fila que cubra hoy, o con una que no es ausencia, está
+// trabajando. La que viene (la primera que empieza más adelante) se dice aparte.
+const AUSENCIA_HOY = `
+  SELECT DISTINCT ON (h.conductor_id) h.conductor_id, h.estado, e.etiqueta, h.desde, h.hasta
+    FROM conductor_estado_hist h
+    JOIN cat_estado_conductor e ON e.codigo = h.estado AND e.es_ausencia AND NOT e.es_fin_contrato
+   WHERE h.desde <= ${HOY} AND (h.hasta IS NULL OR h.hasta >= ${HOY})
+   ORDER BY h.conductor_id, h.desde DESC`;
+const AUSENCIA_PROXIMA = `
+  SELECT DISTINCT ON (h.conductor_id) h.conductor_id, h.estado, e.etiqueta, h.desde, h.hasta
+    FROM conductor_estado_hist h
+    JOIN cat_estado_conductor e ON e.codigo = h.estado AND e.es_ausencia AND NOT e.es_fin_contrato
+   WHERE h.desde > ${HOY}
+   ORDER BY h.conductor_id, h.desde`;
+
 /**
  * La lista: una fila por persona, con su contrato que manda, su cuenta de BOLT,
- * su plaza de hoy (o la próxima) y su teléfono.
+ * su plaza de hoy (o la próxima), su teléfono y su situación de hoy.
  */
 async function lista(sede = SEDE) {
   const r = await db.consulta(
@@ -104,8 +121,12 @@ async function lista(sede = SEDE) {
             SELECT f.conductor_id, array_agg(f.etiqueta ORDER BY f.etiqueta) AS faltan
               FROM v_documento_falta_persona f WHERE f.conductor_id IN (SELECT id FROM gente)
                AND ${NO_EXIGIDOS}
-             GROUP BY 1)
+             GROUP BY 1),
+          fuera AS (${AUSENCIA_HOY}),
+          viene AS (${AUSENCIA_PROXIMA})
      SELECT c.id, ${NOMBRE} AS nombre, ${NOMBRE_LEGAL} AS nombre_legal, c.sede AS sede_ficha, c.dni_nie,
+            fu.estado AS ausencia, fu.etiqueta AS ausencia_etiqueta, ${FECHA('fu.desde')} AS ausencia_desde, ${FECHA('fu.hasta')} AS ausencia_hasta,
+            vi.etiqueta AS proxima_etiqueta, ${FECHA('vi.desde')} AS proxima_desde, ${FECHA('vi.hasta')} AS proxima_hasta,
             t.e164 AS telefono,
             k.id AS contrato_id, k.tipo, k.ett_nombre, ${FECHA('k.alta')} AS alta, ${FECHA('k.baja')} AS baja,
             k.causa_baja, k.motivo_baja, k.jornada_horas::float AS jornada_horas, COALESCE(k.fechas_de_bolt, false) AS fechas_de_bolt,
@@ -134,6 +155,8 @@ async function lista(sede = SEDE) {
        LEFT JOIN plaza p ON p.conductor_id = c.id
        LEFT JOIN nplazas np ON np.conductor_id = c.id
        LEFT JOIN docs d ON d.conductor_id = c.id
+       LEFT JOIN fuera fu ON fu.conductor_id = c.id
+       LEFT JOIN viene vi ON vi.conductor_id = c.id
        LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
       ORDER BY (k.id IS NOT NULL AND (k.baja IS NULL OR k.baja >= ${HOY})) DESC, ${NOMBRE}`, [sede, opcionalesDe(sede)]);
   return r.rows;
@@ -145,7 +168,9 @@ async function persona(id, sede = SEDE) {
     `SELECT c.*, ${NOMBRE} AS nombre_completo, ${NOMBRE_LEGAL} AS nombre_legal,
             ${FECHA('c.fecha_nacimiento')} AS fecha_nacimiento,
             t.e164 AS telefono,
-            EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id) AS tuvo_madrid
+            EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id) AS tuvo_madrid,
+            EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = c.id
+                       AND p.alta <= ${HOY} AND (p.baja IS NULL OR p.baja >= ${HOY})) AS alta_en_madrid
        FROM conductor c
        LEFT JOIN conductor_telefono t ON t.conductor_id = c.id AND t.principal AND t.vigente_hasta IS NULL
       WHERE c.id = $2 AND NOT c.es_centinela AND c.id IN (${GENTE})`, [sede, Number(id)]);
@@ -367,10 +392,11 @@ async function plazasDeHoy(id, sede = SEDE) {
 /**
  * LO QUE SE HA CAMBIADO DE UNA PERSONA (02/12/2026): lo que el libro de
  * auditoría (db/245, db/278 y db/319) apuntó de su ficha, sus teléfonos, sus
- * documentos, sus contratos de la sede y sus cuentas de BOLT, de lo más nuevo a
- * lo más viejo. Las filas de los contratos, los papeles y los teléfonos se
- * buscan por su clave (el índice de `auditoria`); las cuentas de BOLT, por la
- * persona que llevaban, porque una cuenta soltada ya no tiene fila. Y el IBAN,
+ * documentos, sus contratos de la sede, sus cuentas de BOLT y sus situaciones,
+ * de lo más nuevo a lo más viejo. Las filas de los contratos, los papeles y los
+ * teléfonos se buscan por su clave (el índice de `auditoria`); las cuentas de
+ * BOLT y las situaciones, por la persona que llevaban, porque una cuenta soltada
+ * o un tramo borrado ya no tienen fila. Y el IBAN,
  * que el libro no guarda (va cifrado), de `cambio_campo`: solo sus cuatro
  * últimas cifras.
  */
@@ -389,7 +415,7 @@ async function historial(id, sede = SEDE, limite = 300) {
            OR (a.tabla = 'conductor_telefono' AND a.registro IN (SELECT id::text FROM conductor_telefono WHERE conductor_id = $1))
            OR (a.tabla = 'documento' AND a.registro IN (SELECT id::text FROM documento WHERE conductor_id = $1))
            OR (a.tabla = 'sede_contrato' AND a.registro IN (SELECT id::text FROM sede_contrato WHERE conductor_id = $1 AND sede = $2))
-           OR (a.tabla = 'sede_conductor_bolt' AND COALESCE(a.despues, a.antes) ->> 'conductor_id' = $4)
+           OR (a.tabla IN ('sede_conductor_bolt', 'conductor_estado_hist') AND COALESCE(a.despues, a.antes) ->> 'conductor_id' = $4)
         ORDER BY a.en DESC, a.id DESC
         LIMIT $3`, [n, sede, limite, String(n)]),
     db.consulta(
@@ -459,6 +485,30 @@ async function reabrirContrato(cli, contratoId, { usuarioId } = {}) {
   await cli.query(
     `UPDATE sede_contrato SET baja = NULL, causa_baja = NULL, motivo_baja = NULL, actualizado_por = $2, actualizado_at = now()
       WHERE id = $1`, [Number(contratoId), usuarioId || null]);
+}
+
+/**
+ * SUS AUSENCIAS NO PASAN DE SU CONTRATO (23/12/2026), como al dar de baja en
+ * Madrid: la baja médica abierta de quien se va acaba con el contrato, y las
+ * vacaciones que tenía para después se quitan. Sin esto, quien vuelve meses más
+ * tarde seguiría de baja. Solo con contratos que ya han acabado (una baja
+ * programada se puede cancelar), y no si el siguiente empieza al otro día (de
+ * ETT a propia). Lo que cubre otro contrato, de aquí o de Madrid, no se toca.
+ */
+async function cerrarSituaciones(cli, id) {
+  await cli.query(
+    `UPDATE conductor_estado_hist h SET hasta = k.baja
+       FROM sede_contrato k
+      WHERE h.conductor_id = $1 AND k.conductor_id = $1 AND k.baja < ${HOY}
+        AND h.desde BETWEEN k.alta AND k.baja AND (h.hasta IS NULL OR h.hasta > k.baja)
+        AND NOT EXISTS (SELECT 1 FROM sede_contrato s WHERE s.conductor_id = $1 AND s.alta = k.baja + 1)`, [Number(id)]);
+  await cli.query(
+    `DELETE FROM conductor_estado_hist h
+      WHERE h.conductor_id = $1
+        AND EXISTS (SELECT 1 FROM sede_contrato k WHERE k.conductor_id = $1 AND k.baja < ${HOY} AND k.baja < h.desde)
+        AND NOT EXISTS (SELECT 1 FROM sede_contrato s WHERE s.conductor_id = $1 AND s.alta <= h.desde AND (s.baja IS NULL OR s.baja >= h.desde))
+        AND NOT EXISTS (SELECT 1 FROM conductor_periodo_empleo p WHERE p.conductor_id = $1 AND p.alta <= h.desde AND (p.baja IS NULL OR p.baja >= h.desde))`,
+    [Number(id)]);
 }
 
 /** Enlaza una cuenta de BOLT de la sede a una ficha. */
@@ -568,6 +618,6 @@ module.exports = {
   SEDE, hayTablas,
   lista, persona, contratos, contrato, contratoAbierto, periodosMadrid, cuentasDe, plazasDe,
   cuentasLibres, cuentaDeLaSede, choques, paraCasar, todosLosChoques, fichas,
-  crearFicha, abrirContrato, cambiarContrato, cerrarContrato, reabrirContrato, enlazar, soltar,
+  crearFicha, abrirContrato, cambiarContrato, cerrarContrato, reabrirContrato, cerrarSituaciones, enlazar, soltar,
   cuentasBolt,
 };

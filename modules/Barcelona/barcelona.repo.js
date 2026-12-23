@@ -159,12 +159,92 @@ async function pertenencias(sede, desde, hasta) {
 }
 
 /**
+ * LOS DÍAS QUE CADA CUENTA ESTÁ FUERA entre dos fechas (23/12/2026):
+ * vacaciones, bajas, permisos… Son los tramos de su ficha
+ * (conductor_estado_hist, los mismos que en Madrid), que llegan a su cuenta de
+ * BOLT por sede_conductor_bolt (db/319). Una cuenta sin ficha enlazada no tiene
+ * ninguno. La baja en la empresa no va aquí: es el final del contrato.
+ */
+async function ausenciasEntre(sede, desde, hasta) {
+  try {
+    const r = await db.consulta(
+      `SELECT b.driver_uuid AS uuid, h.estado, c.etiqueta,
+              to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta
+         FROM sede_conductor_bolt b
+         JOIN conductor_estado_hist h ON h.conductor_id = b.conductor_id
+         JOIN cat_estado_conductor c ON c.codigo = h.estado AND c.es_ausencia AND NOT c.es_fin_contrato
+        WHERE b.sede = $1 AND h.desde <= $3::date AND (h.hasta IS NULL OR h.hasta >= $2::date)
+        ORDER BY b.driver_uuid, h.desde`, [sede, desde, hasta]);
+    return r.rows;
+  } catch (e) {
+    if (faltaMigracion(e)) return [];
+    throw e;
+  }
+}
+
+/**
+ * LOS DÍAS QUE UN COCHE DE LA SEDE NO PUDO SALIR entre dos fechas (23/12/2026):
+ * en taller, siniestro, policía… según su historial en Vehículos
+ * (vehiculo_estado_hist, el mismo de Madrid).
+ *
+ * «Baja» (B) no cuenta como parado: los coches de Barcelona viven en el maestro
+ * en ese estado a propósito —así no salen en el cuadrante de Madrid— y trabajan.
+ * El que de verdad se da de baja tiene `baja_at` y deja de ser de la sede (coches).
+ */
+async function paradosEntre(sede, desde, hasta) {
+  const r = await db.consulta(
+    `SELECT v.matricula_norm AS matricula, h.estado_codigo AS estado, c.etiqueta,
+            to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta
+       FROM vehiculo v
+       JOIN vehiculo_estado_hist h ON h.vehiculo_id = v.id
+       JOIN cat_estado_vehiculo c ON c.codigo = h.estado_codigo AND NOT c.es_operativo AND c.codigo <> 'B'
+      WHERE v.sede = $1 AND v.matricula_norm IS NOT NULL
+        AND h.desde <= $3::date AND (h.hasta IS NULL OR h.hasta >= $2::date)
+      ORDER BY v.matricula_norm, h.desde DESC`, [sede, desde, hasta]);
+  return r.rows;
+}
+
+/**
+ * LAS CUENTAS CUYA FICHA YA NO TIENE CONTRATO ese día en la sede, con el último
+ * día que lo tuvo: [{ uuid, baja }]. Para avisar de la plaza que sigue a su
+ * nombre. La ficha sin ningún contrato apuntado no sale: no se sabe.
+ */
+async function sinContrato(sede, dia) {
+  try {
+    const r = await db.consulta(
+      `SELECT b.driver_uuid AS uuid, to_char(max(s.baja), 'YYYY-MM-DD') AS baja
+         FROM sede_conductor_bolt b
+         JOIN sede_contrato s ON s.conductor_id = b.conductor_id AND s.sede = b.sede AND s.alta <= $2::date
+        WHERE b.sede = $1
+        GROUP BY b.driver_uuid
+       HAVING bool_and(s.baja IS NOT NULL AND s.baja < $2::date)`, [sede, dia]);
+    return r.rows;
+  } catch (e) {
+    if (faltaMigracion(e)) return [];
+    throw e;
+  }
+}
+
+/** La ficha en Vehículos de un coche de la sede que no está de baja: { id, matricula, estado } o null. */
+async function vehiculoDe(sede, matricula) {
+  const r = await db.consulta(
+    `SELECT id, matricula_norm AS matricula, estado_operativo AS estado
+       FROM vehiculo WHERE sede = $1 AND matricula_norm = $2 AND baja_at IS NULL
+      ORDER BY id DESC LIMIT 1`, [sede, matricula]);
+  return r.rows[0] || null;
+}
+
+/**
  * EL PLANIFICADOR DE UNAS FECHAS (las dos incluidas): las asignaciones, las
  * casillas de CT de los cuadrantes, los descansos que las tocan y en qué
  * cuadrante estuvo cada coche esos días (pertenencias, con su historial desde
  * db/237). Es lo que necesita barcelona.plan.crear para decir
  * quién trabaja, quién libra y qué coge cada casilla. Lo escrito para más
  * adelante dentro del rango también viene: las comprobaciones lo necesitan.
+ *
+ * Y quién está fuera y qué coche está parado esos días (ausenciasEntre y
+ * paradosEntre, 23/12/2026): con el plan, para que todo el que pregunta quién
+ * trabaja un día —tablero, reportes, Control— cuente lo mismo.
  *
  * También lo de antes de db/236 (las plazas de CT por coche y sus periodos con
  * CT, sede_coche_ct): ya no se escribe, pero el reporte de un día viejo lo lee.
@@ -173,7 +253,7 @@ async function pertenencias(sede, desde, hasta) {
  * tabla): lo usa solo barcelona.service.planParaHoras.
  */
 async function planEntre(sede, desde, hasta, { casillas = true } = {}) {
-  const [a, c, d, k, m] = await Promise.all([
+  const [a, c, d, k, m, ausencias, parados] = await Promise.all([
     db.consulta(
       `SELECT ${COLS_ASIG}, rol, dias
          FROM sede_asignacion
@@ -195,6 +275,7 @@ async function planEntre(sede, desde, hasta, { casillas = true } = {}) {
           ORDER BY cuadrante_id, desde, id`, [sede, desde, hasta])
       : { rows: [] },
     pertenencias(sede, desde, hasta).then(rows => ({ rows })),
+    ausenciasEntre(sede, desde, hasta), paradosEntre(sede, desde, hasta),
   ]);
   const numeros = x => (x || []).map(Number);
   return {
@@ -203,6 +284,7 @@ async function planEntre(sede, desde, hasta, { casillas = true } = {}) {
     descansos: d.rows.map(x => ({ ...x, turno: x.turno || null, dias: numeros(x.dias) })),
     casillas: k.rows.map(x => ({ ...x, uuid: x.uuid || null })),
     cochesCuadrante: m.rows,
+    ausencias, parados,
   };
 }
 
@@ -704,6 +786,7 @@ async function guardarConfigVisibilidad(sede, valor) {
 module.exports = {
   faltaMigracion, queFalta, conductores, coches,
   asignacionesEntre, planEntre, estructura, cuentasDeFicha, fichasDeCuentas,
+  sinContrato, vehiculoDe,
   asignar, ponerDescanso, agregarCasilla, personaCasilla, quitarCasilla,
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, bajaCuadrante, cocheEnCuadrante,
   apuntesEntre, situaciones, dineroEntre, dineroPorDia, rechazosEntre, leerConfigVisibilidad, guardarConfigVisibilidad,

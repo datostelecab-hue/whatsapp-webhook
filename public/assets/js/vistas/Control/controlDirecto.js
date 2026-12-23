@@ -476,6 +476,10 @@
           (f.cocheCambiado
             ? '<span class="shrink-0 text-[10px] font-bold text-amber-500" title="No es el coche del plan (' +
               esc(plan) + ')">&ne;</span>' : '') +
+          // Su coche está parado (Barcelona, 23/12/2026): se le llama para darle otro.
+          (f.cocheParado
+            ? '<span class="shrink-0 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/15 text-amber-500" ' +
+              'title="Su coche no puede salir: hay que darle otro en el planificador">' + esc(f.cocheParado) + '</span>' : '') +
         '</span>' +
         '<span>' + chip(e.etq, e.tono) + '</span>' +
         '<span class="dopc text-right text-xs text-telecab-muted tabular-nums" ' +

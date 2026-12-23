@@ -9,13 +9,17 @@
 // corregir, retirar) y, en la lista, «Subir documentos» para muchos de una vez:
 // cada fichero dice en su nombre el DNI o NIE de su dueño y qué es.
 //
+// Su situación (23/12/2026): vacaciones, bajas, permisos… con el mismo componente
+// que la ficha de Madrid (SituacionConductor). La de hoy sale en la lista y en la
+// ficha; el historial entero, en su bloque, con corregir y borrar.
+//
 // Como las de Madrid (02/12/2026): qué le falta a cada ficha (la regla de
 // Madrid, con su tarjeta y su filtro), la foto, las fechas del carné en «Datos
 // personales», la ficha de alta en PDF, «Pasar a propia», el historial de
 // cambios y un Excel de la lista con los datos personales.
 
 (function () {
-  const { rol: ROL } = Casa.datos();
+  const { rol: ROL, catalogos: CAT } = Casa.datos();
   const RRHH = ROL !== 'trafico';
   const { esc, etiqueta } = Listado.fmt;
   const BASE = '/barcelona/plantilla';
@@ -28,12 +32,16 @@
   const SITUACION = {
     alta: { texto: 'De alta', tono: 'green' },
     por_empezar: { texto: 'Por empezar', tono: 'gold' },
-    baja: { texto: 'De baja', tono: 'muted' },
+    // «En la empresa»: que no se confunda con la baja médica, que ahora sale en la misma columna.
+    baja: { texto: 'Baja en la empresa', tono: 'muted' },
     sin_contrato: { texto: 'Sin contrato', tono: 'warn' },
   };
   const sit = f => SITUACION[f.situacion] || { texto: f.situacion, tono: 'muted' };
   const contrato = f => (!f.tipo ? '' : f.tipo === 'ett' ? `ETT ${f.ett_nombre || ''}`.trim() : 'Propia');
   const activa = f => f.situacion === 'alta' || f.situacion === 'por_empezar';
+  // Fuera hoy (vacaciones, baja médica…), con el contrato vivo: a quien ya no está no se le cuenta.
+  const fuera = f => activa(f) && !!f.ausencia;
+  const hastaCuando = x => (x ? `hasta el ${dmy(x)}` : 'sin fecha de vuelta');
   const plaza = f => (!f.plaza_clase ? ''
     : f.plaza_clase === 'fijo' ? `${f.plaza_matricula} · ${f.plaza_turno}` : `CT ${f.plaza_turno} · ${f.plaza_cuadrante || ''}`);
   const BOLT_ESTADO = { active: 'Activa', blocked: 'Bloqueada', suspended: 'Suspendida', deactivated: 'Desactivada', inactive: 'Inactiva' };
@@ -42,6 +50,29 @@
   async function api(url, metodo, datos, aviso) {
     return Api.pedir(url, { metodo, datos, aviso: aviso || 'No se ha podido hacer', bloquea: true });
   }
+
+  // LA SITUACIÓN: los diálogos de la ficha de Madrid, con lo de Barcelona. Sin
+  // preguntar los días que libra en vacaciones ni decir lo que da cada permiso:
+  // eso sale del convenio de Madrid, y Barcelona tiene otro.
+  const AUSENCIAS = ((CAT || {}).situaciones || []).filter(x => x.es_ausencia && !x.es_fin_contrato);
+  const SIT = SituacionConductor.crear({
+    base: BASE, catalogo: CAT, vacaciones: (CAT || {}).vacaciones,
+    enviar: (url, metodo, cuerpo) => Api.pedir(url, { metodo, datos: cuerpo, bloquea: true }),
+    hacer: async fn => {
+      const id = LST.abierto;
+      try {
+        if (!await fn()) return;   // se canceló a mitad
+        Dialogo.hecho('Guardado');
+        await LST.recargar();
+        if (id) await LST.abrir(id, { historial: false });
+      } catch (e) { Dialogo.aviso({ titulo: 'No se ha guardado', texto: e.message, tono: 'error' }); }
+    },
+    // «Baja en la empresa» no es una situación: es el final del contrato, y pide su causa.
+    alDarDeBaja: (d, desde, motivo) => baja(d, LST, { fecha: desde, motivo }),
+    notaSituacion: 'Una ausencia NO le quita su plaza: el coche sigue siendo suyo y, mientras esté fuera, su turno sale en hueco en el planificador.'
+      + (RRHH ? ' «Baja en la empresa» cierra su contrato y pide la causa.' : ''),
+    notaPermiso: 'Lo que da cada permiso es lo de su convenio: el ERP no lo comprueba en Barcelona.',
+  });
 
   const LST = Listado.montar({
     raiz: '#modulo',
@@ -69,7 +100,10 @@
         { valor: alta.filter(f => f.tipo === 'propia').length, etiqueta: 'plantilla propia', filtro: { id: 'contrato', valor: 'propia' } },
         { valor: alta.filter(f => f.tipo === 'ett').length, etiqueta: `por ETT (${ETT})`, filtro: { id: 'contrato', valor: 'ett' } },
         { valor: filas.filter(f => f.situacion === 'por_empezar').length, etiqueta: 'por empezar', filtro: { id: 'situacion', valor: 'por_empezar' } },
-        { valor: filas.filter(f => f.situacion === 'baja').length, etiqueta: 'de baja', filtro: { id: 'situacion', valor: 'baja' } },
+        ...[['vacaciones', 'de vacaciones'], ['baja_medica', 'de baja médica']].map(([codigo, texto]) =>
+          ({ valor: filas.filter(f => fuera(f) && f.ausencia === codigo).length, etiqueta: texto, filtro: { id: 'situacion', valor: `aus:${codigo}` } }))
+          .filter(x => x.valor),
+        { valor: filas.filter(f => f.situacion === 'baja').length, etiqueta: 'baja en la empresa', filtro: { id: 'situacion', valor: 'baja' } },
         { valor: porConfirmar, etiqueta: 'con fechas por confirmar', tono: porConfirmar ? 'warn' : undefined, filtro: { id: 'fechas', valor: 'bolt' } },
         ...(sinBolt ? [{ valor: sinBolt, etiqueta: 'de alta sin cuenta de BOLT', tono: 'warn', filtro: { id: 'bolt', valor: 'sin' } }] : []),
         ...(conHuecos ? [{ valor: conHuecos, etiqueta: 'fichas con huecos', tono: 'warn', filtro: { id: 'ficha', valor: 'incompleta' } }] : []),
@@ -85,8 +119,11 @@
     filtros: [
       { id: 'situacion', etiqueta: 'Situación', textoTodos: 'Cualquier situación',
         opciones: () => [{ valor: 'activos', texto: 'De alta o por empezar' },
-          ...Object.entries(SITUACION).map(([valor, s]) => ({ valor, texto: s.texto }))],
-        pasa: (f, v) => (v === 'activos' ? activa(f) : f.situacion === v) },
+          ...Object.entries(SITUACION).map(([valor, s]) => ({ valor, texto: s.texto })),
+          { valor: 'fuera', texto: 'Fuera hoy (cualquier ausencia)' },
+          ...AUSENCIAS.map(x => ({ valor: `aus:${x.codigo}`, texto: `Hoy: ${x.etiqueta}` }))],
+        pasa: (f, v) => (v === 'activos' ? activa(f) : v === 'fuera' ? fuera(f)
+          : v.startsWith('aus:') ? fuera(f) && f.ausencia === v.slice(4) : f.situacion === v) },
       { id: 'contrato', etiqueta: 'Contrato', textoTodos: 'Cualquier contrato',
         opciones: () => [{ valor: 'propia', texto: 'Plantilla propia' }, { valor: 'ett', texto: 'ETT' }],
         pasa: (f, v) => f.tipo === v },
@@ -118,8 +155,14 @@
           + (f.sede_ficha && f.sede_ficha !== 'barcelona' ? ` ${etiqueta('Ficha de Madrid', 'muted')}` : '') },
       { titulo: 'Teléfono', campo: 'telefono', clase: 'whitespace-nowrap tabular-nums text-xs' },
       { titulo: 'Contrato', valor: f => contrato(f), pinta: (v, f) => (f.tipo === 'ett' ? etiqueta(v, 'gold') : esc(v)) },
-      { titulo: 'Situación', valor: f => sit(f).texto,
-        pinta: (v, f) => etiqueta(v, sit(f).tono) + (f.baja_programada ? ` ${etiqueta(`Baja el ${dmy(f.baja)}`, 'warn')}` : '') },
+      { titulo: 'Situación', valor: f => (fuera(f) ? f.ausencia_etiqueta : sit(f).texto),
+        pinta: (v, f) => (fuera(f)
+          ? `${etiqueta(v, SituacionConductor.tono(f.ausencia))}<span class="block text-[11px] text-telecab-muted whitespace-nowrap">${esc(hastaCuando(f.ausencia_hasta))}</span>`
+          : etiqueta(v, sit(f).tono))
+          + (f.baja_programada ? ` ${etiqueta(`Baja el ${dmy(f.baja)}`, 'warn')}` : '')
+          + (activa(f) && f.proxima_desde ? `<span class="block text-[11px] text-telecab-muted">${esc(f.proxima_etiqueta)} desde el ${esc(dmy(f.proxima_desde))}</span>` : '') },
+      { titulo: 'Fuera desde', soloExcel: true, valor: f => (fuera(f) ? dmy(f.ausencia_desde) : '') },
+      { titulo: 'Fuera hasta', soloExcel: true, valor: f => (fuera(f) ? dmy(f.ausencia_hasta) || 'Sin fecha de vuelta' : '') },
       { titulo: 'Alta', campo: 'alta', clase: 'whitespace-nowrap tabular-nums',
         pinta: (v, f) => esc(dmy(v)) + (f.fechas_de_bolt ? `<span class="block text-[11px] text-telecab-warn" title="Salió de BOLT y del planificador: por confirmar">por confirmar</span>` : '') },
       { titulo: 'Baja', campo: 'baja', clase: 'whitespace-nowrap tabular-nums',
@@ -163,6 +206,7 @@
           nombre: d.nombre_completo, puede: !!d.puede.datos, alGuardar: id => { d.foto_id = id; } });
       },
       acciones: [
+        { texto: 'Situación', icono: 'fa-user-clock', principal: true, visible: d => d.puede.situacion && AUSENCIAS.length > 0, onClick: d => SIT.cambiar(d) },
         { texto: 'Dar de baja', icono: 'fa-user-minus', visible: d => d.puede.rrhh && !!d.contrato && (d.situacion === 'alta' || d.situacion === 'por_empezar') && !d.baja_programada,
           onClick: (d, l) => baja(d, l) },
         { texto: 'Cancelar la baja', icono: 'fa-rotate-left', visible: d => d.puede.rrhh && d.baja_programada, onClick: (d, l) => cancelarBaja(d, l) },
@@ -184,6 +228,9 @@
         { titulo: 'Su contrato en Barcelona', icono: 'fa-file-signature', campos: [
           { etiqueta: 'Situación', html: true, valor: d => etiqueta(sit(d).texto, sit(d).tono)
             + (d.baja_programada ? ` ${etiqueta(`Baja programada el ${dmy(d.contrato.baja)}`, 'warn')}` : '') },
+          { etiqueta: 'Hoy', html: true, visible: d => fuera(d),
+            valor: d => `${etiqueta(d.ausencia.etiqueta, SituacionConductor.tono(d.ausencia.estado))} <span class="text-telecab-muted">desde el ${esc(dmy(d.ausencia.desde))}, ${esc(hastaCuando(d.ausencia.hasta))}</span>`,
+            ayuda: 'Mientras esté fuera conserva su plaza, y su turno sale en hueco en el planificador.' },
           { etiqueta: 'Contrato', visible: d => !!d.contrato, valor: d => contrato(d.contrato) },
           { etiqueta: 'Alta', visible: d => !!d.contrato, html: true,
             valor: d => esc(dmy(d.contrato.alta)) + (d.contrato.fechas_de_bolt ? ` ${etiqueta('Por confirmar', 'warn')}` : ''),
@@ -197,6 +244,8 @@
           { etiqueta: 'Por qué «por confirmar»', visible: d => !!(d.contrato && d.contrato.fechas_de_bolt), ancho: 'sm:col-span-2',
             valor: () => 'Estas fechas las sacó el ERP de BOLT y del planificador al crear las fichas, no de un contrato. Corrígelas o confírmalas en «Sus contratos», o sube el Excel de altas.' },
         ] },
+        // Sus vacaciones, bajas y permisos: el bloque de la ficha de Madrid.
+        SIT.bloque({ puedeAnadir: d => d.puede.situacion, puedeTocar: d => !d.alta_en_madrid }),
         // Qué le falta: la regla de Madrid y lo que pide su ficha de alta.
         { titulo: 'Qué le falta', icono: 'fa-list-check',
           visible: d => activa(d) || (d.faltan || []).length > 0, pinta: (d, hueco) => pintarHuecos(d, hueco) },
@@ -360,12 +409,13 @@
     }
   }
 
-  async function baja(d, lst) {
+  /** `ya`: lo que se escribió en «Situación» si se llegó por ahí (el día y el motivo). */
+  async function baja(d, lst, ya = {}) {
     const v = await Dialogo.formulario(`Dar de baja a ${d.nombre_completo}`, [
-      { id: 'fecha', etiqueta: 'Último día de contrato', tipo: 'fecha', obligatorio: true, valor: dmy(HOY),
+      { id: 'fecha', etiqueta: 'Último día de contrato', tipo: 'fecha', obligatorio: true, valor: dmy(ya.fecha || HOY),
         ayuda: 'Con una fecha futura queda programada: sigue de alta hasta ese día.' },
       { id: 'causa', etiqueta: 'Causa', tipo: 'lista', obligatorio: true, opciones: OPCIONES_CAUSA() },
-      { id: 'motivo', etiqueta: 'Motivo (opcional)', tipo: 'texto-largo', max: 255 },
+      { id: 'motivo', etiqueta: 'Motivo (opcional)', tipo: 'texto-largo', max: 255, valor: ya.motivo || '' },
     ], { textoBoton: 'Dar de baja', nota: 'Su plaza en el planificador no se toca: se quita allí.' });
     if (!v) return;
     const r = await api(`${BASE}/api/conductor/${d.id}/baja`, 'POST', v, 'No se ha podido dar de baja');

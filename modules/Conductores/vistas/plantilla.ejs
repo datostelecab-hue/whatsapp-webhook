@@ -1,4 +1,5 @@
 <div id="modulo"></div>
 
 <script type="application/json" id="datos-servidor"><%- json({ catalogos: catalogos || {}, jornadas: typeof jornadas !== 'undefined' ? jornadas : [], rol: (typeof rol === 'undefined' || rol == null) ? '' : String(rol), permisos: typeof permisos !== 'undefined' ? permisos : [], vacaciones: typeof vacaciones !== 'undefined' && vacaciones ? vacaciones : { puede: false, quien: null } }) %></script>
+<script src="<%= est('/assets/js/situacionConductor.js') %>"></script>
 <script src="<%= est('/assets/js/vistas/Conductores/plantilla.js') %>"></script>

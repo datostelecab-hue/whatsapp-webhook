@@ -35,6 +35,16 @@
 //     de db/236), coge la primera y la otra queda en hueco: una persona no lleva
 //     dos coches a la vez.
 //
+//   · QUIEN ESTÁ FUERA NO TRABAJA (23/12/2026): de vacaciones, de baja o de
+//     permiso, según el historial de su ficha (conductor_estado_hist, el mismo
+//     que en Madrid). Conserva su plaza, pero esos días su turno no lo lleva
+//     nadie: es un HUECO, con su porqué. Con el CT igual: la casilla de quien está
+//     fuera no coge nada. La casilla de CT no cubre vacaciones ni bajas: solo las
+//     plazas que libran.
+//   · EL COCHE PARADO (en taller, siniestro, policía… en Vehículos) no sale: sus
+//     dos turnos quedan 'parado'. Sus conductores SÍ trabajan esos días: les
+//     falta un coche, y `avisosDelDia` lo dice para que se les cambie.
+//
 // LO DE ANTES DE db/236 sigue contando para los días de antes (cerrar y no
 // borrar: el reporte de un día viejo tiene que seguir cuadrando). El descanso
 // COMÚN del coche (turno NULL, el bloque) vale para los dos fijos si no hay uno
@@ -106,10 +116,14 @@ const porTurnoYMatricula = (a, b) => TURNOS.indexOf(a.turno) - TURNOS.indexOf(b.
  *                    cambio de `desde` (sede_coche.actualizado_at).
  *   cts              [{ matricula, desde, hasta }] los periodos con CT por coche
  *                    de antes de db/236 (sede_coche_ct, histórico)
+ *   ausencias        [{ uuid, estado, etiqueta, desde, hasta }] los días que cada
+ *                    cuenta está fuera (conductor_estado_hist, por su ficha)
+ *   parados          [{ matricula, estado, etiqueta, desde, hasta }] los días que
+ *                    un coche no puede salir (vehiculo_estado_hist)
  *
  * Devuelve las funciones con las que se pregunta, todas de un día concreto.
  */
-function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadrante = [], cts = [] } = {}) {
+function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadrante = [], cts = [], ausencias = [], parados = [] } = {}) {
   const porMat = (lista, limpiar) => {
     const m = new Map();
     (lista || []).forEach(x => {
@@ -126,6 +140,17 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
     id: String(c.id), cuadranteId: String(c.cuadranteId), jornada: c.jornada, uuid: c.uuid || null,
     desde: c.desde, hasta: c.hasta || null,
   }));
+  const ausDe = new Map();
+  (ausencias || []).forEach(x => {
+    if (!x || !x.uuid) return;
+    if (!ausDe.has(x.uuid)) ausDe.set(x.uuid, []);
+    ausDe.get(x.uuid).push({ estado: x.estado, etiqueta: x.etiqueta || x.estado, desde: x.desde, hasta: x.hasta || null });
+  });
+  const parDe = porMat(parados, x => ({ estado: x.estado, etiqueta: x.etiqueta || x.estado, desde: x.desde, hasta: x.hasta || null }));
+  /** Por qué está fuera esa persona ese día ({ estado, etiqueta, desde, hasta }), o null si no lo está. */
+  const ausenciaDe = (uuid, dia) => (ausDe.get(uuid) || []).find(x => vigente(x, dia)) || null;
+  /** Por qué no puede salir ese coche ese día ({ estado, etiqueta, desde, hasta }), o null si puede. */
+  const paradoDe = (matricula, dia) => (parDe.get(matricula) || []).find(x => vigente(x, dia)) || null;
   const ctDe = porMat(cts, x => ({ desde: x.desde, hasta: x.hasta || null }));
   const descDe = porMat(descansos, x => ({ turno: x.turno || null, dias: limpiarDias(x.dias), desde: x.desde, hasta: x.hasta || null }));
   // EN QUÉ CUADRANTE ESTABA CADA COCHE CADA DÍA (db/237). Lo que coge una
@@ -176,9 +201,9 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
   /** El periodo con CT POR COCHE que cubre ese día, o null. Desde db/236 ya no hay. */
   const periodoCT = (matricula, dia) => (ctDe.get(matricula) || []).find(p => vigente(p, dia)) || null;
 
-  /** ¿Trabaja ese día? El fijo, si no libra; un CT por coche de antes, si el coche tenía CT y es uno de sus días. */
+  /** ¿Trabaja ese día? El fijo, si no libra; un CT por coche de antes, si el coche tenía CT y es uno de sus días. Nadie, si está fuera. */
   const trabaja = (a, dia) => {
-    if (!a || !vigente(a, dia)) return false;
+    if (!a || !vigente(a, dia) || ausenciaDe(a.uuid, dia)) return false;
     if (a.rol === 'ct') return !!periodoCT(a.matricula, dia) && (a.dias || []).includes(isodow(dia));
     return !libra(a, dia);
   };
@@ -273,12 +298,13 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
 
   /**
    * EL CT DE UNA CASILLA COMO UNA ASIGNACIÓN DE ESE DÍA: la matrícula y el
-   * turno que coge, con su persona. null si está vacía o ese día libra. Una
+   * turno que coge, con su persona. null si está vacía, si ese día libra o si su
+   * persona está fuera (vacaciones, baja). Una
    * todoturno puede ir de día un día y de noche otro: por eso el turno es el de
    * la plaza que coge, no el de la casilla.
    */
   const ctDeLaCasilla = (c, dia) => {
-    if (!c.uuid) return null;
+    if (!c.uuid || ausenciaDe(c.uuid, dia)) return null;
     const p = cubreEl(c, dia);
     return p ? {
       id: `casilla:${c.id}`, casillaId: c.id, cuadranteId: c.cuadranteId, jornada: c.jornada,
@@ -322,8 +348,10 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
    *   'cubre-ct'  libra su fijo y lo coge la casilla de CT del cuadrante
    *   'hueco'     tiene que salir y nadie lo lleva (sin fijo, o la casilla vacía)
    *   'libra'     libra su fijo y no hay casilla que lo coja: el coche no sale
+   *   'parado'    el coche no puede salir (en taller, siniestro…), le toque a quien le toque
    */
   const estadoDelTurno = (matricula, turno, dia) => {
+    if (paradoDe(matricula, dia)) return 'parado';
     if (turnoDelCoche(matricula, turno, dia) === 'libra') return 'libra';
     const q = quienCubre(matricula, turno, dia);
     if (!q) return 'hueco';
@@ -344,14 +372,24 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
   /** Las asignaciones vigentes ese día, trabajen o no (para pintar las plazas de los fijos). */
   const vigentesEn = dia => asigs.filter(a => vigente(a, dia));
 
+  /** Las casillas cuya persona está fuera ese día, en la plaza que cogerían (y se queda sin nadie). */
+  const ctsFuera = dia => cas.filter(c => c.uuid && ausenciaDe(c.uuid, dia)).map(c => {
+    const p = cubreEl(c, dia);
+    return p ? {
+      id: `casilla:${c.id}`, casillaId: c.id, cuadranteId: c.cuadranteId, jornada: c.jornada,
+      uuid: c.uuid, rol: 'ct', matricula: p.matricula, turno: p.turno, dias: null, desde: c.desde, hasta: c.hasta,
+    } : null;
+  }).filter(Boolean);
+
   /**
-   * LAS PLAZAS DEL REPORTE DE ESE DÍA: los fijos vigentes (trabajen o libren:
-   * el que libra sale «Libra») y los CT que trabajan, en la plaza que cogen. El
-   * CT que ese día no coge nada no tiene nada que contar.
+   * LAS PLAZAS DEL REPORTE DE ESE DÍA: los fijos vigentes (trabajen, libren o
+   * estén fuera: el que libra sale «Libra» y el que está de vacaciones,
+   * «Vacaciones») y los CT, en la plaza que cogen (o cogerían, si están fuera).
+   * El CT que ese día no coge nada no tiene nada que contar.
    */
   const plazasDelDia = dia => [
     ...asigs.filter(a => vigente(a, dia) && (a.rol !== 'ct' || trabaja(a, dia))),
-    ...ctsDelDia(dia),
+    ...ctsDelDia(dia), ...ctsFuera(dia),
   ];
 
   /** Las casillas que valen ese día (de todos los cuadrantes). */
@@ -384,8 +422,36 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
     return null;
   };
 
+  /**
+   * A QUIÉN HAY QUE CAMBIAR ESE DÍA (23/12/2026). Camilo: «que se vea en el
+   * planificador de Barcelona la situación del coche y que avise si hay que
+   * cambiar conductores». Dos motivos:
+   *   'coche'    su coche está parado y ese día le toca trabajar en él: necesita otro
+   *   'persona'  está fuera un día que le tocaba y nadie lo lleva: hace falta un relevo
+   * [{ motivo, uuid, matricula, turno, rol, cuadranteId?, jornada?, por: { estado, etiqueta, desde, hasta } }]
+   * Si las dos cosas pasan a la vez no hay aviso: no hay nadie a quien mover ni
+   * coche que llevar.
+   */
+  const avisosDelDia = dia => {
+    const out = [];
+    planDelDia(dia).forEach(a => {
+      const por = paradoDe(a.matricula, dia);
+      if (por) out.push({ motivo: 'coche', uuid: a.uuid, matricula: a.matricula, turno: a.turno, rol: a.rol, ...(a.casillaId ? { cuadranteId: a.cuadranteId, jornada: a.jornada } : {}), por });
+    });
+    asigs.filter(a => a.rol === 'fijo' && vigente(a, dia) && !libra(a, dia)).forEach(a => {
+      const por = ausenciaDe(a.uuid, dia);
+      if (por && !paradoDe(a.matricula, dia)) out.push({ motivo: 'persona', uuid: a.uuid, matricula: a.matricula, turno: a.turno, rol: 'fijo', por });
+    });
+    ctsFuera(dia).filter(a => !paradoDe(a.matricula, dia)).forEach(a => out.push({
+      motivo: 'persona', uuid: a.uuid, matricula: a.matricula, turno: a.turno, rol: 'ct',
+      cuadranteId: a.cuadranteId, jornada: a.jornada, por: ausenciaDe(a.uuid, dia),
+    }));
+    return out.sort((a, b) => (a.motivo === 'coche' ? 0 : 1) - (b.motivo === 'coche' ? 0 : 1) || porTurnoYMatricula(a, b));
+  };
+
   return {
     asignaciones: asigs, casillas: cas,
+    ausenciaDe, paradoDe, avisosDelDia,
     descansoDe, libraLaPlaza, libra, trabaja, periodoCT,
     cuadranteDe, casillasEn, casillaDelTurno, cubreEl, cubreSemana, libraCasilla, repetidasSemana, doblesSemana, ctDeLaCasilla,
     turnoDelCoche, quienCubre, estadoDelTurno, planDelDia, vigentesEn, plazasDelDia, casillasVigentes, plazasRepetidas,
@@ -419,6 +485,9 @@ function crear({ asignaciones = [], casillas = [], descansos = [], cochesCuadran
  * Devuelve [{ matricula, turno, rol, dias: [ISODOW], desde, cuadranteId?, jornada? }]
  * con cada cosa suya con la que choca (rol 'ct' con `cuadranteId` y `jornada`
  * si es su casilla; `desde`, el primer día en que choca), o [].
+ *
+ * Sin mirar las ausencias: estar de vacaciones estas semanas no deja ponerle dos
+ * coches para cuando vuelva.
  */
 function choques(datos, nueva, apartar = () => false, tope = null) {
   const NUEVA = '__nueva__';
@@ -427,7 +496,7 @@ function choques(datos, nueva, apartar = () => false, tope = null) {
   const otrasCasillas = (datos.casillas || []).filter(c => c && c.uuid === nueva.uuid && !apartar(c));
   const propia = { ...nueva, id: NUEVA, hasta: nueva.hasta || null };
   const reglas = crear({
-    ...datos,
+    ...datos, ausencias: [],
     asignaciones: esCasilla ? otras : [...otras, { ...propia, rol: 'fijo' }],
     casillas: esCasilla ? [...otrasCasillas, propia] : otrasCasillas,
   });

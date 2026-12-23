@@ -450,7 +450,7 @@ test('cuadrante_del_dia en Barcelona: su planificador, en la misma forma; el CT 
   const quien = quienCon(await h.fabrica.usuario(), ['/planificador']);
   const r = await ejecutar('cuadrante_del_dia', { dia: L, sede: 'barcelona' }, quien);
   assert.equal(r.sede, 'barcelona');
-  assert.match(r.aviso, /no lleva ausencias/);
+  assert.match(r.aviso, /horario de cada turno no es fijo/);
   const [dia, noche] = r.turnos;
   assert.equal(dia.horario, undefined, 'en Barcelona el horario no es fijo');
   const de = (t, mat) => t.coches.find(c => c.matricula === mat);
@@ -482,7 +482,7 @@ test('turnos_de_persona en Barcelona: la ficha va a su planificador por sus cuen
   assert.deepEqual(fede.dias.map(x => x.estado), ['libra', 'trabaja', 'trabaja', 'trabaja', 'trabaja', 'trabaja', 'trabaja']);
   assert.deepEqual(fede.dias[1].turnos, [{ turno: 'dia', matricula: 'TUB1PRB', plaza: 'Fijo', cuadrante: 71,
     zona: 'Hospitalet Prueba Turnos', sede: 'barcelona' }], 'sin horario: allí no es fijo');
-  assert.ok(fede.avisos.some(a => /Barcelona el planificador no lleva ausencias/.test(a)));
+  assert.equal(fede.avisos, undefined, 'sus ausencias salen en su día: no hace falta avisar de nada');
 
   const hugo = await semana(ids.hugo);
   assert.equal(hugo.conductor.sede, 'madrid', 'su ficha sigue siendo de Madrid…');

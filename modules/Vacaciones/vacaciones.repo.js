@@ -8,6 +8,8 @@
 const db = require('../../services/db');
 // La ficha de pruebas (db/281): no cuenta como un alta.
 const pruebas = require('../../services/repo/fichaDePruebas');
+// Lo que se le puso con un contrato de Barcelona no toca su saldo de Madrid (23/12/2026).
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 // 'asuntos_propios' (db/225): su banco va aparte del saldo de vacaciones.
 // 'baja_medica' (06/11/2026): sus días generan vacaciones, como uno trabajado
@@ -89,6 +91,7 @@ const colLibra = con => (con ? 'h.libra_dias,' : 'NULL::smallint[] AS libra_dias
 
 async function tramos(ids, desde) {
   if (!ids.length) return [];
+  const soloMadrid = await sedeFicha.sinLaOtraSede('h');
   const r = await conLibra(con =>
     `SELECT h.id::text AS fila, h.conductor_id::text AS id, h.estado, ${colLibra(con)}
             to_char(h.desde, 'YYYY-MM-DD') AS desde, to_char(h.hasta, 'YYYY-MM-DD') AS hasta,
@@ -102,7 +105,7 @@ async function tramos(ids, desde) {
        LEFT JOIN ticket t ON t.id = h.ticket_id
       WHERE h.conductor_id = ANY($1::bigint[])
         AND h.estado = ANY($2::text[])
-        AND (h.hasta IS NULL OR h.hasta >= $3::date)
+        AND (h.hasta IS NULL OR h.hasta >= $3::date)${soloMadrid}
       ORDER BY h.conductor_id, h.desde`, [ids, ESTADOS, desde]);
   return r.rows;
 }
@@ -294,7 +297,11 @@ async function solapesMantenidos(ids, desde) {
   } catch (e) { if (sinTablaSolape(e)) return []; throw e; }
 }
 
-/** Los solapes (todos, o los de una persona), con la baja que los causó. */
+/**
+ * Los solapes (todos, o los de una persona), con la baja que los causó. Todos,
+ * los de MADRID: deciden si esos días vuelven al saldo, y Barcelona (con otro
+ * convenio) no lleva saldo aquí.
+ */
 async function solapes({ conductorId = null } = {}) {
   try {
     const r = await db.consulta(
@@ -312,7 +319,7 @@ async function solapes({ conductorId = null } = {}) {
          LEFT JOIN conductor_estado_hist b ON b.id = s.baja_id
          LEFT JOIN ticket t ON t.id = s.ticket_id
          LEFT JOIN usuario u ON u.id = s.resuelta_por
-        WHERE ($1::bigint IS NULL OR s.conductor_id = $1::bigint)
+        WHERE ($1::bigint IS NULL OR s.conductor_id = $1::bigint)${conductorId ? '' : await sedeFicha.situacionDeMadrid('s', 'c')}
         ORDER BY (s.estado = 'pendiente') DESC, s.desde DESC`, [conductorId]);
     return r.rows;
   } catch (e) { if (sinTablaSolape(e)) return []; throw e; }

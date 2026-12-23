@@ -142,12 +142,13 @@ function estadoDeLaV2(porUuid) {
 /**
  * Las reglas del plan (barcelona.plan.crear) de lo que da el servicio: las
  * asignaciones, los descansos, las casillas de CT y en qué cuadrante está cada
- * coche (y lo de antes de db/236: los periodos con CT por coche). Sin
+ * coche (y lo de antes de db/236: los periodos con CT por coche), quién está
+ * fuera y qué coche está parado cada día (23/12/2026). Sin
  * descansos ni casillas (antes de db/234) todos son fijos que no libran: lo de
  * antes.
  */
-const reglasDe = ({ asignaciones, cts, descansos, casillas, cochesCuadrante } = {}) =>
-  P.crear({ asignaciones, cts, descansos, casillas, cochesCuadrante });
+const reglasDe = ({ asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados } = {}) =>
+  P.crear({ asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados });
 
 /**
  * El plan para el reparto: (uuid, fecha) → Set de turnos que TRABAJA ese día.
@@ -265,13 +266,18 @@ function totalRechazos(porTurno, desde, hasta, campo) {
  *                 salió. De más antigua a más nueva; el día antes que la noche.
  *                 El fijo que libra ese día sale con estado «libra» (no es «No
  *                 salió»); el CT, solo los días que coge una plaza, en ella.
+ *                 Quien está de vacaciones, de baja o de permiso, «ausente», con
+ *                 `motivo` (la etiqueta) y `ausencia` (el código). Quien no salió
+ *                 porque su coche estaba en taller o parado, «sin_coche»:
+ *                 tampoco es un «No salió».
  *   sinPlan       quien trabajó un día sin trabajar en ninguna plaza ese día:
- *                 sin plaza, o en su día de libranza (`libraba`, con la matrícula).
+ *                 sin plaza, en su día de libranza (`libraba`, con la matrícula) o
+ *                 estando fuera (`estabaFuera`, la etiqueta: «Vacaciones», «Baja médica»…).
  *   porConductor  el resumen de cada uno en el periodo.
  */
-function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, conductores, coches, rechazos, ahoraMs = Date.now() }) {
+function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados, conductores, coches, rechazos, ahoraMs = Date.now() }) {
   const fechas = fechasEntre(desde, hasta);
-  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante });
+  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados });
   const planDe = planDesde(reglas);
   const { porPersona } = R.repartir((ivs || []).map(x => ({ ...x, persona: x.uuid })), planDe);
   const noCogio = rechazosPorTurno(rechazos, planDe);
@@ -298,6 +304,20 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
       .sort((a, b) => a.matricula.localeCompare(b.matricula) || (a.rol === 'ct') - (b.rol === 'ct'))
       .forEach(a => {
         const v = ventana(fecha, turno);
+        const ausencia = reglas.ausenciaDe(a.uuid, fecha);
+        if (ausencia) {
+          // ESTÁ FUERA (vacaciones, baja, permiso): no le tocaba. Si aun así
+          // trabajó, sus horas van en «Sin plaza», y se dice.
+          const hizo = (horasDe(a.uuid, fecha, 'dia') || { seg: 0 }).seg + (horasDe(a.uuid, fecha, 'noche') || { seg: 0 }).seg;
+          filas.push({
+            fecha, turno, rol: a.rol, matricula: a.matricula, uuid: a.uuid, nombre: nombreDe(a.uuid), telefono: telDe(a.uuid),
+            horas: 0, viaje: 0, espera: 0, fuera: 0, estado: 'ausente', ausencia: ausencia.estado, motivo: ausencia.etiqueta,
+            coches: cochesEn(a.uuid, v), banda: null,
+            obs: hizo > 0 ? `Estaba fuera, pero trabajó ${String(h1(hizo)).replace('.', ',')} h (van en «Sin plaza»)` : '',
+            utilizacion: null, segEfectivo: 0, segViaje: 0, aDedo: 0, sinContestar: 0,
+          });
+          return;
+        }
         if (reglas.libra(a, fecha)) {
           // EL DÍA QUE LIBRA. Sin horas en esta plaza: ese día no tenía turno en
           // ella. Si trabajó, se dice dónde fueron sus horas, con la misma
@@ -326,12 +346,17 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
         if (ahoraMs < v[0]) estado = 'pendiente';
         else if (seg > 0) estado = ahoraMs < v[1] ? 'en_curso' : 'salio';
         else estado = ahoraMs < v[1] ? 'todavia' : 'no_salio';
+        // SU COCHE NO PODÍA SALIR (en taller, siniestro…). Si no hizo nada, no es
+        // un «No salió» suyo: no tenía coche. Si trabajó, sería en otro.
+        const parado = reglas.paradoDe(a.matricula, fecha);
+        if (parado && (estado === 'todavia' || estado === 'no_salio')) estado = 'sin_coche';
         // Lo que hizo ese día fuera de su turno (sin plaza en el otro): no se
         // suma a su plaza, pero se dice.
         const otro = turno === 'dia' ? 'noche' : 'dia';
         const fuera = planDe(a.uuid, fecha).has(otro) ? null : horasDe(a.uuid, fecha, otro);
         const usados = cochesEn(a.uuid, v);
         const obs = [];
+        if (parado) obs.push(`Su coche no podía salir: ${parado.etiqueta}`);
         if (estado === 'salio' || estado === 'en_curso') {
           const b = banda(h1(seg));
           if (estado === 'salio' && b.obs) obs.push(b.obs);
@@ -380,6 +405,7 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
           horas: h1(x.seg), viaje: h1(x.viajeSeg), espera: h1(x.esperaSeg),
           coches: cochesEn(uuid, ventana(fecha, turno)),
           libraba: librando.has(uuid) ? [...new Set(librando.get(uuid))].sort() : null,
+          estabaFuera: (reglas.ausenciaDe(uuid, fecha) || {}).etiqueta || null,
           utilizacion: utilizacion(x.viajeSeg, x.seg), segEfectivo: x.seg, segViaje: x.viajeSeg,
           ...rechazosDe(uuid, fecha, turno),
         });
@@ -394,7 +420,7 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
   filas.forEach(f => {
     if (f.estado === 'pendiente') return;
     if (!resumenDe.has(f.uuid)) {
-      resumenDe.set(f.uuid, { uuid: f.uuid, nombre: f.nombre, telefono: f.telefono, plazas: 0, salio: 0, noSalio: 0, libra: 0, horas: 0, fuera: 0, asignadas: [],
+      resumenDe.set(f.uuid, { uuid: f.uuid, nombre: f.nombre, telefono: f.telefono, plazas: 0, salio: 0, noSalio: 0, libra: 0, ausente: 0, sinCoche: 0, horas: 0, fuera: 0, asignadas: [],
         segEfectivo: 0, segViaje: 0, aDedo: 0, sinContestar: 0 });
     }
     const r = resumenDe.get(f.uuid);
@@ -404,6 +430,8 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
     r.aDedo += f.aDedo || 0;
     r.sinContestar += f.sinContestar || 0;
     if (f.estado === 'libra') { r.libra++; return; }
+    if (f.estado === 'ausente') { r.ausente++; return; }
+    if (f.estado === 'sin_coche') { r.sinCoche++; return; }
     r.plazas++;
     if (f.estado === 'salio' || f.estado === 'en_curso') r.salio++;
     if (f.estado === 'no_salio') r.noSalio++;
@@ -420,10 +448,12 @@ function informe({ desde, hasta, ivs, asignaciones, cts, descansos, casillas, co
   return {
     desde, hasta, filas, sinPlan, porConductor,
     resumen: {
-      plazas: filas.filter(f => f.estado !== 'pendiente' && f.estado !== 'libra').length,
+      plazas: filas.filter(f => !['pendiente', 'libra', 'ausente', 'sin_coche'].includes(f.estado)).length,
       salieron: filas.filter(f => f.estado === 'salio' || f.estado === 'en_curso').length,
       noSalieron: cerradas.filter(f => f.estado === 'no_salio').length,
       libran: filas.filter(f => f.estado === 'libra').length,
+      ausentes: filas.filter(f => f.estado === 'ausente').length,
+      sinCoche: filas.filter(f => f.estado === 'sin_coche').length,
       horas: Math.round(filas.reduce((s, f) => s + f.horas, 0) * 10) / 10,
       horasSinPlan: Math.round(sinPlan.reduce((s, f) => s + f.horas, 0) * 10) / 10,
       personasSinPlan: new Set(sinPlan.filter(f => f.horas > 0).map(f => f.uuid)).size,
@@ -548,15 +578,17 @@ function cochesDeLaSemana({ fechas, ivs, planDe, coches, nombreDe, ahoraMs }) {
  *   conductores   las cuentas de la sede, con su estado en BOLT
  *
  * Cada día dice en qué plazas TRABAJABA (`plazas`) y en cuáles libraba
- * (`libra`). «No salió» es tener que trabajar y no hacer nada; librar, no.
+ * (`libra`). «No salió» es tener que trabajar y no hacer nada; librar, no. Ni
+ * estar de vacaciones o de baja (`ausencia`: { estado, etiqueta }), ni que su
+ * coche estuviera parado (`parado`: la etiqueta).
  *
  * Salen las cuentas ACTIVAS y cualquiera que haya trabajado esa semana. De
  * menor a mayor: arriba, quien menos horas ha hecho (como la semanal de Madrid).
  */
-function semana({ lunes, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, conductores, coches, ahoraMs = Date.now() }) {
+function semana({ lunes, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados, conductores, coches, ahoraMs = Date.now() }) {
   const l = lunesDe(lunes);
   const fechas = fechasEntre(l, R.sumarDias(l, 6));
-  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante });
+  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados });
   const planDe = planDesde(reglas);
   const { porPersona } = R.repartir((ivs || []).map(x => ({ ...x, persona: x.uuid })), planDe);
   const cuenta = new Map((conductores || []).map(c => [c.uuid, c]));
@@ -579,12 +611,16 @@ function semana({ lunes, ivs, asignaciones, cts, descansos, casillas, cochesCuad
       const estado = ahoraMs < R.instante(f, 0) ? 'futuro' : ahoraMs < R.cierreDe(f) ? 'abierto' : 'cerrado';
       const plazas = plazasDe(uuid, f);
       const libra = plazas.length ? [] : libraDe(uuid, f);
+      const aus = reglas.ausenciaDe(uuid, f);
+      // Parado, solo si TODOS sus coches de ese día lo estaban: con uno bueno, podía salir.
+      const parado = plazas.length && plazas.every(p => reglas.paradoDe(p.matricula, f)) ? reglas.paradoDe(plazas[0].matricula, f).etiqueta : null;
       totalSeg += d + n;
       viajeSeg += viajeDe(uuid, f, 'dia') + viajeDe(uuid, f, 'noche');
       if (d + n > 0) dias++;
       return {
         fecha: f, horas: h1(d + n), dia: h1(d), noche: h1(n), estado, plazas, libra,
-        noSalio: estado === 'cerrado' && plazas.length > 0 && d + n === 0,
+        ausencia: aus ? { estado: aus.estado, etiqueta: aus.etiqueta } : null, parado,
+        noSalio: estado === 'cerrado' && plazas.length > 0 && !parado && d + n === 0,
       };
     });
     const c = cuenta.get(uuid) || {};
@@ -596,7 +632,8 @@ function semana({ lunes, ivs, asignaciones, cts, descansos, casillas, cochesCuad
       // día que más trabajó (Camilo, 10/11/2026).
       utilizacion: utilizacion(viajeSeg, totalSeg), segEfectivo: totalSeg, segViaje: viajeSeg,
       noSalio: celdas.filter(x => x.noSalio).length,
-      libra: celdas.filter(x => x.libra.length).length,
+      libra: celdas.filter(x => x.libra.length && !x.ausencia).length,
+      ausente: celdas.filter(x => x.ausencia).length,
       asignadas: plazasDistintas(celdas.flatMap(x => [...x.plazas, ...x.libra])),
     };
   }).sort((a, b) => a.total - b.total || a.nombre.localeCompare(b.nombre));
@@ -635,9 +672,10 @@ function semana({ lunes, ivs, asignaciones, cts, descansos, casillas, cochesCuad
 //     Madrid: lo que hizo, lo hizo).
 //   · Ausencia (0 h): un día cerrado en el que tenía una plaza que TRABAJABA ese
 //     día (el plan del día) y no hizo nada.
-//   · No cuentan: las libranzas, los días sin plaza sin horas y los días antes de
-//     su primera plaza (no tenía ninguna que trabajara). Barcelona no tiene
-//     fichas: no hay vacaciones, bajas ni permisos que mirar.
+//   · No cuentan: las libranzas, los días sin plaza sin horas, los días antes de
+//     su primera plaza (no tenía ninguna que trabajara) y, desde el 23/12/2026,
+//     las vacaciones, bajas y permisos de su ficha (como Madrid) y los días en
+//     que su coche estaba en taller o parado y no hizo nada (no tenía coche).
 //   · Mínimo, 5 días que salió (MODELO.minDiasTrabajados de Madrid). LOS
 //     PRIMEROS DÍAS DEL MES, el del mes cerrado (db/175): si el mes en curso es
 //     JOVEN —van menos de 5 días CERRADOS— y el mes anterior llega a los 5, se
@@ -683,12 +721,12 @@ function periodosDelPromedio(hoy, ahoraMs = Date.now()) {
  *
  *   ivs     los ratos de trabajo desde el mediodía de la víspera del primer día
  *           que se carga (periodosDelPromedio().desde) hasta ahora
- *   asignaciones, descansos, casillas, cochesCuadrante, cts   el planificador
- *           de esas fechas (y la víspera)
+ *   asignaciones, descansos, casillas, cochesCuadrante, cts, ausencias, parados
+ *           el planificador de esas fechas (y la víspera)
  */
-function promedios({ hoy, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, ahoraMs = Date.now() }) {
+function promedios({ hoy, ivs, asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados, ahoraMs = Date.now() }) {
   const per = periodosDelPromedio(hoy, ahoraMs);
-  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante });
+  const reglas = reglasDe({ asignaciones, cts, descansos, casillas, cochesCuadrante, ausencias, parados });
   const { porPersona } = R.repartir((ivs || []).map(x => ({ ...x, persona: x.uuid })), planDesde(reglas));
   const segDe = (uuid, f) => {
     const m = porPersona.get(uuid);
@@ -700,7 +738,7 @@ function promedios({ hoy, ivs, asignaciones, cts, descansos, casillas, cochesCua
   const contar = ({ mes, desde, hasta }) => {
     // Solo los días cerrados del periodo; quién trabajaba cada uno, de una vez.
     const fechas = hasta >= desde ? fechasEntre(desde, hasta).filter(f => ahoraMs >= R.cierreDe(f)) : [];
-    const trabajaban = new Map(fechas.map(f => [f, new Set(reglas.planDelDia(f).map(a => a.uuid))]));
+    const trabajaban = new Map(fechas.map(f => [f, new Set(reglas.planDelDia(f).filter(a => !reglas.paradoDe(a.matricula, f)).map(a => a.uuid))]));
     const etiqueta = MESES[Number(mes.slice(5, 7)) - 1];
     return uuid => {
       let seg = 0, salio = 0, ausencias = 0;

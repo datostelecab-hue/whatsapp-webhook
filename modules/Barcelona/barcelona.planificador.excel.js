@@ -182,7 +182,7 @@ function filtrar(T, { zona, q } = {}) {
       coches: suyos.length,
       activos: activos.length,
       cuadrantes: cuadrantes.filter(cu => enZona(cu) === k).length,
-      turnos: estados.filter(x => x && x !== 'libra').length,
+      turnos: estados.filter(x => x && x !== 'libra' && x !== 'parado').length,
       cubiertos: estados.filter(x => x === 'trabaja' || x === 'cubre-ct').length,
       huecos: estados.filter(x => x === 'hueco').length,
       libran: estados.filter(x => x === 'libra').length,

@@ -8,5 +8,6 @@
 
 <div id="modulo"></div>
 
-<script type="application/json" id="datos-servidor"><%- json({ rol: rol || '' }) %></script>
+<script type="application/json" id="datos-servidor"><%- json({ rol: rol || '', catalogos: catalogos || {} }) %></script>
+<script src="<%= est('/assets/js/situacionConductor.js') %>"></script>
 <script src="<%= est('/assets/js/vistas/Barcelona/plantilla.js') %>"></script>

@@ -31,6 +31,7 @@
 const db = require('../../services/db');
 // La ficha de pruebas (db/281) no cobra nómina.
 const pruebas = require('../../services/repo/fichaDePruebas');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 // ── LA NÓMINA CUENTA POR DÍA NATURAL, Y ES LA ÚNICA QUE LO HACE ────────────
 //
@@ -592,13 +593,14 @@ async function ausenciasDelPeriodo(desdeIso, hastaIso, { conductorId = null } = 
     `WITH dias AS (
        SELECT DISTINCT ON (h.conductor_id, d.dia) h.conductor_id, h.estado, d.dia::date AS dia
          FROM conductor_estado_hist h
+         JOIN conductor c ON c.id = h.conductor_id
          CROSS JOIN LATERAL generate_series(GREATEST(h.desde, $1::date),
                                             LEAST(COALESCE(h.hasta, $2::date), $2::date),
                                             interval '1 day') AS d (dia)
         WHERE h.estado IN ('vacaciones', 'permiso', 'asuntos_propios', 'baja_medica', 'nacimiento')
           AND (h.estado <> 'baja_medica' OR d.dia >= $4::date)
           AND h.desde <= $2::date AND (h.hasta IS NULL OR h.hasta >= $1::date)
-          AND ($3::bigint IS NULL OR h.conductor_id = $3::bigint)
+          AND ($3::bigint IS NULL OR h.conductor_id = $3::bigint)${await sedeFicha.situacionDeMadrid('h', 'c')}
         ORDER BY h.conductor_id, d.dia, (h.estado = 'baja_medica') DESC, (h.estado <> 'vacaciones') DESC
      )
      SELECT x.conductor_id, x.estado, to_char(x.dia, 'YYYY-MM-DD') AS dia

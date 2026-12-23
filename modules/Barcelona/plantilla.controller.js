@@ -30,15 +30,21 @@ const responde = fn => async (req, res) => {
     if (!res.headersSent) res.json({ status: 'ok', ...(r && typeof r === 'object' ? r : {}) });
   } catch (e) {
     if (!e.estado) console.error(`❌ [Barcelona · Plantilla] ${req.method} ${req.path}: ${e.stack || e.message}`);
-    res.status(e.estado || 400).json({ status: 'error', msg: e.message, conflicto: e.conflicto });
+    // `pide`: lo que falta para poder guardarlo (un motivo). La pantalla lo pregunta y lo reenvía.
+    res.status(e.estado || 400).json({ status: 'error', msg: e.message, conflicto: e.conflicto, pide: e.pide });
   }
 };
 
 router.get('/', async (req, res) => {
   const q = await quien(req).catch(() => ({ rol: (req.usuario || {}).rol || '' }));
+  // Sin el catálogo la pantalla se ve igual: solo no se puede cambiar la situación de nadie.
+  const catalogos = await plantilla.situacionesParaLaPantalla(q).catch(e => {
+    console.error(`⚠️  [Barcelona · Plantilla] catálogo de situaciones: ${e.message}`);
+    return { situaciones: [], tiposPermiso: [], vacaciones: { puede: false } };
+  });
   res.render('barcelona-plantilla', {
     titulo: 'Barcelona · Plantilla', seccion: 'bcn-plantilla', layout: 'layout-gestion',
-    rol: q.rol,
+    rol: q.rol, catalogos,
   });
 });
 
@@ -53,6 +59,11 @@ router.post('/api/conductor/:id/telefono', responde(async req => plantilla.telef
 router.post('/api/conductor/:id/alta', responde(async req => plantilla.darDeAlta(req.params.id, req.body || {}, await quien(req))));
 router.post('/api/conductor/:id/baja', responde(async req => plantilla.darDeBaja(req.params.id, req.body || {}, await quien(req))));
 router.post('/api/conductor/:id/cancelar-baja', responde(async req => plantilla.cancelarBaja(req.params.id, await quien(req))));
+// Su situación: vacaciones, bajas, permisos… Las mismas rutas que en Madrid (23/12/2026).
+router.post('/api/conductor/:id/situacion', responde(async req => plantilla.cambiarSituacion(req.params.id, req.body || {}, await quien(req))));
+router.post('/api/conductor/:id/ausencia', responde(async req => plantilla.anadirAusencia(req.params.id, req.body || {}, await quien(req))));
+router.put('/api/conductor/:id/situacion/:filaId', responde(async req => plantilla.editarAusencia(req.params.id, req.params.filaId, req.body || {}, await quien(req))));
+router.delete('/api/conductor/:id/situacion/:filaId', responde(async req => plantilla.borrarAusencia(req.params.id, req.params.filaId, await quien(req))));
 router.post('/api/conductor/:id/bolt', responde(async req => plantilla.enlazarCuenta(req.params.id, (req.body || {}).driverUuid, await quien(req))));
 router.delete('/api/conductor/:id/bolt/:uuid', responde(async req => plantilla.soltarCuenta(req.params.id, req.params.uuid, await quien(req))));
 router.post('/api/contrato/:id', responde(async req => plantilla.corregirContrato(req.params.id, req.body || {}, await quien(req))));

@@ -17,8 +17,18 @@
 //   · el descanso de cada fijo: el de día (sol) y el de noche (luna) (botonesLibranzaFijos);
 //   · el chip del promedio (chipRend), SIN la letra.
 // Lo que NO se copia, a propósito: la letra, eventos y CT2, vacantes, libranza
-// excepcional, fichaje, ausencias y banquillo. Barcelona no tiene RRHH: «no sé
-// quién está de alta desde qué fecha, solo nos basamos si está activo o no en BOLT».
+// excepcional, fichaje y banquillo.
+//
+// LA SITUACIÓN DE LA PERSONA Y LA DEL COCHE (23/12/2026). Camilo: «Agrega las
+// situaciones en Barcelona de los conductores en su ficha» y «las situaciones de
+// los coches también, que se vea en el planificador de Barcelona la situación del
+// coche y que avise si hay que cambiar conductores».
+//   · La de la persona (vacaciones, baja médica…) se pone en su ficha
+//     (/barcelona/plantilla). Aquí se ve: conserva su plaza, y esos días es un hueco.
+//   · La del coche se ve y se cambia debajo de la matrícula: es la de Vehículos.
+//     Con el coche parado sus turnos no salen, y sus conductores se quedan sin él.
+//   · Arriba, «Hay que cambiar conductores» (`cambios` del tablero) dice a
+//     quién hay que mover o sustituir ese día.
 //
 // LOS CORRETURNOS SON CASILLAS DEL CUADRANTE (db/236, 06/11/2026). Camilo: «si los
 // coches pertenecen a un cuadrante y tienen correturnos, los correturnos sí o sí
@@ -94,6 +104,13 @@
     todoturno: { titulo: 'CT todoturno', nombre: 'CT todoturno', opcion: 'Todoturno', icono: null,
       coge: 'los días que libra cualquier fijo del cuadrante, de día o de noche' },
   };
+  // Las situaciones de un coche que se ponen desde aquí. «Operativo» lo traduce
+  // el servidor (barcelona.service.estadoCoche); la baja del coche, en Vehículos.
+  const ESTADOS_COCHE = [
+    { valor: 'operativo', texto: 'Operativo' }, { valor: 'X', texto: 'En taller' }, { valor: 'S', texto: 'Siniestro' },
+    { valor: 'P', texto: 'Policía' }, { valor: 'E', texto: 'Emergencia' },
+  ];
+
   const jornadaDe = j => JORNADA[j] || { titulo: 'CT', nombre: 'CT', opcion: 'CT', icono: null, coge: '' };
 
   // ── El estado ───────────────────────────────────────────────────────────────
@@ -183,6 +200,7 @@
   function pintarTodo() {
     pintarCabecera();
     pintarKpis();
+    pintarCambios();
     pintarZonas();
     pintarCuadrantes();
     pintarSinPlaza();
@@ -237,18 +255,102 @@
     const vacias = casillas.filter(k => !k.persona).length;
     $('#bp-kpis').innerHTML = [
       kpi({ titulo: 'Coches', valor: n(r.coches),
-        sub: nCas ? `${plural(nCas, 'casilla')} de CT${vacias ? ` · ${vacias} ${vacias === 1 ? 'vacía' : 'vacías'}` : ''}` : 'ningún cuadrante con CT',
+        sub: (n(r.parados) ? `${plural(n(r.parados), 'parado')} · ` : '') + (nCas ? `${plural(nCas, 'casilla')} de CT${vacias ? ` · ${vacias} ${vacias === 1 ? 'vacía' : 'vacías'}` : ''}` : 'ningún cuadrante con CT'),
         ayuda: 'Los coches de Barcelona que se pueden planificar: los de su empresa de BOLT y los de Vehículos con sede Barcelona.\n' +
+          'Parados: los que ese día no pueden salir (en taller, siniestro…). Sus turnos no cuentan como huecos.\n' +
           'Debajo, las casillas de CT de los cuadrantes. Por defecto ningún cuadrante lleva CT: se le agrega con «+ CT» en su cabecera.' }),
       kpi({ titulo: 'Turnos cubiertos', valor: `${n(r.cubiertos)} / ${n(r.turnos)}`, sub: cuando(),
         ayuda: 'Cada coche tiene dos turnos al día, de día y de noche. Cuentan los que tienen que salir.\nCubierto: alguien lo lleva ese día, su fijo o, si el fijo libra, la persona de la casilla de CT del cuadrante.' }),
       kpi({ titulo: 'Huecos', valor: n(r.huecos), tono: n(r.huecos) ? 'text-telecab-red' : '', sub: 'turnos sin nadie',
-        ayuda: 'Turnos que tenían que salir y no los lleva nadie: sin fijo, o el fijo libra y la casilla de CT que lo coge está vacía.\nSi el cuadrante no tiene CT de ese turno, lo que libra el fijo no es hueco: ese turno no sale.' }),
+        ayuda: 'Turnos que tenían que salir y no los lleva nadie: sin fijo, con el fijo fuera (vacaciones, baja…), o el fijo libra y la casilla de CT que lo coge está vacía.\nSi el cuadrante no tiene CT de ese turno, lo que libra el fijo no es hueco: ese turno no sale.' }),
       kpi({ titulo: 'Libran', valor: n(r.libran), sub: 'el coche no sale',
         ayuda: 'Turnos en los que el coche no sale: libra su fijo y su cuadrante no tiene CT de ese turno (o el coche no está en ningún cuadrante).\nEs lo planificado: no cuenta como hueco.' }),
       kpi({ titulo: 'Sin plaza', valor: n(r.sinPlaza), sub: 'pincha para verlos', ir: '#bp-sinplaza-caja',
         ayuda: 'Cuentas activas en BOLT Barcelona que ese día no están en ninguna matrícula ni en ninguna casilla de CT.\nEstán abajo, con su promedio.' }),
     ].join('');
+  }
+
+  // ── Hay que cambiar conductores ─────────────────────────────────────────────
+  // `cambios` del tablero: lo decide el servidor (barcelona.plan.avisosDelDia y,
+  // para quien ya no tiene contrato, barcelona.service.armarTablero).
+
+  /** «desde el 20/12» o «del 20/12 al 05/01». */
+  const entreFechas = x => (x.hasta ? `del ${ddmm(x.desde)} al ${ddmm(x.hasta)}` : `desde el ${ddmm(x.desde)}`);
+  /** Qué plaza es: «fijo de día», «CT de noche». */
+  const quePlaza = a => (a.rol === 'ct' ? jornadaDe(a.jornada).nombre : `fijo de ${nombreTurno(a.turno)}`);
+
+  /** Lo que dice cada aviso. Los de los días siguientes (`a.fecha`) ya llevan su día delante. */
+  function textoCambio(a) {
+    const mat = a.matricula ? `<b class="font-mono">${esc(a.matricula)}</b>` : '';
+    const quien = `<b>${esc(a.nombre)}</b>`;
+    const cuad = a.cuadrante ? ` <span class="text-telecab-muted">(C${esc(a.cuadrante)})</span>` : '';
+    if (a.motivo === 'coche') {
+      const libres = a.libres || [];
+      const donde = a.rol === 'ct' ? 'Ese día puede cubrir otro coche.'
+        : libres.length ? `Con la plaza de ${nombreTurno(a.turno)} libre: <span class="font-mono">${libres.slice(0, 6).map(esc).join(', ')}</span>${libres.length > 6 ? ` y ${libres.length - 6} más` : ''}.`
+          : `No hay ningún coche con la plaza de ${nombreTurno(a.turno)} libre.`;
+      return `${mat}${cuad} no puede salir: ${esc(a.por.etiqueta)} ${esc(entreFechas(a.por))}. ${quien}, ${esc(quePlaza(a))}, se queda sin coche. <span class="text-telecab-muted">${donde}</span>`;
+    }
+    if (a.motivo === 'baja') {
+      return `${quien} ${a.fecha ? 'no tendrá contrato' : 'ya no tiene contrato'} desde el ${esc(ddmm(a.por.desde))} y sigue de ${esc(quePlaza(a))}${mat ? ` en el ${mat}` : ''}${cuad}. <span class="text-telecab-muted">Pon a otra persona o deja la plaza libre.</span>`;
+    }
+    return `${quien}, ${esc(quePlaza(a))}, está fuera: ${esc(a.por.etiqueta)} ${esc(entreFechas(a.por))}. ${mat}${cuad} de ${esc(nombreTurno(a.turno))} no lo lleva nadie${a.fecha ? '' : ` ${esc(cuando())}`}.`;
+  }
+
+  const BOTON_CAMBIO = 'tc-pulsable px-2.5 py-1 rounded-lg text-xs font-semibold bg-telecab-card border border-telecab-border hover:border-telecab-gold/50';
+  const ICONO_CAMBIO = { coche: 'fa-car-burst', persona: 'fa-user-clock', baja: 'fa-user-slash' };
+  const enDia = f => `el ${DIAS_LETRA[isodow(f) - 1]} ${ddmm(f)}`;
+
+  function pintarCambios() {
+    const caja = $('#bp-cambios');
+    // Un día pasado ya no se cambia: el aviso es para hoy y para lo que viene.
+    const pasado = T.hoy && DIA < T.hoy;
+    const lista = pasado ? [] : (T.cambios || []);
+    const luego = pasado ? [] : (T.cambiosProximos || []);
+    caja.classList.toggle('hidden', !lista.length && !luego.length);
+    if (!lista.length && !luego.length) { caja.innerHTML = ''; return; }
+    const linea = (a, texto, boton) => `
+        <li class="py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-sm">
+          <i class="fa-solid ${ICONO_CAMBIO[a.motivo] || 'fa-circle-info'} text-telecab-warn w-4 text-center" aria-hidden="true"></i>
+          <span class="flex-1 min-w-[14rem]">${texto}</span>${boton}
+        </li>`;
+    caja.innerHTML = `
+      <h3 class="font-semibold text-sm flex items-center gap-2 text-telecab-warn">
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>Hay que cambiar conductores
+        <span class="ml-auto text-xs text-telecab-muted font-normal tabular-nums">${lista.length ? `${esc(plural(lista.length, 'aviso'))} · ${esc(cuando())}` : esc(`${cuando()}, nada`)}</span>
+      </h3>
+      ${lista.length ? `<ul class="mt-2 divide-y divide-telecab-border/60">${lista.map((a, i) => linea(a, textoCambio(a),
+        // A la casilla de CT con el coche parado no hay a quién mover: coge otro día.
+        a.motivo === 'coche' && a.rol === 'ct' ? '' : `<button type="button" data-cambio="${i}" class="${BOTON_CAMBIO}"
+            ${a.motivo === 'coche' && !(a.libres || []).length ? 'disabled title="No hay ningún coche con esa plaza libre"' : ''}>
+            ${a.motivo === 'coche' ? 'Ponerle otro coche' : 'Cambiar conductor'}</button>`)).join('')}</ul>` : ''}
+      ${luego.length ? `<h4 class="mt-3 pt-3 border-t border-telecab-border/60 text-xs font-semibold uppercase tracking-wide text-telecab-muted">En los 7 días siguientes</h4>
+      <ul class="mt-1 divide-y divide-telecab-border/60">${luego.map(a => linea(a,
+        `<b class="tabular-nums">${esc(mayus(enDia(a.fecha)))}</b> · ${textoCambio(a)}${a.motivo !== 'baja' && a.dias > 1 ? ` <span class="text-telecab-muted">Le toca ${a.dias} días de esos 7.</span>` : ''}`,
+        `<button type="button" data-ver-dia="${esc(a.fecha)}" class="${BOTON_CAMBIO}">Ver ese día</button>`)).join('')}</ul>` : ''}`;
+  }
+
+  /** El botón de un aviso: mover al conductor a otro coche, o abrir la plaza (o la casilla) para poner a otra persona. */
+  async function resolverCambio(a) {
+    if (a.motivo !== 'coche') {
+      if (a.rol === 'ct') { const cu = cuadPorId.get(String(a.cuadranteId)); return cu && asignarCasilla(cu, a.jornada); }
+      return asignarPlaza(a.matricula, a.turno);
+    }
+    const t = nombreTurno(a.turno);
+    const v = await Dialogo.formulario(`Otro coche para ${a.nombre}`, [
+      { id: 'mat', etiqueta: 'Matrícula', tipo: 'lista', obligatorio: true, buscador: { marcador: 'Busca por matrícula o modelo', tope: 12 },
+        opciones: (a.libres || []).map(m => {
+          const c = cochePorMat.get(m) || {}, cu = cuadDe(c), d = diasTexto((c.descansoTurno || {})[a.turno]);
+          return { valor: m, texto: m, detalle: [c.modelo, cu ? tituloCuad(cu) : 'sin cuadrante', d ? `libra ${d}` : 'no libra'].filter(Boolean).join(' · ') };
+        }) },
+      { id: 'desde', etiqueta: 'Desde', tipo: 'fecha', valor: isoAes(DIA), obligatorio: true },
+    ], { textoBoton: 'Mover', ancho: 'max-w-lg',
+      nota: `Deja la plaza de ${t} del ${a.matricula} y pasa a ser fijo de ${t} del que elijas, con la libranza de ese coche. Cuando el ${a.matricula} vuelva, se le mueve otra vez desde aquí.` });
+    if (!v || !v.mat) return undefined;
+    const r = await escribir('/barcelona/api/asignar', { matricula: v.mat, turno: a.turno, rol: 'fijo', uuid: a.uuid, desde: v.desde || DIA },
+      { titulo: 'No se pudo mover' });
+    if (r) hecho(r, `${a.nombre} pasa al ${v.mat}.`);
+    return undefined;
   }
 
   // ── Las zonas (como las bases de Madrid) ────────────────────────────────────
@@ -371,7 +473,7 @@
     // libranzas y los días sin plaza en los que no hizo nada. El del mes
     // anterior es de ese mes entero, no «hasta ayer».
     return t + (pr.mesAnterior ? `\nCuenta ${mes} entero.` : '\nCuentan los días cerrados hasta ayer.') +
-      '\nUn día con horas cuenta siempre, tuviera plaza o no. Las libranzas y los días sin plaza sin horas no cuentan.';
+      '\nUn día con horas cuenta siempre, tuviera plaza o no. Las libranzas, las vacaciones, las bajas, los permisos y los días sin plaza sin horas no cuentan.';
   }
 
   function chipPromedio(pr) {
@@ -599,6 +701,7 @@
       <td class="px-3 py-2.5 whitespace-nowrap${apagado}">
         <div class="font-mono font-semibold">${esc(c.matricula)}</div>
         <div class="text-xs text-telecab-muted">${esc(c.modelo || '')}${aviso}</div>
+        ${botonEstado(c)}
       </td>
       <td class="px-3 py-2.5 whitespace-nowrap${apagado}">${celdaDescanso(c)}</td>
       <td class="px-3 py-2.5${apagado}">${celdaPlaza(c, 'dia')}</td>
@@ -611,6 +714,29 @@
           <i class="fa-solid ${enCuadrante ? 'fa-object-ungroup' : 'fa-object-group'}" aria-hidden="true"></i></button>
       </td>
     </tr>`;
+  }
+
+  // El color de cada situación del coche es el de la casa (Casa.tonoEstadoCoche).
+  // Las clases, enteras: Tailwind no ve las que se componen.
+  const CLASE_ESTADO = {
+    green: 'bg-telecab-green/10 border-telecab-green/40 text-telecab-green', warn: 'bg-telecab-warn/10 border-telecab-warn/40 text-telecab-warn',
+    red: 'bg-telecab-red/10 border-telecab-red/40 text-telecab-red', gold: 'bg-telecab-gold/10 border-telecab-gold/40 text-telecab-gold',
+    violet: 'bg-telecab-violet/10 border-telecab-violet/30 text-telecab-violet', azul: 'bg-telecab-azul/10 border-telecab-azul/40 text-telecab-azul',
+    muted: 'bg-telecab-card2 border-telecab-border text-telecab-muted',
+  };
+
+  /** La situación del coche ese día. Es un botón si el coche está en Vehículos, que es donde se guarda. */
+  function botonEstado(c) {
+    if (!c.enErp && !c.parado) return '';
+    const p = c.parado;
+    const cls = CLASE_ESTADO[p ? Casa.tonoEstadoCoche(p.estado) : 'green'];
+    const txt = p ? `${p.etiqueta} · desde ${ddmm(p.desde)}` : 'Operativo';
+    const cuerpo = `<i class="fa-solid ${p ? 'fa-wrench' : 'fa-circle-check'} text-[9px]" aria-hidden="true"></i>${esc(txt)}`;
+    const base = `mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold border ${cls}`;
+    if (!c.enErp) return `<span class="${base}">${cuerpo}</span>`;
+    return `<button type="button" data-accion="estado" aria-label="Situación del ${esc(c.matricula)}: ${esc(txt)}. Cambiarla"
+        title="${esc((p ? `${p.etiqueta} ${entreFechas(p)}: el coche no sale.` : 'El coche puede salir.') + ' Pincha para cambiar su situación.')}"
+        class="tc-pulsable hover:border-telecab-gold/50 ${base}">${cuerpo}</button>`;
   }
 
   // El descanso: uno por fijo, siempre. El sol para el de día y la luna para el
@@ -646,6 +772,8 @@
                      : '<span class="block text-[11px] text-telecab-warn/80">sin teléfono</span>'}
         <span class="block text-xs text-telecab-muted">${sub}</span>
         ${p.activa === false ? '<span class="block text-[11px] text-telecab-warn font-semibold">ya no está activa en BOLT</span>' : ''}
+        ${p.bajaEl ? `<span class="block text-[11px] text-telecab-warn font-semibold">sin contrato desde el ${esc(ddmm(sumarDias(p.bajaEl, 1)))}</span>` : ''}
+        ${pastillaFuera(p)}
       </button>`;
   }
 
@@ -673,6 +801,14 @@
     return html + lineaTurno(c, turno);
   }
 
+  /** Por qué está fuera esa persona ese día, según su ficha («Vacaciones · hasta 05/01»), o nada. */
+  function pastillaFuera(p) {
+    const a = p && p.ausencia;
+    if (!a) return '';
+    return pastilla(`${a.etiqueta}${a.hasta ? ` · hasta ${ddmm(a.hasta)}` : ''}`, VIOLETA,
+      `${p.nombre} está fuera: ${a.etiqueta}, ${entreFechas(a)}. Conserva su plaza. Se pone y se corrige en su ficha (Plantilla de Barcelona).`, 'fa-user-clock');
+  }
+
   const pastilla = (txt, cls, tit, icono) => `<span class="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-semibold border ${cls}" title="${esc(tit)}">
       ${icono ? `<i class="fa-solid ${icono} text-[9px]" aria-hidden="true"></i>` : ''}${esc(txt)}</span>`;
   const GRIS = 'bg-telecab-card2 border-telecab-border text-telecab-muted';
@@ -686,6 +822,7 @@
    *   'hueco'    → «libra hoy · hueco» si libra y la casilla está vacía, o
    *                «hueco» si no tiene fijo;
    *   'libra'    → «libra hoy»: libra y no hay casilla de ese turno, el coche no sale;
+   *   'parado'   → «no sale · En taller»: el coche no puede salir ese día;
    *   'trabaja'  → nada que decir.
    */
   function lineaTurno(c, turno) {
@@ -693,6 +830,10 @@
     const fijo = (c.plazas || {})[CLAVE[turno]];
     const t = nombreTurno(turno);
     const cu = cuadDe(c);
+    if (st === 'parado') {
+      return pastilla(`no sale · ${c.parado ? c.parado.etiqueta : 'coche parado'}`, GRIS,
+        `El coche no puede salir ${cuando()}: ese turno no cuenta como hueco.${fijo && fijo.trabajaHoy ? ` ${fijo.nombre} necesita otro coche.` : ''}`, 'fa-ban');
+    }
     // Un coche desactivado en BOLT (o que ya no es de la sede) no sale: su turno
     // sin nadie no es un hueco rojo que cubrir. Tampoco cuenta en la cifra de
     // Huecos ni en las tarjetas de zona.
@@ -717,9 +858,12 @@
       const libra = ((c.descansoTurno || {})[turno] || []).map(Number).includes(isodow(DIA)) || !!(fijo && fijo.libraHoy);
       if (libra) {
         const k = casillaDelTurno(cu, turno);
-        return pastilla(`libra ${cuando()} · hueco`, ROJO,
-          `Libra el fijo de ${t} y ${k ? `la casilla de ${jornadaDe(k.jornada).nombre} del ${tituloCuad(cu)} está vacía: pon a alguien en ella` : 'nadie lo coge'}.`,
-          'fa-triangle-exclamation');
+        const porque = !k ? 'nadie lo coge'
+          : `la casilla de ${jornadaDe(k.jornada).nombre} del ${tituloCuad(cu)} ${k.persona ? `no lo lleva: ${k.persona.nombre} está fuera` : 'está vacía: pon a alguien en ella'}`;
+        return pastilla(`libra ${cuando()} · hueco`, ROJO, `Libra el fijo de ${t} y ${porque}.`, 'fa-triangle-exclamation');
+      }
+      if (fijo && fijo.ausencia) {
+        return pastilla(`hueco ${cuando()}`, ROJO, `Ese turno tiene que salir y no lo lleva nadie: ${fijo.nombre} está fuera (${fijo.ausencia.etiqueta}).`, 'fa-triangle-exclamation');
       }
       return pastilla(`hueco ${cuando()}`, ROJO, `Ese turno tiene que salir y no lo lleva nadie: no tiene fijo de ${t}.`, 'fa-triangle-exclamation');
     }
@@ -789,6 +933,10 @@
   /** Cómo está la casilla el día que se mira: a quién cubre, o que libra, o el hueco si está vacía. */
   function estadoCasilla(k) {
     const h = k.hoy;
+    if (h && k.persona && k.persona.ausencia) {
+      return pastilla(`hueco ${cuando()} · ${h.matricula} de ${nombreTurno(h.turno)}`, ROJO,
+        `${mayus(cuando())} le tocaba coger el ${h.matricula} y ${k.persona.nombre} está fuera (${k.persona.ausencia.etiqueta}): nadie lleva ese turno.`, 'fa-triangle-exclamation');
+    }
     if (k.persona) {
       if (h) {
         return pastilla(`cubre ${cuando()} ${h.matricula} de ${nombreTurno(h.turno)}`, VIOLETA,
@@ -846,7 +994,8 @@
       ? lista.map(p => `<span class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-telecab-card2 border border-telecab-border text-xs">
           <b class="text-telecab-text font-semibold">${esc(p.nombre)}</b>
           ${p.telefono ? `<span class="text-telecab-muted font-mono tabular-nums">${esc(p.telefono)}</span>` : ''}
-          ${chipPromedio(p.promedio)}</span>`).join('')
+          ${chipPromedio(p.promedio)}
+          ${p.ausencia ? `<span class="font-semibold text-telecab-violet">${esc(p.ausencia.etiqueta)}${p.ausencia.hasta ? ` hasta ${esc(ddmm(p.ausencia.hasta))}` : ''}</span>` : ''}</span>`).join('')
       : '<span class="text-xs text-telecab-muted">Todos tienen plaza.</span>';
   }
 
@@ -871,7 +1020,7 @@
       const sus = plazasDe.get(p.uuid) || [];
       const pr = p.promedio;
       return { valor: p.uuid, texto: p.nombre,
-        detalle: [p.telefono, sus.length ? 'ahora ' + sus.map(textoPlaza).join(' · ') : 'sin plaza',
+        detalle: [p.ausencia ? `${p.ausencia.etiqueta} ${entreFechas(p.ausencia)}` : '', p.telefono, sus.length ? 'ahora ' + sus.map(textoPlaza).join(' · ') : 'sin plaza',
           pr && !pr.ne && pr.horas != null ? `${fmt1(pr.horas)} h de promedio` : ''].filter(Boolean).join(' · ') };
     });
     if (actual && !ops.some(o => o.valor === actual.uuid)) {
@@ -883,6 +1032,24 @@
 
   const buscadorConductor = { marcador: 'Busca por nombre o teléfono', tope: 12 };
   const nombreDe = uuid => ((T.conductores || []).find(p => p.uuid === uuid) || {}).nombre || 'la persona';
+
+  // La situación del coche: en taller, siniestro… o de nuevo operativo. Es la de
+  // Vehículos y vale desde hoy; no toca a sus conductores, que salen en el aviso.
+  async function cambiarEstadoCoche(mat) {
+    const c = cochePorMat.get(mat);
+    if (!c) return;
+    const actual = c.parado ? c.parado.estado : 'operativo';
+    const v = await Dialogo.formulario(`Situación del ${mat}`, [
+      { id: 'estado', etiqueta: 'Situación', tipo: 'lista', obligatorio: true, valor: ESTADOS_COCHE.some(e => e.valor === actual) ? actual : '', opciones: ESTADOS_COCHE },
+    ], { textoBoton: 'Guardar',
+      nota: 'Vale desde hoy, y es la misma que se ve en Vehículos. Con el coche parado sus turnos no salen; sus conductores conservan la plaza y arriba se avisa de a quién hay que cambiar.' });
+    if (!v || !v.estado) return;
+    if (v.estado === actual && DIA >= T.hoy) { Dialogo.hecho('Ya estaba así.', { tono: 'info' }); return; }
+    const r = await escribir('/barcelona/api/coche/estado', { matricula: mat, estado: v.estado, fecha: DIA }, { titulo: 'No se pudo cambiar la situación' });
+    if (!r) return;
+    const n = (T.cambios || []).filter(a => a.motivo === 'coche' && a.matricula === mat && DIA >= T.hoy).length;
+    hecho(r, `${mat}: ${ESTADOS_COCHE.find(e => e.valor === v.estado).texto}.${n ? ` Hay que cambiar a ${plural(n, 'conductor', 'conductores')}: está arriba.` : ''}`);
+  }
 
   // Poner, cambiar o quitar al fijo de una plaza. Un fijo no elige días: hace
   // todos menos su libranza.
@@ -898,7 +1065,9 @@
         ayuda: 'Vale todos los días desde esa fecha hasta que se cambie. Lo de antes se cierra la víspera.' },
     ], {
       textoBoton: 'Guardar', ancho: 'max-w-lg',
-      nota: `Un fijo hace todos los días menos su libranza (${diasTexto((c.descansoTurno || {})[turno]) || 'ahora no libra'}).`,
+      nota: `Un fijo hace todos los días menos su libranza (${diasTexto((c.descansoTurno || {})[turno]) || 'ahora no libra'}).` +
+        (actual && actual.ausencia ? ` ${actual.nombre} está fuera (${actual.ausencia.etiqueta}${actual.ausencia.hasta ? `, hasta el ${isoAes(actual.ausencia.hasta)}` : ''}). ` +
+          'Si pones a otra persona, la plaza pasa a ser suya: para que vuelva, ponle otra vez desde el día en que vuelve.' : ''),
     });
     if (!v) return;
     const uuid = v.uuid || null;
@@ -1339,6 +1508,7 @@
     const cu = sec ? cuadPorId.get(sec.dataset.cuadrante) : null;
     switch (b.dataset.accion) {
       case 'plaza': return asignarPlaza(mat, b.dataset.turno);
+      case 'estado': return cambiarEstadoCoche(mat);
       case 'desc-turno': return fijarDescansoTurno(mat, b.dataset.turno);
       case 'sacar': return sacarDeCuad(mat, b);
       case 'meter': return meterEnCuad(mat);
@@ -1352,6 +1522,14 @@
       case 'quitar-casilla': return cu && quitarCasilla(cu, b.dataset.jornada);
       default: return undefined;
     }
+  });
+
+  $('#bp-cambios').addEventListener('click', e => {
+    const ver = e.target.closest('[data-ver-dia]');
+    if (ver) { cargar(ver.dataset.verDia); return; }
+    const b = e.target.closest('[data-cambio]');
+    const a = b && T && (T.cambios || [])[Number(b.dataset.cambio)];
+    if (a) resolverCambio(a);
   });
 
   // Las tarjetas de zona: pinchar una la abre; pinchar la abierta vuelve a todas.

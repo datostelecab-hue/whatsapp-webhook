@@ -119,6 +119,8 @@ router.get('/api/tablero', responde(req => barcelona.tablero({ fecha: req.query.
 
 router.post('/api/asignar', responde(async req => barcelona.asignar(cuerpo(req), await actor.idDe(req)), 400));
 router.post('/api/descanso', responde(async req => barcelona.fijarDescanso(cuerpo(req), await actor.idDe(req)), 400));
+// La situación del coche (operativo, en taller…), la de Vehículos, desde hoy (23/12/2026).
+router.post('/api/coche/estado', responde(async req => barcelona.estadoCoche(cuerpo(req), await actor.idDe(req)), 400));
 // El CT por coche ya no existe (db/236): un 400 que dice dónde está ahora.
 router.post('/api/ct', responde(() => barcelona.ctPorCoche(), 400));
 

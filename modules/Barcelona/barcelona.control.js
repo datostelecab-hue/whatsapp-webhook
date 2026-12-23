@@ -289,6 +289,9 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
         incidencias: [],
         avisosDelCoche: 0,
         cocheCambiado: vivas.length > 0 && !vivas.some(m => g.matriculas.includes(m)),
+        // SU COCHE ESTÁ PARADO (taller, siniestro…) y no ha salido con otro: se le
+        // sigue llamando, pero para darle coche.
+        cocheParado: vivas.length ? null : (g.matriculas.map(m => reglas.paradoDe(m, hoy)).find(Boolean) || {}).etiqueta || null,
         conflicto: false,
         relevos: [],
         // UNA CUENTA SIN FICHA: se ve, con su estado y sus horas, pero la
@@ -315,6 +318,15 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
     reglas.vigentesEn(hoy).filter(a => reglas.libra(a, hoy)).forEach(a => apuntaLibra(a.uuid, a.matricula));
     reglas.casillasVigentes(hoy).filter(c => c.uuid && !reglas.ctDeLaCasilla(c, hoy))
       .forEach(c => { const q = cuadDe.get(String(c.cuadranteId)); apuntaLibra(c.uuid, q ? `CT del C${q.numero}` : 'CT'); });
+  }
+  // Quien está fuera hoy según su ficha (vacaciones, baja, permiso): no tiene fila
+  // en su turno —no se le reclama— y, si trabaja, sale en NN diciéndolo.
+  const fueraHoy = new Map();
+  if (reglas) {
+    (plan.ausencias || []).forEach(x => {
+      const aus = reglas.ausenciaDe(x.uuid, hoy);
+      if (aus) fueraHoy.set(personaDe(x.uuid), aus);
+    });
   }
   const vistas = new Map();   // persona → Set de sus cuentas con algo hoy
   [...porPersona.keys(), ...[...vivo.keys()].filter(conectadaAhora)].forEach(u => {
@@ -345,7 +357,9 @@ function armar({ dia, ahoraMs, plan, ivs, ahora, conductores, coches, fichaDe, f
       if (!act) return;
       const uuid = cuentas[0];
       const cid = fichaDeCuenta(uuid);
-      const situacion = libra.has(k)
+      const situacion = fueraHoy.has(k)
+        ? { codigo: 'ausente', etiqueta: fueraHoy.get(k).etiqueta }
+        : libra.has(k)
         ? { codigo: 'sin_plaza', etiqueta: 'Libra hoy · ' + libra.get(k).join(', ') }
         : cid
           ? { codigo: 'sin_plaza', etiqueta: 'En plantilla · sin plaza hoy' }

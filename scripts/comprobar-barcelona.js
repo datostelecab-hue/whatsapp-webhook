@@ -62,6 +62,7 @@ repo.coches = async () => COCHES;
 // El plan lleva la pertenencia de los coches, como repo.planEntre (la misma consulta que estructura).
 repo.planEntre = async () => ({ cts: [], casillas: [], ...PLAN, cochesCuadrante: EST.cochesCuadrante });
 repo.estructura = async () => EST;
+repo.sinContrato = async () => [];      // quien conserva plaza sin contrato: aquí, nadie
 repo.queFalta = async () => null;
 repo.apuntesEntre = async () => [];
 repo.situaciones = async () => new Map(Object.entries(SIT));
@@ -286,7 +287,7 @@ const S = require('../modules/Barcelona/barcelona.service');
     t.coches.map(c => c.matricula), ['1111AAA', '2222BBB', '4444DDD', '5555EEE', '6666FFF', '3333CCC']);
   igual('El de Vehículos que no está en BOLT se puede planificar, y se avisa', [coche(t, '4444DDD').activo, coche(t, '4444DDD').enBolt], [true, false]);
   igual('Las claves de un coche son las del contrato (sin CT por coche)', Object.keys(coche(t, '1111AAA')),
-    ['matricula', 'modelo', 'enBolt', 'enErp', 'activo', 'estadoBolt', 'cuadranteId', 'descansoTurno', 'plazas', 'turnos']);
+    ['matricula', 'modelo', 'enBolt', 'enErp', 'activo', 'estadoBolt', 'cuadranteId', 'parado', 'descansoTurno', 'plazas', 'turnos']);
   igual('Las plazas de un coche son sus dos fijos', Object.keys(coche(t, '1111AAA').plazas), ['fijoDia', 'fijoNoche']);
   igual('Siempre la libranza de cada fijo; el sábado salen los dos',
     [coche(t, '1111AAA').descansoTurno, coche(t, '1111AAA').turnos], [{ dia: [1, 2], noche: [3, 4] }, { dia: 'trabaja', noche: 'trabaja' }]);
@@ -294,7 +295,7 @@ const S = require('../modules/Barcelona/barcelona.service');
   igual('El sábado libra Caro y lo coge la casilla de día: «cubre-ct»; su noche, sin nadie, hueco',
     [b.plazas.fijoDia.nombre, b.plazas.fijoDia.libraHoy, b.turnos], ['Caro', true, { dia: 'cubre-ct', noche: 'hueco' }]);
   igual('Las claves de una persona son las del contrato', Object.keys(b.plazas.fijoDia),
-    ['uuid', 'nombre', 'telefono', 'activa', 'desde', 'hasta', 'rol', 'dias', 'libraHoy', 'trabajaHoy', 'promedio']);
+    ['uuid', 'nombre', 'telefono', 'activa', 'ausencia', 'bajaEl', 'desde', 'hasta', 'rol', 'dias', 'libraHoy', 'trabajaHoy', 'promedio']);
   igual('El promedio de cada persona, con su forma', Object.keys(b.plazas.fijoDia.promedio).filter(x => x !== 'etiqueta' && x !== 'total'),
     ['horas', 'salio', 'ausencias', 'media', 'periodo', 'mesAnterior', 'ne']);
   igual('Sin horas, N/E con el motivo', [b.plazas.fijoDia.promedio.horas, /menos de 5 días/.test(b.plazas.fijoDia.promedio.ne)], [null, true]);
@@ -308,7 +309,7 @@ const S = require('../modules/Barcelona/barcelona.service');
     [cas.jornada, cas.desde, cas.persona && cas.persona.nombre, cas.persona && cas.persona.rol, cas.persona && cas.persona.dias, cas.cubre.map(plazaTxt), cas.libra, cas.hoy, cas.repetidas],
     ['dia', CT2, 'Eva', 'ct', [1, 2, 5, 6, 7], ['1 1111AAA dia', '2 1111AAA dia', '5 5555EEE dia', '6 2222BBB dia', '7 2222BBB dia'], [3, 4], { matricula: '2222BBB', turno: 'dia' }, []]);
   igual('La persona de la casilla, con su promedio y si trabaja hoy', [Object.keys(cas.persona), cas.persona.trabajaHoy, cas.persona.libraHoy],
-    [['uuid', 'nombre', 'telefono', 'activa', 'desde', 'hasta', 'rol', 'dias', 'libraHoy', 'trabajaHoy', 'promedio'], true, false]);
+    [['uuid', 'nombre', 'telefono', 'activa', 'ausencia', 'bajaEl', 'desde', 'hasta', 'rol', 'dias', 'libraHoy', 'trabajaHoy', 'promedio'], true, false]);
   igual('«Agregar CT»: con la de día puesta, solo la de noche', c1.puedeAgregar, { dia: false, noche: true, todoturno: false });
   igual('Un cuadrante sin casillas lo admite todo', (t.cuadrantes.find(q => q.id === '2') || {}).puedeAgregar, { dia: true, noche: true, todoturno: true });
   igual('Las zonas: solo las vivas, con lo que tienen', t.zonas, [{ id: '1', nombre: 'Eixample', cuadrantes: 1, coches: 3 }]);
@@ -317,7 +318,7 @@ const S = require('../modules/Barcelona/barcelona.service');
   const evaPl = (t.conductores.find(c => c.nombre === 'Eva').plazas || [])[0] || {};
   igual('…y la casilla, con la plaza que coge ese día', [evaPl.rol, evaPl.cuadrante, evaPl.jornada, evaPl.matricula, evaPl.turno, evaPl.trabajaHoy], ['ct', 1, 'dia', '2222BBB', 'dia', true]);
   // Sábado: 4444DDD, 5555EEE y 6666FFF sin nadie; la noche del 2222BBB, también.
-  igual('Resumen del sábado (lo que coge el CT cuenta como cubierto)', t.resumen, { coches: 5, turnos: 10, cubiertos: 3, huecos: 7, libran: 0, sinPlaza: 1, casillas: 1 });
+  igual('Resumen del sábado (lo que coge el CT cuenta como cubierto)', t.resumen, { coches: 5, turnos: 10, cubiertos: 3, huecos: 7, libran: 0, parados: 0, cambios: 0, sinPlaza: 1, casillas: 1 });
   const tl = await S.tablero({ fecha: LUN });
   igual('El lunes libra Ana y la coge Eva', [coche(tl, '1111AAA').turnos.dia, (c1De(tl).casillas[0] || {}).hoy], ['cubre-ct', { matricula: '1111AAA', turno: 'dia' }]);
   const tm = await S.tablero({ fecha: MIE });

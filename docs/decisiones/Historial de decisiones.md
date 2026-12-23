@@ -1,11 +1,21 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-22
+actualizado: 2026-12-23
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-23 · Las situaciones en Barcelona: la persona y el coche
+
+Camilo pidió en la ficha de Barcelona las mismas situaciones que en la de Madrid, ver la situación del coche en su planificador y que avise si hay que cambiar conductores. Cómo se hizo:
+- **Un solo sitio para cada dato**: `conductor_estado_hist` y `vehiculo_estado_hist`, los de Madrid. Sin tablas nuevas ni migración. Los diálogos de «Situación» pasan a ser una pieza para las dos sedes.
+- **El convenio de Madrid no se aplica allí**: ni topes ni saldos de permisos, ni asuntos propios, ni capacidad de vacaciones, ni los días que libra. Los días se apuntan. Cuando se sepa cómo los cuenta el de Barcelona, se pone su regla.
+- **El planificador avisa y no mueve a nadie**: quien está fuera y quien tiene el coche parado conservan la plaza; el aviso dice a quién cambiar, a qué coche puede ir, y lo que viene en 7 días.
+- **Madrid no cuenta a Barcelona**: las consultas que leían las ausencias sin mirar el contrato llevan su filtro.
+
+→ [[Barcelona#Las situaciones de la persona y del coche (23/12/2026)]] · [[Sedes#Las ausencias, cada una en su sede (23/12/2026)]]
 
 ## 2026-12-22 · Barcelona tiene su Histórico y su Call Center
 

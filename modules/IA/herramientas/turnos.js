@@ -102,6 +102,8 @@ const turnoDeMadrid = t => ({
 /** Uno de Barcelona: allí el horario no es fijo (su reparto de horas va por otra regla). */
 const turnoDeBarcelona = t => ({
   turno: t.turno, matricula: t.matricula, plaza: t.plaza, cuadrante: t.cuadrante, zona: t.zona, sede: 'barcelona',
+  // Con el coche en taller o parado por otra cosa, sigue tocándole: necesita otro.
+  ...(t.cocheParado ? { coche_parado: t.cocheParado } : {}),
 });
 
 /**
@@ -116,6 +118,7 @@ function diaParaLaIA(m, bcn) {
   if (turnos.length) fila.turnos = turnos;
   if (m.todoTurno) fila.todo_turno = true;
   if (m.ausencia) fila.ausencia = { situacion: m.ausencia.situacion, desde: m.ausencia.desde, hasta: m.ausencia.hasta };
+  else if (bcn && bcn.motivo) fila.ausencia = { situacion: bcn.motivo };
   if (m.relevos.length) fila.relevado = m.relevos.map(r => ({ turno: r.turno, matricula: r.matricula, lo_lleva: r.entra }));
   if (m.evento) fila.evento = m.evento;
   return fila;
@@ -131,7 +134,7 @@ const turnosDePersona = {
     'si libra, si está ausente (con la situación que enseña el planificador: Vacaciones, Baja médica, Permiso retribuido…), ' +
     'si un relevo le apartó ese día o si no tiene plaza. Úsala para «¿qué días trabaja X esta semana?» o «¿con qué coche ' +
     'sale X el sábado?». Necesita el conductor_id de su ficha: búscalo antes. Cubre Madrid y Barcelona (la sede sale de la ' +
-    'ficha; en Barcelona no hay ausencias ni horario fijo). Es el PLAN del cuadrante, no lo que trabajó de verdad (eso son ' +
+    'ficha; en Barcelona no hay horario fijo, y coche_parado dice que su coche ese día no puede salir). Es el PLAN del cuadrante, no lo que trabajó de verdad (eso son ' +
     'las horas o la bitácora) ni si ya ha salido hoy (Control En directo). Los días de un evento (modo eventos) el cuadrante ' +
     'es un apaño y las ausencias no quitan a nadie: se avisa. Las fechas, AAAA-MM-DD; el «hoy» por omisión es el día ' +
     'operativo (hasta las 05:00 sigue siendo ayer). No cambia nada.',
@@ -163,7 +166,6 @@ const turnosDePersona = {
       avisos.push(`No se ha podido leer el planificador de Barcelona: falta aplicar la migración ${b.faltaMigracion}.`);
     } else if (b) {
       bcnDe = new Map(b.dias.map(x => [x.fecha, x]));
-      avisos.push('En Barcelona el planificador no lleva ausencias: un día sin turno allí es que libra o que no tiene plaza.');
     } else if (m.conductor.sede === 'barcelona') {
       avisos.push('Es una ficha de Barcelona sin ninguna cuenta de BOLT enlazada: su planificador no la conoce.');
     }
@@ -185,10 +187,11 @@ const turnosDePersona = {
 
 // ── cuadrante_del_dia ───────────────────────────────────────────────────────
 
-/** Los grupos de Barcelona: allí no hay ausencias, así que son tres. */
+/** Los grupos de Barcelona. */
 const GRUPOS_BARCELONA = {
   sale: 'Sale (lo lleva su fijo o el correturnos del cuadrante)',
   libra: 'Libra su fijo y el cuadrante no tiene correturnos de ese turno: no sale, es lo planificado',
+  ausente: 'NO SALE · quien lo lleva está fuera (vacaciones, baja médica, permiso…) y nadie le cubre',
   sin_nadie: 'NO SALE · nadie lo lleva (plaza sin fijo o casilla de correturnos vacía)',
 };
 
@@ -271,7 +274,8 @@ async function cuadranteMadrid(d, args) {
 /**
  * Barcelona: su tablero de un día (sin el promedio de horas), puesto en la
  * misma forma que Madrid. Allí cada turno de cada coche es 'trabaja' (su fijo),
- * 'cubre-ct' (lo coge la casilla de correturnos del cuadrante), 'libra' o 'hueco'.
+ * 'cubre-ct' (lo coge la casilla de correturnos del cuadrante), 'libra', 'hueco'
+ * o 'parado' (el coche no puede salir: va con los no operativos).
  */
 async function cuadranteBarcelona(d, args) {
   const t = await barcelona.cuadranteDelDia({ fecha: d });
@@ -296,9 +300,23 @@ async function cuadranteBarcelona(d, args) {
       else if (estado === 'libra') {
         grupo = 'libra';
         motivo = `Libra el fijo${descanso ? ` (${descanso})` : ''} y el cuadrante no tiene correturnos de ese turno`;
-      } else {
+      } else if (estado === 'parado') {
         grupo = 'sin_nadie';
-        motivo = fijo ? 'Libra el fijo y la casilla de correturnos del cuadrante está vacía' : 'Plaza sin fijo';
+        persona = fijo; plaza = fijo ? 'Fijo' : '';
+        motivo = `El coche no puede salir: ${c.parado ? c.parado.etiqueta : 'parado'}`;
+      } else {
+        // Un hueco: o quien le toca está fuera (el fijo, o el CT el día que libra
+        // el fijo), o no hay nadie puesto.
+        const ct = ctEn.get(`${c.matricula}|${turno}`) || null;
+        const leToca = fijo && !fijo.libraHoy ? fijo : ct;
+        const a = leToca && leToca.ausencia;
+        if (a) {
+          grupo = 'ausente'; persona = leToca; plaza = leToca === fijo ? 'Fijo' : 'CT';
+          motivo = `${a.etiqueta}${a.hasta ? ` hasta el ${a.hasta.split('-').reverse().join('/')}` : ''}`;
+        } else {
+          grupo = 'sin_nadie';
+          motivo = fijo ? 'Libra el fijo y la casilla de correturnos del cuadrante está vacía' : 'Plaza sin fijo';
+        }
       }
       const fila = { matricula: c.matricula, zona: q ? q.zona || null : null, cuadrante: q ? q.numero : null, grupo };
       if (persona) {
@@ -310,8 +328,9 @@ async function cuadranteBarcelona(d, args) {
       }
       if (motivo) fila.motivo = motivo;
       if (descanso && grupo !== 'sale') fila.descanso = descanso;
-      if (!c.activo) fila.estado_coche = c.estadoBolt || 'no está activo';
-      return { operativo: !!c.activo, grupo, zona: fila.zona || '', cuadrante: fila.cuadrante, fila };
+      if (c.parado) fila.estado_coche = c.parado.etiqueta;
+      else if (!c.activo) fila.estado_coche = c.estadoBolt || 'no está activo';
+      return { operativo: !!c.activo && !c.parado, grupo, zona: fila.zona || '', cuadrante: fila.cuadrante, fila };
     }),
   }));
   const entra = filtroDe(args, porTurno.flatMap(x => x.coches), 'barcelona');
@@ -321,7 +340,7 @@ async function cuadranteBarcelona(d, args) {
       turno: x.codigo, etiqueta: x.etiqueta, horario: null, coches: x.coches.filter(entra), grupos: GRUPOS_BARCELONA, args,
     })),
     grupos: GRUPOS_BARCELONA,
-    aviso: 'En Barcelona el planificador no lleva ausencias, y el horario de cada turno no es fijo.',
+    aviso: 'En Barcelona el horario de cada turno no es fijo.',
   };
 }
 
@@ -337,7 +356,7 @@ const cuadranteDelDia = {
     'tiene correturnos). Con el resumen de cuántos salen de los operativos. Filtra por zona (Alcobendas, Getafe…), turno, ' +
     'número de cuadrante o solo los coches que no salen; por omisión, solo los coches operativos (los de taller, siniestro ' +
     'o baja, con incluir_no_operativos). Úsala para «¿quién sale mañana en Getafe?» o «¿qué coches se quedan parados esta ' +
-    'noche y por qué?». Sede madrid por omisión; barcelona va a su propio planificador (allí no hay ausencias ni horario ' +
+    'noche y por qué?». Sede madrid por omisión; barcelona va a su propio planificador (allí no hay horario ' +
     'fijo). Es el PLAN, no si ya han salido de verdad (eso es Control En directo); para los turnos de una sola persona, ' +
     'turnos_de_persona. El «hoy» por omisión es el día operativo (hasta las 05:00 sigue siendo ayer). Sin filtros es la ' +
     'flota entera: si sale «recortada», filtra. No cambia nada.',

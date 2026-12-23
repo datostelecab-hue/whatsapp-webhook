@@ -22,6 +22,7 @@
 'use strict';
 
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 const tablero = require('../../services/tablero');
 const avisos = require('../../services/avisos');
 const organizacion = require('../../services/organizacion');
@@ -71,9 +72,9 @@ const TIPOS = {
     async contar(cli, v, hoy) {
       try {
         return (await cli.query(
-          `SELECT count(*)::int AS n FROM conductor_estado_hist h
+          `SELECT count(*)::int AS n FROM conductor_estado_hist h JOIN conductor c ON c.id = h.conductor_id
             WHERE h.estado = 'baja_medica' AND h.hasta IS NULL AND h.desde <= $1::date
-              AND (h.hasta_previsto IS NULL OR h.hasta_previsto < $2::date)`, [v.hasta, hoy])).rows[0].n;
+              AND (h.hasta_previsto IS NULL OR h.hasta_previsto < $2::date)${await sedeFicha.situacionDeMadrid('h', 'c')}`, [v.hasta, hoy])).rows[0].n;
       } catch (e) { if (e.code === '42P01' || e.code === '42703') return 0; throw e; }
     },
   },

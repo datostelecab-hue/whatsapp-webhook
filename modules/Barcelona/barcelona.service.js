@@ -277,16 +277,19 @@ const olvidarPromediosSi = desde => { if (desde < hoyMadrid()) promediosGuardado
  */
 async function tablero({ fecha } = {}) {
   const dia = esFecha(fecha) ? fecha : hoyMadrid();
-  let conductores, coches, plan, est;
+  // Los avisos de los días que vienen, solo si el que se mira no ha pasado.
+  const fin = dia >= hoyMadrid() ? sumar(dia, DIAS_AVISO) : null;
+  let conductores, coches, plan, est, sinContrato, planProximo, bajasProximas;
   try {
-    [conductores, coches, plan, est] = await Promise.all([
-      repo.conductores(SEDE), repo.coches(SEDE), repo.planEntre(SEDE, dia, dia), repo.estructura(SEDE),
+    [conductores, coches, plan, est, sinContrato, planProximo, bajasProximas] = await Promise.all([
+      repo.conductores(SEDE), repo.coches(SEDE), repo.planEntre(SEDE, dia, dia), repo.estructura(SEDE), repo.sinContrato(SEDE, dia),
+      fin ? repo.planEntre(SEDE, dia, fin) : null, fin ? repo.sinContrato(SEDE, fin) : [],
     ]);
   } catch (e) {
     // Sin db/181, db/234 o db/236 la pantalla lo dice (con cuál) en vez de dar un error.
     return { faltaMigracion: await migracionQueFalta(e), fecha: dia, hoy: hoyMadrid() };
   }
-  return armarTablero({ dia, conductores, coches, plan, est, promedioDe: await promedios() });
+  return armarTablero({ dia, conductores, coches, plan, est, sinContrato, planProximo, bajasProximas, promedioDe: await promedios() });
 }
 
 // ── PARA LOS ASISTENTES DE IA (14/12/2026): leer, nada más ──────────────────
@@ -318,14 +321,14 @@ async function cuadranteDelDia({ fecha } = {}) {
  * LOS TURNOS DE UNA FICHA ENTRE DOS FECHAS, día a día, con las reglas de
  * barcelona.plan (planDelDia: los fijos que no libran y lo que coge cada
  * casilla de CT). La ficha llega a sus cuentas de BOLT por sede_conductor_bolt
- * (db/319); una ficha puede tener más de una. Aquí no hay ausencias (las
- * personas eran cuentas de BOLT hasta db/319, Barcelona.md), así que cada día
- * es 'trabaja', 'libra' (tiene plaza o casilla ese día y no le toca) o
- * 'sin_plaza'.
+ * (db/319); una ficha puede tener más de una. Cada día es 'trabaja', 'ausente'
+ * (de vacaciones, de baja o de permiso según su ficha, 23/12/2026; con `motivo`),
+ * 'libra' (tiene plaza o casilla ese día y no le toca) o 'sin_plaza'. Si le toca
+ * trabajar en un coche parado, el turno lleva `cocheParado` («En taller»).
  *
  * Las fechas, 'AAAA-MM-DD' en orden, las comprueba quien llama (y el tope).
  * null si la ficha no tiene ninguna cuenta de Barcelona.
- * → { cuentas, dias: [{ fecha, estado, turnos: [{ turno, matricula, plaza, cuadrante, zona }] }] }
+ * → { cuentas, dias: [{ fecha, estado, motivo?, turnos: [{ turno, matricula, plaza, cuadrante, zona, cocheParado? }] }] }
  *   o { faltaMigracion }.
  */
 async function turnosDe({ conductorId, desde, hasta } = {}) {
@@ -349,20 +352,65 @@ async function turnosDe({ conductorId, desde, hasta } = {}) {
   for (let d = desde; d <= hasta; d = sumar(d, 1)) {
     const turnos = reglas.planDelDia(d).filter(a => uuids.has(a.uuid)).map(a => {
       const q = cuadrante.get(String(reglas.cuadranteDe(a.matricula, d)));
+      const parado = reglas.paradoDe(a.matricula, d);
       return {
         turno: a.turno, matricula: a.matricula, plaza: a.rol === 'ct' ? 'CT' : 'Fijo',
         cuadrante: q ? Number(q.numero) : null, zona: q && q.zonaId ? (zona.get(String(q.zonaId)) || null) : null,
+        ...(parado ? { cocheParado: parado.etiqueta } : {}),
       };
     }).sort((a, b) => TURNOS.indexOf(a.turno) - TURNOS.indexOf(b.turno) || a.matricula.localeCompare(b.matricula));
     const tienePlaza = reglas.vigentesEn(d).some(a => uuids.has(a.uuid))
       || reglas.casillasVigentes(d).some(c => c.uuid && uuids.has(c.uuid));
-    dias.push({ fecha: d, estado: turnos.length ? 'trabaja' : (tienePlaza ? 'libra' : 'sin_plaza'), turnos });
+    const fuera = turnos.length ? null : [...uuids].map(u => reglas.ausenciaDe(u, d)).find(Boolean) || null;
+    dias.push({
+      fecha: d, estado: turnos.length ? 'trabaja' : fuera ? 'ausente' : (tienePlaza ? 'libra' : 'sin_plaza'),
+      ...(fuera ? { motivo: fuera.etiqueta } : {}), turnos,
+    });
   }
   return { cuentas: uuids.size, dias };
 }
 
+// Con cuántos días de antelación avisa el tablero de que hay que cambiar a alguien.
+const DIAS_AVISO = 7;
+
+/**
+ * LO QUE HABRÁ QUE CAMBIAR EN LOS DÍAS SIGUIENTES a `dia`: los avisos de cada
+ * uno (barcelona.plan.avisosDelDia) y los contratos que acaban, una línea por
+ * persona y plaza con el primer día (`fecha`) y cuántos son (`dias`). Lo que ya
+ * se avisa ese mismo día no se repite.
+ */
+function avisosProximos(dia, plan, bajas, yaHoy) {
+  const clave = a => [a.motivo, a.uuid, a.rol, a.rol === 'ct' ? a.jornada : `${a.matricula}|${a.turno}`].join('|');
+  const vistos = new Set(yaHoy.map(clave));
+  const reglas = P.crear(plan);
+  const bajaDe = new Map((bajas || []).map(x => [x.uuid, x.baja]));
+  const out = new Map();
+  const apuntar = (a, fecha) => {
+    const k = clave(a);
+    if (vistos.has(k)) return;
+    if (out.has(k)) out.get(k).dias++; else out.set(k, { ...a, fecha, dias: 1 });
+  };
+  for (let i = 1; i <= DIAS_AVISO; i++) {
+    const d = sumar(dia, i);
+    const sinContratoYa = uuid => bajaDe.has(uuid) && bajaDe.get(uuid) < d;
+    reglas.avisosDelDia(d).filter(a => !sinContratoYa(a.uuid)).forEach(a => apuntar(a, d));
+    plazasSinContrato(reglas, d, new Map([...bajaDe].filter(([, baja]) => baja < d))).forEach(a => apuntar(a, d));
+  }
+  return [...out.values()].sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+
+/** Las plazas (de fijo y de casilla) que ese día siguen a nombre de quien ya no tiene contrato. `bajaDe`: uuid → su último día. */
+function plazasSinContrato(reglas, dia, bajaDe) {
+  return [...reglas.vigentesEn(dia).filter(a => a.rol === 'fijo'), ...reglas.casillasVigentes(dia).filter(c => c.uuid)]
+    .filter(a => bajaDe.has(a.uuid)).map(a => ({
+      motivo: 'baja', uuid: a.uuid, rol: a.matricula ? 'fijo' : 'ct', matricula: a.matricula || null, turno: a.turno || null,
+      ...(a.matricula ? {} : { cuadranteId: a.cuadranteId, jornada: a.jornada }),
+      por: { estado: 'baja_empresa', etiqueta: 'Baja en la empresa', desde: sumar(bajaDe.get(a.uuid), 1), hasta: null },
+    }));
+}
+
 /** El tablero, con los datos ya leídos. */
-function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
+function armarTablero({ dia, conductores, coches, plan, est, sinContrato = [], planProximo = null, bajasProximas = [], promedioDe }) {
   const reglas = P.crear(plan);
   // Las plazas de fijo de ese día (y, en un día de antes de db/236, los CT por coche).
   const vig = reglas.vigentesEn(dia);
@@ -370,9 +418,15 @@ function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
   const cuenta = new Map(conductores.map(c => [c.uuid, c]));
   const numeroDe = new Map(est.cuadrantes.map(q => [String(q.id), Number(q.numero)]));
 
+  const bajaDe = new Map((sinContrato || []).map(x => [x.uuid, x.baja]));
+  // `ausencia`: por qué está fuera ese día según su ficha ({ estado, etiqueta,
+  // desde, hasta }), o null. `bajaEl`: el último día de su contrato, si ya no tiene.
   const base = uuid => {
     const c = cuenta.get(uuid) || {};
-    return { uuid, nombre: c.nombre || 'Cuenta de BOLT desconocida', telefono: c.telefono || '', activa: activa(c) };
+    return {
+      uuid, nombre: c.nombre || 'Cuenta de BOLT desconocida', telefono: c.telefono || '', activa: activa(c),
+      ausencia: reglas.ausenciaDe(uuid, dia), bajaEl: bajaDe.get(uuid) || null,
+    };
   };
   /** Los días de la semana que coge una casilla (con los descansos de ese día). */
   const diasDe = c => P.limpiarDias(reglas.cubreSemana(c, dia).map(x => x.dia));
@@ -386,7 +440,7 @@ function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
     const hoy = reglas.ctDeLaCasilla(c, dia);
     return {
       ...base(c.uuid), desde: c.desde, hasta: c.hasta || null, rol: 'ct', dias: diasDe(c),
-      libraHoy: !hoy, trabajaHoy: !!hoy, promedio: promedioDe(c.uuid),
+      libraHoy: !reglas.cubreEl(c, dia), trabajaHoy: !!hoy, promedio: promedioDe(c.uuid),
     };
   };
   /** Dónde está cada uno ese día: sus plazas de fijo y su casilla (con lo que coge ese día). */
@@ -400,7 +454,7 @@ function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
       return {
         matricula: hoy ? hoy.matricula : null, turno: hoy ? hoy.turno : null, rol: 'ct',
         cuadranteId: c.cuadranteId, cuadrante: numeroDe.get(c.cuadranteId) || null, jornada: c.jornada, dias: diasDe(c),
-        desde: c.desde, hasta: c.hasta || null, libraHoy: !hoy, trabajaHoy: !!hoy,
+        desde: c.desde, hasta: c.hasta || null, libraHoy: !reglas.cubreEl(c, dia), trabajaHoy: !!hoy,
       };
     }),
   ];
@@ -441,6 +495,8 @@ function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
       matricula: mat, modelo: c.modelo || '', enBolt: !!c.enBolt, enErp: !!c.enErp,
       activo: c.huerfana ? false : cocheActivo(c), estadoBolt: c.estado || '',
       cuadranteId: cuadranteDe.get(mat) || null,
+      // Por qué no puede salir ese día, según Vehículos ({ estado, etiqueta, desde, hasta }), o null.
+      parado: reglas.paradoDe(mat, dia),
       descansoTurno: { dia: reglas.descansoDe(mat, 'dia', dia), noche: reglas.descansoDe(mat, 'noche', dia) },
       plazas: { fijoDia: fijo('dia'), fijoNoche: fijo('noche') },
       turnos: { dia: reglas.estadoDelTurno(mat, 'dia', dia), noche: reglas.estadoDelTurno(mat, 'noche', dia) },
@@ -501,22 +557,43 @@ function armarTablero({ dia, conductores, coches, plan, est, promedioDe }) {
   const conPlaza = new Set([...vig.map(a => a.uuid), ...casillasHoy.filter(c => c.uuid).map(c => c.uuid)]);
   const sinPlaza = activos.filter(c => !conPlaza.has(c.uuid)).map(c => suelta(c.uuid));
 
+  // ── HAY QUE CAMBIAR CONDUCTORES (23/12/2026). Camilo: «que se vea en el
+  // planificador de Barcelona la situación del coche y que avise si hay que
+  // cambiar conductores». Los de barcelona.plan.avisosDelDia (el coche parado de
+  // quien trabaja ese día; quien está fuera y no lo lleva nadie) y, además, las
+  // plazas a nombre de quien ya no tiene contrato: el plan las sigue contando
+  // (lo suyo es dejarlas libres), así que solo se dice.
+  // Cada aviso de coche lleva los coches que pueden salir ese día con la plaza
+  // de ese turno sin fijo: a dónde se le puede mover.
+  const conPlazaLibre = turno => filas.filter(f => f.activo && !f.parado && f.enErp
+    && !(turno === 'dia' ? f.plazas.fijoDia : f.plazas.fijoNoche)).map(f => f.matricula);
+  const conNombre = a => ({
+    ...a, nombre: base(a.uuid).nombre, cuadrante: numeroDe.get(String(a.cuadranteId || cuadranteDe.get(a.matricula))) || null,
+    ...(a.motivo === 'coche' && a.rol === 'fijo' ? { libres: conPlazaLibre(a.turno) } : {}),
+  });
+  const cambios = [...reglas.avisosDelDia(dia).filter(a => !bajaDe.has(a.uuid)), ...plazasSinContrato(reglas, dia, bajaDe)].map(conNombre);
+  const cambiosProximos = planProximo ? avisosProximos(dia, planProximo, bajasProximas, cambios).map(conNombre) : [];
+
   // ── Las cifras, de los coches que se pueden planificar. «Turnos» son los que
   // tienen que salir ese día (cubiertos + huecos); los que no salen porque
   // libra el fijo y no hay casilla que lo coja van aparte, en «libran»: no son
-  // huecos. Cubiertos: los que lleva su fijo y los que coge el CT.
+  // huecos. Ni los de un coche parado (en taller, siniestro…), en «parados» (los
+  // coches). Cubiertos: los que lleva su fijo y los que coge el CT.
   const estados = filas.filter(f => f.activo).flatMap(f => [f.turnos.dia, f.turnos.noche]);
   return {
     fecha: dia, hoy: hoyMadrid(),
     zonas, cuadrantes, coches: filas,
     conductores: activos.map(c => suelta(c.uuid)),
     sinPlaza,
+    cambios, cambiosProximos,
     resumen: {
       coches: filas.filter(f => f.activo).length,
-      turnos: estados.filter(x => x !== 'libra').length,
+      turnos: estados.filter(x => x !== 'libra' && x !== 'parado').length,
       cubiertos: estados.filter(x => x === 'trabaja' || x === 'cubre-ct').length,
       huecos: estados.filter(x => x === 'hueco').length,
       libran: estados.filter(x => x === 'libra').length,
+      parados: filas.filter(f => f.parado).length,
+      cambios: cambios.length,
       sinPlaza: sinPlaza.length,
       casillas: cuadrantes.reduce((s, q) => s + q.casillas.length, 0),
     },
@@ -715,6 +792,33 @@ async function comprobarAsignar(body = {}) {
 function ctPorCoche() {
   throw aviso('Los correturnos ya no van por coche: son casillas del cuadrante (día, noche o todoturno). ' +
     'Usa «+ CT» en la cabecera del cuadrante y asigna a la persona en su casilla.');
+}
+
+// ── LA SITUACIÓN DEL COCHE (23/12/2026) ─────────────────────────────────────
+
+// Lo que se puede poner desde aquí. «Operativo» en Barcelona se guarda como
+// «Baja» (B): así vive aquí todo coche que trabaja, para que no salga en el
+// cuadrante de Madrid (ver repo.paradosEntre). Reservado, Transporte y
+// Operativo (R, T, O) no se ofrecen por lo mismo: son visibles allí.
+const ESTADOS_COCHE = { operativo: 'B', X: 'X', S: 'S', P: 'P', E: 'E' };
+
+/**
+ * CAMBIA LA SITUACIÓN DE UN COCHE, desde hoy: en taller, siniestro, policía,
+ * emergencia, o de nuevo operativo. Es la de Vehículos, por su mismo servicio
+ * (con su historial), y no toca a sus conductores: el tablero dice a quién hay
+ * que cambiar. La baja del coche no va por aquí: es de Vehículos.
+ */
+async function estadoCoche(body = {}, usuarioId) {
+  const mat = normMat(body.matricula);
+  const nuevo = ESTADOS_COCHE[String(body.estado || '')];
+  if (!nuevo) throw aviso('Elige una situación: operativo, en taller, siniestro, policía o emergencia.');
+  const v = await repo.vehiculoDe(SEDE, mat);
+  if (!v) throw aviso(`El ${mat || '(sin matrícula)'} no está en Vehículos como coche de Barcelona: dalo de alta allí para poder ponerle su situación.`);
+  if (v.estado !== nuevo) {
+    await require('../Vehiculos/vehiculos.service').actualizar(v.id, { estado: nuevo }, usuarioId);
+    console.log(`🚗 [BARCELONA] ${mat}: ${v.estado} → ${nuevo}`);
+  }
+  return { cambio: v.estado !== nuevo, tablero: await tablero({ fecha: body.fecha }) };
 }
 
 // ── LA LIBRANZA DE CADA FIJO ────────────────────────────────────────────────
@@ -1238,12 +1342,12 @@ async function cuentasDeLaFicha(conductorId) {
 }
 
 module.exports = {
-  SEDE, tablero, asignar, fijarDescanso, ctPorCoche,
+  SEDE, tablero, asignar, fijarDescanso, ctPorCoche, estadoCoche,
   crearZona, cambiarZona, crearCuadrante, cambiarCuadrante, borrarCuadrante, cocheEnCuadrante,
   agregarCasilla, personaCasilla, quitarCasilla, planificadorExcel,
   hoyMadrid, ratos, planParaHoras, cochesPlanificados, reporte, reporteExcel, cocheActivo, reporteSemanal, reporteSemanalExcel,
   // El promedio del mes (sin letra), también para el Control de Barcelona (21/12/2026).
-  promedios,
+  promedios, olvidarPromediosSi,
   // Para los asistentes de IA (modules/IA/herramientas/turnos.js): solo leen.
   cuadranteDelDia, turnosDe,
   // Para preparar un cambio sin hacerlo (herramientas/planificador_cambios.js): solo leen.

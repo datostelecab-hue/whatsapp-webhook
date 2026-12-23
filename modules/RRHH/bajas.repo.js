@@ -4,6 +4,7 @@
 'use strict';
 
 const db = require('../../services/db');
+const sedeFicha = require('../../services/repo/sedeFicha');
 
 const q = (cli, sql, p) => (cli ? cli.query(sql, p) : db.consulta(sql, p));
 
@@ -24,9 +25,13 @@ const SITUACION = `
     JOIN conductor c ON c.id = h.conductor_id
    WHERE h.estado = 'baja_medica'`;
 
-/** Las bajas abiertas y las cerradas en los últimos `dias`. */
+/**
+ * Las bajas abiertas y las cerradas en los últimos `dias`, de la gente de MADRID:
+ * es la lista del FIE y de sus tarjetas de comprobar. Las de Barcelona se llevan
+ * en su Plantilla (23/12/2026).
+ */
 async function lista(dias = 60) {
-  return (await db.consulta(`${SITUACION} AND (h.hasta IS NULL OR h.hasta >= CURRENT_DATE - $1::int) ORDER BY (h.hasta IS NULL) DESC, h.desde DESC`, [dias])).rows;
+  return (await db.consulta(`${SITUACION}${await sedeFicha.situacionDeMadrid('h', 'c')} AND (h.hasta IS NULL OR h.hasta >= CURRENT_DATE - $1::int) ORDER BY (h.hasta IS NULL) DESC, h.desde DESC`, [dias])).rows;
 }
 
 async function situacion(cli, id) {

@@ -116,6 +116,14 @@ Desde db/319 Barcelona tiene fichas, con el **contrato aparte** del de Madrid (C
 
 El detalle está en [[Barcelona]], «La Plantilla».
 
+### Las ausencias, cada una en su sede (23/12/2026)
+
+Las situaciones de las dos sedes van en la misma tabla, `conductor_estado_hist`, así que lo de Madrid que la lee sin pasar por el contrato lleva su filtro (`services/repo/sedeFicha.js`):
+- **`situacionDeMadrid(h, c)`**: el tramo es de una ficha de Madrid y no cae dentro de un contrato de Barcelona. Es para listar y contar.
+- **`sinLaOtraSede(h)`**: solo lo segundo, para cuando ya se sabe de qué persona se habla (alguien de Madrid que pasó a Barcelona).
+
+Lo llevan la lista de bajas médicas, los avisos de nómina pendientes, el saldo y los solapes de vacaciones y las ausencias de la nómina. La bitácora, las incorporaciones y las vistas de BI ya parten del contrato de Madrid.
+
 ## Barcelona con los módulos de Madrid (16/12/2026, db/331)
 
 Camilo: *«Hagamos un plan para que Barcelona quede también con muchos módulos como Madrid»*. Eligió las **vistas comunes**: las tablas de Barcelona siguen aparte (lo de Madrid no las ve), y por encima hay vistas que juntan las dos sedes con una columna `sede`. Un módulo de Madrid sirve a Barcelona leyendo de ahí y filtrando por su sede. El orden: **flota y taller → portal y bot → RR. HH. → control**. RR. HH. va después porque sus módulos dependen unos de otros, y porque **Barcelona tiene otro convenio** (vacaciones, nóminas y sanciones esperan a su texto). El plan entero está fuera del repositorio (`.claude/plans`).

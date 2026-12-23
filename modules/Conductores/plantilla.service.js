@@ -398,6 +398,17 @@ async function revisarCapacidad(id, desde, hasta, datos) {
   return nota ? { ...datos, motivo: juntar(datos.motivo, nota) } : datos;
 }
 
+// ── EL CONVENIO ES EL DE CADA SEDE (23/12/2026) ───────────────────────────
+// La Plantilla de Barcelona pone las situaciones por aquí (la misma tabla, las
+// mismas llaves y las mismas comprobaciones de fechas), pero Barcelona tiene
+// OTRO convenio. Lo que sale del de Madrid —lo que da cada permiso, el banco de
+// asuntos propios, la capacidad de la flota y los días que libra en vacaciones—
+// solo se le aplica a la gente de Madrid. Lo de la paternidad y maternidad es la
+// ley y vale para todos. La sede la pone el servicio que llama en `quien.sede`
+// (nunca el cuerpo de la petición); sin ella, Madrid.
+const conConvenioDeMadrid = quien => ((quien || {}).sede || 'madrid') === 'madrid';
+const paraEscribir = quien => ({ ...(quien || {}), libraOpcional: !conConvenioDeMadrid(quien) });
+
 /**
  * Las llaves y las cuentas de una ausencia antes de ponerla: la de aprobar
  * vacaciones (y la capacidad de la flota), la de validar permisos (y lo que da
@@ -409,11 +420,11 @@ async function revisarCapacidad(id, desde, hasta, datos) {
 async function revisarLlavesYCuentas(id, datos, hasta, quien) {
   if (sonVacaciones((datos || {}).estado)) {
     await aprobarVac.exigir((quien || {}).usuarioId);
-    datos = await revisarCapacidad(id, datos.desde, hasta, datos);
+    if (conConvenioDeMadrid(quien)) datos = await revisarCapacidad(id, datos.desde, hasta, datos);
   }
   if (aprobarPer.esPermiso((datos || {}).estado)) {
     await aprobarPer.exigir((quien || {}).usuarioId);
-    const nota = await permisosConvenio.revisar(Number(id), { estado: codigo(datos.estado), tipo: datos.tipoPermiso,
+    const nota = conConvenioDeMadrid(quien) && await permisosConvenio.revisar(Number(id), { estado: codigo(datos.estado), tipo: datos.tipoPermiso,
       desde: datos.desde, hasta }, datos.motivoExceso);
     if (nota) datos = { ...datos, motivo: juntar(datos.motivo, nota) };
   }
@@ -422,7 +433,7 @@ async function revisarLlavesYCuentas(id, datos, hasta, quien) {
 
 const cambiarSituacion = async (id, datos, quien) => {
   datos = await revisarLlavesYCuentas(id, datos, datos && datos.hastaPrevisto, quien);
-  return { vigencia: await con.cambiarSituacion(Number(id), datos, quien) };
+  return { vigencia: await con.cambiarSituacion(Number(id), datos, paraEscribir(quien)) };
 };
 
 /**
@@ -431,7 +442,7 @@ const cambiarSituacion = async (id, datos, quien) => {
  */
 const anadirAusencia = async (id, datos, quien) => {
   datos = await revisarLlavesYCuentas(id, datos, datos && datos.hasta, quien);
-  return con.anadirAusencia(Number(id), datos, quien);
+  return con.anadirAusencia(Number(id), datos, paraEscribir(quien));
 };
 
 /**
@@ -463,7 +474,7 @@ const revisarPermisoEditado = async (id, filaId, datos, quien) => {
   }
   if (!aprobarPer.esPermiso(t.estado) && !aprobarPer.esPermiso(estado)) return datos;
   await aprobarPer.exigir((quien || {}).usuarioId);
-  if (!aprobarPer.esPermiso(estado)) return datos;
+  if (!aprobarPer.esPermiso(estado) || !conConvenioDeMadrid(quien)) return datos;
   const nota = await permisosConvenio.revisar(Number(id), {
     estado, tipo: datos.tipoPermiso !== undefined ? datos.tipoPermiso : t.leave_type_code,
     desde: datos.desde || t.desde, hasta: datos.hasta !== undefined ? datos.hasta : t.hasta, excluirId: Number(filaId),
@@ -849,7 +860,7 @@ const documentosQueVencen = dias => docs.porVencer({ dias });
  */
 async function comprobarSituacion(id, datos = {}, quien = {}) {
   const d = await revisarLlavesYCuentas(id, datos, datos.hastaPrevisto, quien);
-  const r = await con.comprobarSituacion(Number(id), d);
+  const r = await con.comprobarSituacion(Number(id), d, paraEscribir(quien));
   const toca = r.finContrato ? { seCierran: [], seQuitan: [] } : await con.loQueReemplaza(Number(id), { desde: d.desde, hasta: r.previsto });
   return { datos: d, etiqueta: r.cat.etiqueta, finContrato: !!r.finContrato, previsto: r.previsto || null, conSolapes: !!r.conSolapes, ...toca };
 }
@@ -860,7 +871,7 @@ async function comprobarSituacion(id, datos = {}, quien = {}) {
  */
 async function comprobarAusencia(id, datos = {}, quien = {}) {
   const d = await revisarLlavesYCuentas(id, datos, datos.hasta, quien);
-  const r = await con.comprobarAusencia(Number(id), d);
+  const r = await con.comprobarAusencia(Number(id), d, paraEscribir(quien));
   return { datos: d, etiqueta: r.cat.etiqueta, vacacionesRecortadas: r.vacPisadas.length, fondoPartido: r.fondos.length };
 }
 
@@ -965,6 +976,8 @@ const comprobarTelefono = (id, e164) => con.comprobarTelefono(Number(id), e164);
 
 /** Sus tramos de situación, sin motivos ni tipo de permiso (ver conductores.repo.situacionesDe). */
 const situacionesDe = (id, opciones) => con.situacionesDe(Number(id), opciones || {});
+/** Su historial de situaciones, con quién lo puso y su ticket (lo enseña también la ficha de Barcelona). */
+const historialDeSituaciones = id => con.historialDeSituaciones(Number(id));
 
 module.exports = {
   paraLaPantalla, lista, mediaDelMes, ficha, hoja, catalogos, campos, buscarPersona,
@@ -981,5 +994,5 @@ module.exports = {
   retirarDocumento, descargarDocumento, documentosQueVencen,
   // Comprobar sin escribir (los asistentes de IA, 14/12/2026).
   comprobarSituacion, comprobarAusencia, comprobarEdicionAusencia, comprobarBorradoAusencia, comprobarCorreccionVacaciones,
-  comprobarBaja, comprobarCancelarBaja, comprobarTelefono, situacionesDe,
+  comprobarBaja, comprobarCancelarBaja, comprobarTelefono, situacionesDe, historialDeSituaciones,
 };

@@ -460,6 +460,17 @@ async function ponerleCara(situaciones) {
 }
 
 /**
+ * EL HISTORIAL DE SITUACIONES de una persona, como lo enseña la ficha: cada
+ * tramo con su etiqueta, quién lo puso y su ticket. Lo pide también la ficha de
+ * Barcelona (23/12/2026): es la misma tabla para las dos sedes.
+ */
+async function historialDeSituaciones(id) {
+  const situaciones = await vig.historial('situacion', Number(id));
+  await ponerleCara(situaciones);
+  return situaciones;
+}
+
+/**
  * A cada periodo de empleo cerrado, quién le dio la baja y cuándo (ver
  * QUIEN_BAJA): `baja_por`, `baja_iniciales` y `baja_puesta_at`. Se casa por la
  * fecha, y si hay varias apuntes con la misma, manda el último.
@@ -488,13 +499,12 @@ async function ficha(id, { momento } = {}) {
   // El grueso sale de la capa común de vigencias: ni un SQL repetido.
   const [empleos, situaciones, turnos, telefonos, libranzas] = await Promise.all([
     vig.historial('empleo', id),
-    vig.historial('situacion', id),
+    historialDeSituaciones(id),
     vig.historial('turnoConductor', id),
     vig.historial('telefono', id),
     vig.historial('libranza', id),
   ]);
 
-  await ponerleCara(situaciones);
   await conQuienDioLaBaja(id, empleos);
 
   const cuentas = (await db.consulta(
@@ -935,9 +945,9 @@ async function tipoDePermiso(estado, tipo) {
  * Una ausencia NO cierra la asignación: la persona conserva su plaza. Eso ya
  * está decidido en el esquema y aquí solo se respeta.
  */
-async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipoPermiso, libraDias }, { usuarioId } = {}) {
+async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipoPermiso, libraDias }, { usuarioId, libraOpcional } = {}) {
   const { finContrato, previsto, tipo, libra, conSolapes } =
-    await comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias });
+    await comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias }, { libraOpcional });
   // Irse de la empresa, por la puerta de la baja (ver comprobarSituacion).
   if (finContrato) return bajaOProgramada(id, { fecha: desde, motivo }, { usuarioId });
   return conLibraDias(() => db.transaccion(async cli => {
@@ -965,7 +975,7 @@ async function cambiarSituacion(id, { estado, desde, hastaPrevisto, motivo, tipo
  * el tipo de permiso, los dos días que libra, si una baja recortaría unas
  * vacaciones y si es la baja en la empresa (`finContrato`: va por su puerta).
  */
-async function comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias } = {}) {
+async function comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermiso, libraDias } = {}, { libraOpcional } = {}) {
   if (!estado) throw new Error('Falta la situación');
   const cat = (await db.consulta(
     `SELECT codigo, etiqueta, fin_previsible, es_fin_contrato
@@ -1013,7 +1023,7 @@ async function comprobarSituacion(id, { estado, desde, hastaPrevisto, tipoPermis
   }
 
   const tipo = await tipoDePermiso(estado, tipoPermiso);
-  const libra = libraDeVacaciones(estado, libraDias);
+  const libra = libraDeVacaciones(estado, libraDias, libraOpcional);
   // Unas vacaciones encima de otras: «Cambiar situación» reemplaza lo vigente y
   // se llevaría por delante las que ya hay (con su ticket), saltándose la regla
   // de «solo a futuro». Para moverlas está «Corregir» (o «Cambiar las fechas»).
@@ -1066,9 +1076,16 @@ async function loQueReemplaza(id, { desde, hasta } = {}) {
  * en la situación de la plantilla o por tickets, debe de poner los días que debe
  * de librar según las vacaciones … solo por el periodo de vacaciones». Unas
  * vacaciones no entran sin ellos; cualquier otra ausencia no los lleva.
+ *
+ * `opcional` (23/12/2026): la gente de BARCELONA. Los días que libra están para
+ * contar las vacaciones con las reglas de Madrid, y Barcelona tiene otro
+ * convenio: allí se guardan si vienen, pero no se exigen. Lo decide el servicio
+ * (plantilla.service), nunca lo que manda la pantalla.
  */
-function libraDeVacaciones(estado, libraDias) {
-  return estado === 'vacaciones' ? diasLibra(libraDias) : null;
+function libraDeVacaciones(estado, libraDias, opcional = false) {
+  if (estado !== 'vacaciones') return null;
+  if (opcional && !(Array.isArray(libraDias) ? libraDias : String(libraDias == null ? '' : libraDias).split(',')).some(x => String(x).trim())) return null;
+  return diasLibra(libraDias);
 }
 /** Sin la migración db/233 la columna no existe: se dice cuál falta, no un error de SQL. */
 async function conLibraDias(fn) {
@@ -1125,8 +1142,9 @@ async function partirFondos(cli, id, fondos, desde, fin) {
  * Aquí no se cierra ni se recorta nada: o el tramo cabe en un hueco libre, o se
  * dice cuál es el que estorba. Nada se pierde en silencio.
  */
-async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipoPermiso, libraDias }, { usuarioId } = {}) {
-  const { cat, fin, tipo, libra, vacPisadas, fondos } = await comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias });
+async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipoPermiso, libraDias }, { usuarioId, libraOpcional } = {}) {
+  const { cat, fin, tipo, libra, vacPisadas, fondos } =
+    await comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias }, { libraOpcional });
 
   // TODO JUNTO O NADA. Partir el fondo y meter la ausencia son tres escrituras;
   // a medias quedaría alguien sin ningún tramo —o con dos— y eso lo leen la
@@ -1160,7 +1178,7 @@ async function anadirAusencia(id, { estado, desde, hasta, motivo, ticketId, tipo
  * vuelta, el tipo de permiso, los dos días que libra, las vacaciones que una
  * baja recortaría y los «Activo» de fondo que se parten.
  */
-async function comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias } = {}) {
+async function comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraDias } = {}, { libraOpcional } = {}) {
   if (!estado) throw new Error('Falta la situación');
   if (!desde) throw new Error('Falta el día en que empieza');
   const cat = (await db.consulta(
@@ -1180,7 +1198,7 @@ async function comprobarAusencia(id, { estado, desde, hasta, tipoPermiso, libraD
   }
   if (fin && fin < desde) throw new Error('La vuelta no puede ser anterior al día en que empieza la ausencia');
   const tipo = await tipoDePermiso(estado, tipoPermiso);
-  const libra = libraDeVacaciones(estado, libraDias);
+  const libra = libraDeVacaciones(estado, libraDias, libraOpcional);
 
   // El hueco se comprueba aquí para poder decir CUÁL estorba. La base también
   // lo impide —hay una restricción de exclusión—, pero su error no dice nada.
@@ -2936,6 +2954,6 @@ module.exports = {
   // Las comprobaciones de solo lectura de lo que escribe la ficha (14/12/2026):
   // las usan sus propias funciones de escribir y los asistentes de IA para
   // preparar un cambio sin tocar nada.
-  comprobarAusencia, comprobarSituacion, loQueReemplaza, comprobarEdicionAusencia, modoDeBaja, bajaProgramadaDe, situacionesDe,
+  comprobarAusencia, comprobarSituacion, loQueReemplaza, comprobarEdicionAusencia, modoDeBaja, bajaProgramadaDe, situacionesDe, historialDeSituaciones,
   comprobarTelefono,
 };
