@@ -571,7 +571,7 @@ Fuera, como antes: nómina, gestoría y el expediente de RR. HH. (las ausencias 
 El botón **«Situación»** y el **«Historial de situaciones»** de la ficha de Madrid, con el mismo catálogo: poner, añadir un tramo, corregirlo y quitarlo. La de hoy se ve en la ficha y en la lista («Baja médica · hasta el 05/01/2027»), y la próxima si hoy trabaja.
 
 - **Una sola pieza**: los diálogos son `public/assets/js/situacionConductor.js` y la usan las dos sedes. Las reglas son `Conductores/plantilla.service` y `conductores.repo`, que reciben la sede de la persona. La sede sale de su ficha, nunca de lo que mande la pantalla.
-- **Lo que NO se aplica**, porque es del convenio de Madrid y Barcelona tiene otro: los topes y saldos de los permisos, el banco de asuntos propios, la capacidad de vacaciones de la flota y los días que libra en vacaciones. Aquí esos días solo se apuntan.
+- **Lo que NO se aplica**, porque es del convenio de Madrid y Barcelona tiene otro: los topes y saldos de los permisos, el banco de asuntos propios, la capacidad de vacaciones de la flota y los días que libra en vacaciones. Aquí esos días solo se apuntan (lo eligió Camilo el 23/12/2026).
 - **Lo que sí**: las llaves de aprobar vacaciones y permisos (las de Madrid), «las vacaciones, solo a futuro» y las semanas de paternidad y maternidad, que son de ley.
 - **Quién puede**: quien tiene la llave de Plantilla. «Baja en la empresa» cierra su contrato de Barcelona, pide causa y es solo de RR. HH.
 - **Una ausencia no pasa del contrato** (`cerrarSituaciones`): al dar de baja o corregir la fecha se recorta la abierta y se borran las posteriores. No se toca si el contrato siguiente empieza al otro día (de ETT a propia) ni si la baja está programada.
