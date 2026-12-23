@@ -22,14 +22,19 @@ const vrepo = require('../modules/VacacionesOficina/vacacionesOficina.repo');
 const usuarios = require('../modules/Usuarios/usuarios.service');
 const calendario = require('../services/calendario');
 
-/** Los festivos de Madrid que el calendario ya tiene: un lunes festivo no cuenta como día de permiso. */
+/**
+ * Los festivos que cuenta el módulo: los del calendario de Madrid y, de los años
+ * sin cargar, el 1 y el 6 de enero. Con solo los del calendario, la semana del 1
+ * de enero de 2027 parecía laborable entera y no lo es.
+ */
 let FESTIVOS = new Set();
-const cargarFestivos = async () => { FESTIVOS = new Set((await calendario.de('madrid')).festivos || []); };
+const cargarFestivos = async () => { FESTIVOS = vac._festivosDe(await calendario.de('madrid'), calendario.hoy()); };
 
-/** El primer lunes posterior a una fecha que no sea festivo: un día laborable seguro. */
-function lunesDespues(d) {
+/** El primer lunes posterior a una fecha con `dias` días seguidos sin festivos, él incluido (5 = la semana de lunes a viernes). */
+function lunesDespues(d, dias = 1) {
+  const conFestivo = lunes => Array.from({ length: dias }, (_, i) => calendario.sumarDias(lunes, i)).some(x => FESTIVOS.has(x));
   let x = calendario.sumarDias(d, 1);
-  while (new Date(x + 'T12:00:00Z').getUTCDay() !== 1 || FESTIVOS.has(x)) x = calendario.sumarDias(x, 1);
+  while (new Date(x + 'T12:00:00Z').getUTCDay() !== 1 || conFestivo(x)) x = calendario.sumarDias(x, 1);
   return x;
 }
 
@@ -74,7 +79,7 @@ test('asuntos propios: un banco aparte que no resta vacaciones; pedir, aprobar y
   await usuarios.fijarFechaAlta(p.ana.id, '2025-01-01', p.firma);
   const hoy = calendario.hoy();
   const anos = Number(hoy.slice(0, 4)) - 2026 + 1;
-  const d1 = lunesDespues(hoy), d2 = calendario.sumarDias(d1, 1);
+  const d1 = lunesDespues(hoy, 2), d2 = calendario.sumarDias(d1, 1);
   const d4 = lunesDespues(d2), d5 = lunesDespues(d4), d6 = lunesDespues(d5), d7 = lunesDespues(d6);
 
   const antes = await vac.permisosMios(p.ana);
@@ -129,8 +134,8 @@ test('el banco se pasa: se deja pedir y quien aprueba lo ve; un día con vacacio
   await usuarios.fijarFechaAlta(p.ana.id, '2025-01-01', p.firma);
   const hoy = calendario.hoy();
   const anos = Number(hoy.slice(0, 4)) - 2026 + 1;
-  const lunes = lunesDespues(hoy);
-  // Una semana entera de asuntos propios: 5 días, con el banco de 2 al año.
+  // Una semana entera (sin festivos) de asuntos propios: 5 días, con el banco de 2 al año.
+  const lunes = lunesDespues(hoy, 5);
   const semana = calendario.sumarDias(lunes, 4);
   const sim = await vac.simularPermiso(p.ana, { tipo: 'asuntos_propios', desde: lunes, hasta: semana, fraccion: 'dia' });
   assert.equal(sim.cuentan, 5);

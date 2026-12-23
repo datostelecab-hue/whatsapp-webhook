@@ -302,7 +302,9 @@ const S = require('../modules/Barcelona/barcelona.service');
   igual('Dani ya no está activo en BOLT y se marca', coche(t, '3333CCC').plazas.fijoNoche.activa, false);
   const c1 = c1De(t);
   igual('Las claves de un cuadrante son las del contrato', Object.keys(c1), ['id', 'numero', 'nombre', 'zonaId', 'zona', 'coches', 'casillas', 'puedeAgregar']);
-  igual('El cuadrante: su zona y sus coches', [c1.zona, c1.coches], ['Eixample', ['1111AAA', '2222BBB', '5555EEE']]);
+  // Los coches van por la libranza de su fijo de día (23/11/2026, services/ordenLibranza.js),
+  // no por matrícula: el 1111AAA (L M), el 5555EEE (V) y el 2222BBB (S D).
+  igual('El cuadrante: su zona y sus coches, por la libranza de sus fijos', [c1.zona, c1.coches], ['Eixample', ['1111AAA', '5555EEE', '2222BBB']]);
   const cas = c1.casillas[0] || {};
   igual('La casilla de día: su forma', Object.keys(cas), ['jornada', 'desde', 'hasta', 'persona', 'cubre', 'libra', 'hoy', 'repetidas', 'dobles']);
   igual('La casilla de día: Eva, lo que coge cada día, su libranza y a quién coge hoy',
@@ -583,22 +585,31 @@ const S = require('../modules/Barcelona/barcelona.service');
   PLAN = basePlan();
   EST = baseEst();
   // Una libranza cambiada desde un día en que el coche estaba en otro
-  // cuadrante mira también aquel: el 4444DDD estuvo en el C1 hasta hace tres días.
-  EST.cochesCuadrante.push({ matricula: '4444DDD', cuadranteId: '1', desde: INI, hasta: R.sumarDias(hoy, -3) });
-  const SABPAS = primeroEn(R.sumarDias(hoy, -9), [6]);
+  // cuadrante mira también aquel: el 4444DDD estuvo en el C1 hasta el sábado
+  // pasado. Va por semanas y no por «hace tres días»: los lunes, el último sábado
+  // que había estado en el C1 era de antes de que el C1 tuviera su casilla (CT2).
+  const SABPAS = R.sumarDias(LUN, -2);
+  EST.cochesCuadrante.push({ matricula: '4444DDD', cuadranteId: '1', desde: INI, hasta: SABPAS });
   await lanza('[R1] Una libranza desde un día pasado que repetiría plaza en el cuadrante en que estaba entonces',
-    () => S.fijarDescanso({ matricula: '4444DDD', turno: 'dia', dias: [6], desde: R.sumarDias(hoy, -9) }),
+    () => S.fijarDescanso({ matricula: '4444DDD', turno: 'dia', dias: [6], desde: CT2 }),
     `El S librarían el 2222BBB (de día) y el 4444DDD (de día) en el C1`);
-  igual('[R1] (la prueba es la que toca) ese sábado cae cuando aún estaba en el C1', SABPAS <= R.sumarDias(hoy, -3), true);
+  const entonces = P.crear({ ...PLAN, cochesCuadrante: EST.cochesCuadrante });
+  igual('[R1] (la prueba es la que toca) ese sábado ya pasó, el coche estaba en el C1 con su casilla, y hoy ya no',
+    [SABPAS < hoy, entonces.cuadranteDe('4444DDD', SABPAS), entonces.casillasEn('1', SABPAS).map(x => x.jornada), entonces.cuadranteDe('4444DDD', hoy)],
+    [true, '1', ['dia'], null]);
   EST = baseEst();
 
   // [R2] «No doblar» mira hasta lo último escrito, no solo la semana.
   PLAN = basePlan();
-  PLAN.casillas = [{ id: '10', cuadranteId: '1', jornada: 'dia', uuid: 'u-eva', desde: CT2, hasta: R.sumarDias(MAS3, -1) },
-    { id: '12', cuadranteId: '1', jornada: 'dia', uuid: 'u-fran', desde: MAS3, hasta: null }];
+  // El aviso nombra los coches por la fecha en que empieza cada choque: la casilla
+  // empieza un lunes para que el orden sea el mismo se pase el día que se pase.
+  const LUN3 = R.sumarDias(LUN, 21);
+  PLAN.casillas = [{ id: '10', cuadranteId: '1', jornada: 'dia', uuid: 'u-eva', desde: CT2, hasta: R.sumarDias(LUN3, -1) },
+    { id: '12', cuadranteId: '1', jornada: 'dia', uuid: 'u-fran', desde: LUN3, hasta: null }];
   await lanza('[R2] Fija de día desde hoy a quien es CT de día escrita desde dentro de tres semanas',
     () => S.asignar({ matricula: '4444DDD', turno: 'dia', uuid: 'u-fran', desde: hoy }),
-    `Fran ya lleva el 1111AAA (de CT) los L M de día desde el ${dmy(primeroEn(MAS3, [1, 2]))}`);
+    `Fran ya lleva el 1111AAA (de CT) los L M de día desde el ${dmy(LUN3)}, el 5555EEE (de CT) los V de día desde el ${dmy(R.sumarDias(LUN3, 4))} ` +
+    `y el 2222BBB (de CT) los S D de día desde el ${dmy(R.sumarDias(LUN3, 5))}: no puede llevar también el 4444DDD esos días.`);
   PLAN = basePlan();
   PLAN.asignaciones.push({ id: '43', matricula: '6666FFF', turno: 'dia', uuid: 'u-fran', rol: 'fijo', dias: null, desde: MAS3, hasta: null });
   await lanza('[R2] En la casilla desde hoy a quien es fija de día escrita desde dentro de tres semanas (el ejemplo de la revisión)',
