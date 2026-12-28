@@ -7,6 +7,12 @@ actualizado: 2026-12-28
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-28 · El conductor ve también la nómina del mes pasado
+
+Desde el 02/12 el portal solo enseñaba el periodo en curso, y el día 26 la cifra volvía a cero justo cuando el conductor quería ver lo que iba a cobrar. Camilo pidió que se vea **la del mes pasado, y solo un mes atrás**. Sale de la misma cuenta que Nóminas, así que las dos dicen lo mismo.
+
+→ [[Portal de conductores]]
+
 ## 2026-12-28 · Un comunicado puede ser un vídeo y quedarse fijo unos días
 
 Camilo quiere el vídeo del portal como comunicado, **5 días seguidos para todos** y también para quien entre después. Los días se cuentan **por persona, desde la primera vez que lo tiene delante**, no desde que se manda: con una fecha común, quien vuelve de vacaciones no lo vería. A los nuevos les sale sin correo, en su portal. Sigue haciendo falta que lo apruebe otra persona.

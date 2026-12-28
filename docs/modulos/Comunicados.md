@@ -72,7 +72,7 @@ Camilo, por el vídeo que explica el portal: *«déjales ese vídeo como comunic
 - La IA lo sabe: `preparar_comunicado` acepta `dias_fijo` y `a_nuevos`. El vídeo se adjunta en la pantalla: su enlace de subida solo admite PDF e imágenes.
 
 ## Lo que falta
-- **Barcelona**: «Toda la plantilla de alta» es la de Madrid y la de Barcelona. Un comunicado que solo valga para una sede hay que mandarlo a «Unas personas».
+- **Barcelona**: «Toda la plantilla de alta» es solo la de Madrid (`empleo_vigente` sale de sus contratos; comprobado el 28/12/2026: 222 personas, todas con correo). Barcelona no tiene comunicados ni portal todavía.
 - Los envíos de los módulos 3 y 7 (cartas de sanción, finiquitos) siguen por [[Firmas]].
 - Al mandar a toda la plantilla salen unos 250 correos seguidos por el SMTP de la casa: si el proveedor pone un tope por hora, los que fallen quedan con su error en la lista.
 

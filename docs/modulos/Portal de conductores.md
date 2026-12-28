@@ -59,7 +59,11 @@ El correo sale por el «Correo para procesos» de siempre ([[Correo]]). El asunt
 
     Arriba, las horas que cuentan (las de su fila). La observación de la J no sale: es de la oficina.
 - **La ETT** no ve la barra (el MBO es solo de plantilla propia), y la nocturnidad la ve en horas: su plus se lo paga la agencia, con su tarifa. Sí ve propinas, peajes y sus J.
-- Ya no se enseña el mes anterior: con el pago a mes en curso, el periodo anterior ya se cobró.
+- **El mes pasado, y solo ese** (28/12/2026). Camilo: *«en la nómina del portal de conductores, que se pueda ver la del mes pasado, pero solo un mes anterior»*. Arriba de «Tu mes», dos botones: **Mes pasado** (`/mes/pasado`) y **Este mes** (`/mes`), cada uno con sus fechas.
+  - Es la misma página con el periodo de antes entero (`nominas.periodoPasado`): «Tu nómina de diciembre», su facturación, propinas, peajes, nocturnidad y sus J de esas fechas.
+  - **Es la cifra de Nóminas**, no otra: comprobado en la copia local contra `nominaBase`, persona a persona (noviembre y diciembre, todas iguales). Si ese mes está congelado, sale lo congelado.
+  - En bruto y sin descuentos: la página lo dice y remite al recibo de la gestoría.
+  - A quien entró después del periodo no se le ofrece. Quien entonces era de ETT lo ve como ETT, sin nómina.
 - Rendimiento, en producción (solo lectura): cada consulta de una persona tarda de 30 a 100 ms desde fuera de Render.
 
 **Tus vacaciones** (`/vacaciones`, 02/12/2026). Camilo: *«Las vacaciones con el simulador de vacaciones y el número de días que llevan generadas desde su fecha de alta»*. La tarjeta «Tus vacaciones» de la portada lleva aquí (`portal.service.vacacionesPagina`, sobre `vacaciones.service.ficha` y `simular`, los de [[Vacaciones]]):

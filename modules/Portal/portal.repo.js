@@ -62,6 +62,16 @@ async function contrato(conductorId) {
   return r.rows[0] ? { tipo: r.rows[0].tipo, jornada: r.rows[0].jornada_horas } : null;
 }
 
+/** Su contrato de un periodo ya pasado: el último que tuvo en esas fechas, o null si aún no estaba. */
+async function contratoEn(conductorId, desdeIso, hastaIso) {
+  const r = await db.consulta(
+    `SELECT e.tipo, e.jornada_horas
+       FROM conductor_periodo_empleo e
+      WHERE e.conductor_id = $1 AND e.alta <= $3::date AND (e.baja IS NULL OR e.baja >= $2::date)
+      ORDER BY e.alta DESC LIMIT 1`, [conductorId, desdeIso, hastaIso]);
+  return r.rows[0] ? { tipo: r.rows[0].tipo, jornada: r.rows[0].jornada_horas } : null;
+}
+
 /**
  * SUS J DEL PERIODO, CON SU REVISIÓN (02/12/2026, Camilo: «las horas
  * justificadas con su respectiva revisión»). Una por día: la viva (aprobada o
@@ -233,6 +243,6 @@ async function haEntradoPorTelefono(telefono) {
 }
 
 module.exports = {
-  porDni, porId, contrato, justificantesDe, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
+  porDni, porId, contrato, contratoEn, justificantesDe, codigosRecientes, nuevoCodigo, marcarEnviado, codigoVivo, intentar,
   nuevaSesion, sesion, renovar, cerrar, fotosDeVehiculo, cuentasBolt, haEntradoPorTelefono,
 };

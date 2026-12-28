@@ -1476,6 +1476,28 @@ function periodoDeVariables(hoyIso) {
   return { desde: `${antes.ano}-${pad(antes.mes)}-${pad(DIA_CORTE)}`, hasta: `${pago.ano}-${pad(pago.mes)}-${pad(DIA_CORTE - 1)}`, pago };
 }
 
+/** El periodo de antes del que corre hoy: el que acabó el último día 25. */
+const periodoPasado = hoyIso => periodoDeVariables(masDias(periodoDeVariables(hoyIso).desde, -1));
+
+/** El periodo que se enseña en el portal y hasta qué día: el que corre, hasta hoy, o el de antes, entero. */
+function periodoDelPortal(hoy, anterior) {
+  const p = anterior ? periodoPasado(hoy) : periodoDeVariables(hoy);
+  return { p, hasta: hoy < p.hasta ? hoy : p.hasta };
+}
+
+/**
+ * Las filas de esa persona en un cálculo. De un mes ya pagado (`pago`), con la
+ * nómina congelada delante si la hay: una congelada no se recalcula, y el portal
+ * no puede decir otra cifra. La congelada no guarda la parte de la ETT.
+ */
+async function comoSePago(r, cid, pago) {
+  const propias = r.filas || [], deEtt = r.filasETT || [];
+  const c = pago && await repo.leerCongelada(pago.mes, pago.ano, { conductorId: cid });
+  if (!c || !c.filas.length) return [...propias, ...deEtt];
+  const guardado = Object.fromEntries(Object.entries(c.filas[0]).filter(([, v]) => v != null));
+  return [{ ...propias.find(f => Number(f.conductorId) === cid), ...guardado }, ...deEtt];
+}
+
 /**
  * LO QUE LLEVA UNA PERSONA DEL PERIODO EN CURSO, para su portal (02/12/2026):
  * su fila de la nómina (`calcular` con la ventana del 26 al 25, hasta hoy, y
@@ -1483,13 +1505,15 @@ function periodoDeVariables(hoyIso) {
  * horas justificadas… La misma cuenta que la nómina, no otra copia. Quien pasó
  * de la ETT a propia en el periodo, sus dos partes juntas (`unirFilas`). Sin
  * nada en el periodo, `fila` es null.
+ *
+ * `anterior` (28/12/2026, Camilo: «que se pueda ver la del mes pasado, pero solo
+ * un mes anterior»): el periodo de antes, entero.
  */
-async function variablesDe(conductorId, { hoy = hoyMadrid() } = {}) {
+async function variablesDe(conductorId, { hoy = hoyMadrid(), anterior = false } = {}) {
   const cid = Number(conductorId);
-  const p = periodoDeVariables(hoy);
-  const hasta = hoy < p.hasta ? hoy : p.hasta;
+  const { p, hasta } = periodoDelPortal(hoy, anterior);
   const r = await calcular(p.pago.mes, p.pago.ano, { ventana: { desde: p.desde, hasta }, conductorId: cid });
-  const fila = unirFilas([...(r.filas || []), ...(r.filasETT || [])].filter(f => Number(f.conductorId) === cid));
+  const fila = unirFilas((await comoSePago(r, cid, anterior ? p.pago : null)).filter(f => Number(f.conductorId) === cid));
   return { periodo: { ...p, hastaHoy: hasta }, fila, config: r.config };
 }
 
@@ -1509,13 +1533,14 @@ async function variablesDe(conductorId, { hoy = hoyMadrid() } = {}) {
  *
  * Solo plantilla propia (a la ETT la paga la agencia): para la ETT, null. En
  * bruto: el ERP no sabe el IRPF ni la Seguridad Social de cada uno.
+ * Con `anterior`, la del periodo de antes, entero: lo mismo que su fila de
+ * `nominaBase` de ese mes.
  * → null | { periodo, base: {…}, variables: {…}, total }
  */
-async function simuladorDe(conductorId, { hoy = hoyMadrid() } = {}) {
+async function simuladorDe(conductorId, { hoy = hoyMadrid(), anterior = false } = {}) {
   const cid = Number(conductorId);
   const cfg = await leerConfig();
-  const p = periodoDeVariables(hoy);
-  const hasta = hoy < p.hasta ? hoy : p.hasta;
+  const { p, hasta } = periodoDelPortal(hoy, anterior);
   const [vars, horas, fichas, jus, aus] = await Promise.all([
     calcular(p.pago.mes, p.pago.ano, { ventana: { desde: p.desde, hasta }, conductorId: cid, config: cfg }),
     repo.horasDelMes(p.desde, hasta, { conductorId: cid }),
@@ -1529,7 +1554,7 @@ async function simuladorDe(conductorId, { hoy = hoyMadrid() } = {}) {
   // (prorrateado por los días de contrato), y las horas hasta hoy.
   const v = { desde: p.desde, cierre: p.hasta, hasta, diasPeriodo: diasEntre(p.desde, p.hasta) };
   const b = filaBase(entradaDeBase(f, horas.get(cid), jus.get(cid), aus.get(cid)), cfg, v);
-  const fila = unirFilas([...(vars.filas || []), ...(vars.filasETT || [])].filter(x => Number(x.conductorId) === cid && !x.ett));
+  const fila = unirFilas((await comoSePago(vars, cid, anterior ? p.pago : null)).filter(x => Number(x.conductorId) === cid && !x.ett));
   const n = k => (fila ? Number(fila[k]) || 0 : 0);
   // Gana el mayor de los dos MBO, como en la nómina: el otro, a cero.
   const ganaFAS = n('mboFAS') > n('mboHsExt');
@@ -1567,7 +1592,7 @@ async function umbralFASDe(jornada) {
 module.exports = {
   DEFAULTS, CONFIG_CAMPOS, MESES_NOM,
   dineroDe, umbralFASDe,
-  periodoDeVariables, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
+  periodoDeVariables, periodoPasado, variablesDe,   // el portal: lo que lleva del periodo del 26 al 25 (02/12/2026)
   simuladorDe,   // el portal: su nómina hasta hoy, en euros (11/12/2026)
   ventanaDePago, INICIO_MES_EN_CURSO,   // las variables a mes en curso desde la nómina de noviembre de 2026
   leerConfig, guardarConfig,

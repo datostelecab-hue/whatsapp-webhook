@@ -184,7 +184,9 @@ router.get('/turnos', pagina('portalTurnos', 'Mis turnos', portal.turnos));
 router.get('/puntuacion', pagina('portalPuntuacion', 'Mi puntuación', portal.semanas));
 router.get('/efectivo', pagina('portalEfectivo', 'Mi efectivo', async p => ({ efectivo: await portal.efectivo(p) })));
 // Tu mes (02/12/2026): facturación, propinas, peajes, nocturnidad y tus J, del 26 al 25.
+// El mes pasado, en /mes/pasado (28/12/2026): solo ese, ni uno más atrás.
 router.get('/mes', pagina('portalMes', 'Tu mes', async p => ({ mes: await portal.mes(p) })));
+router.get('/mes/pasado', pagina('portalMes', 'Tu mes', async p => ({ mes: await portal.mes(p, undefined, { anterior: true }) })));
 // Tus vacaciones (02/12/2026): lo generado desde tu alta, el saldo y el simulador
 // (formulario normal: ?desde=&hasta=&libra=).
 router.get('/vacaciones', async (req, res, next) => {

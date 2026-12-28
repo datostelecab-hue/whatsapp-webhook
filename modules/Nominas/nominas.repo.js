@@ -697,8 +697,8 @@ async function congelar(r, usuarioId) {
   });
 }
 
-/** La nómina congelada de un mes, o null. */
-async function leerCongelada(mes, ano) {
+/** La nómina congelada de un mes, o null. Con `conductorId`, solo su fila. */
+async function leerCongelada(mes, ano, { conductorId = null } = {}) {
   const c = await db.consulta(
     `SELECT n.id, n.mes, n.ano, n.mes_datos, n.ano_datos, n.dias_del_mes, n.config, n.totales, n.avisos,
             n.congelada_at, (SELECT u.nombre FROM usuario u WHERE u.id = n.usuario_id) AS quien
@@ -707,7 +707,8 @@ async function leerCongelada(mes, ano) {
   const n = c.rows[0];
   const extra = await opcionalesQueHay(db.consulta);
   const f = await db.consulta(
-    `SELECT ${[...COLS_FILA, ...extra.map(o => o[0])].join(', ')} FROM nomina_fila WHERE nomina_id = $1 ORDER BY total DESC`, [n.id]);
+    `SELECT ${[...COLS_FILA, ...extra.map(o => o[0])].join(', ')} FROM nomina_fila WHERE nomina_id = $1${conductorId == null ? '' : ' AND conductor_id = $2'} ORDER BY total DESC`,
+    conductorId == null ? [n.id] : [n.id, conductorId]);
   return {
     mes: n.mes, ano: n.ano, mesDatos: n.mes_datos, anoDatos: n.ano_datos,
     diasDelMes: n.dias_del_mes, config: n.config, totales: n.totales, avisos: n.avisos || {},

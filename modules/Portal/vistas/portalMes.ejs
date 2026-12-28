@@ -2,8 +2,10 @@
   /* TU MES, DEL 26 AL 25 (02/12/2026). Camilo: «las variables se van a pagar a mes en curso, entonces
      ellos tienen que ver cuánto llevan en su facturación del 26 al 25 y además las propinas y peajes.
      También su plus de nocturnidad. Las horas justificadas con su respectiva revisión».
-     Los números son los de su fila de la nómina, hasta hoy (portal.service.mes). */
-  const m = mes, p = m.periodo, j = m.justificadas, n = m.nocturnas;
+     Los números son los de su fila de la nómina, hasta hoy (portal.service.mes).
+     EL MES PASADO (28/12/2026): «que se pueda ver la del mes pasado, pero solo un mes anterior». Es esta
+     misma página, en /mes/pasado, con el periodo de antes entero y los textos en pasado. */
+  const m = mes, p = m.periodo, ya = !!m.anterior, j = m.justificadas, n = m.nocturnas;
   const ESTADO = {
     aprobada: { texto: 'Aprobada', clase: 'j-ok' },
     pendiente: { texto: 'En revisión', clase: 'j-espera' },
@@ -12,8 +14,14 @@
 %>
 <div>
   <h1>Tu mes</h1>
-  <p class="suave" style="margin-top:.25rem">Del <%= f.corta(p.desde) %> al <%= f.corta(p.hasta) %>, lo que llevas hasta hoy. Va a mes en curso: se cobra en la nómina de <%= p.cobro %>.</p>
+  <p class="suave" style="margin-top:.25rem"><% if (ya) { %>Del <%= f.corta(p.desde) %> al <%= f.corta(p.hasta) %>, el periodo entero. Es la nómina de <%= p.cobro %>.<% } else { %>Del <%= f.corta(p.desde) %> al <%= f.corta(p.hasta) %>, lo que llevas hasta hoy. Va a mes en curso: se cobra en la nómina de <%= p.cobro %>.<% } %></p>
 </div>
+<% if (m.meses) { %>
+<nav class="meses" aria-label="Qué mes quieres ver">
+  <a href="/mes/pasado"<%- ya ? ' aria-current="page"' : '' %>>Mes pasado<span><%= f.corta(m.meses.pasado.desde) %> al <%= f.corta(m.meses.pasado.hasta) %></span></a>
+  <a href="/mes"<%- ya ? '' : ' aria-current="page"' %>>Este mes<span><%= f.corta(m.meses.este.desde) %> al <%= f.corta(m.meses.este.hasta) %></span></a>
+</nav>
+<% } %>
 
 <% if (!m.ett && m.nomina) {
      /* TU NÓMINA HASTA HOY (11/12/2026). Camilo: «un simulador de nómina (…) que ellos vean cuánto han
@@ -21,7 +29,7 @@
         hoy (nominas.simuladorDe): la base con el tope de su salario y las variables, en bruto. */
      const nm = m.nomina, vr = nm.variables; %>
 <section class="caja" aria-labelledby="t-nomina">
-  <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-nomina">Tu nómina hasta hoy</h2></div>
+  <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-nomina"><%= ya ? 'Tu nómina de ' + p.cobro : 'Tu nómina hasta hoy' %></h2></div>
   <div class="caja-in dinero">
     <p class="dinero-cifra"><b><%= f.euros(nm.total) %></b> <span class="suave">en bruto</span></p>
     <dl class="nomina-lista">
@@ -33,11 +41,15 @@
       <div><dt>Peajes</dt><dd><%= f.euros(vr.peajes) %></dd></div>
       <div class="nomina-total"><dt>Total</dt><dd><%= f.euros(nm.total) %></dd></div>
     </dl>
+  <% if (ya) { %>
+    <p class="suave peq">Lo que generaste del <%= f.corta(nm.periodo.desde) %> al <%= f.corta(nm.periodo.hasta) %>, antes de impuestos, Seguridad Social y descuentos. La definitiva es la de tu recibo, que lo hace la gestoría.</p>
+  <% } else { %>
     <p class="suave peq">Lo que llevas generado del <%= f.corta(nm.periodo.desde) %> a hoy, antes de impuestos y Seguridad Social. Se cobra en la nómina de <%= p.cobro %>; la definitiva la hace la gestoría.</p>
+  <% } %>
     <% if (nm.base.diasNacimiento > 0) { %>
     <p class="suave peq">Tus días de baja por paternidad o maternidad no salen aquí: esos los paga la Seguridad Social.</p>
     <% } %>
-    <p class="suave peq">«Por tus horas» cuenta tus horas en BOLT, las justificadas aprobadas, las vacaciones, los permisos y los días de baja médica en que te tocaba trabajar<%= nm.base.llegaAlTope ? '. Ya has llegado a tu salario base: lo que hagas de más se paga como horas extra cuando pases del objetivo del mes.' : ', hasta tu salario base.' %></p>
+    <p class="suave peq">«Por tus horas» cuenta tus horas en BOLT, las justificadas aprobadas, las vacaciones, los permisos y los días de baja médica en que te tocaba trabajar<%= nm.base.llegaAlTope && ya ? ', y llegaste a tu salario base.' : nm.base.llegaAlTope ? '. Ya has llegado a tu salario base: lo que hagas de más se paga como horas extra cuando pases del objetivo del mes.' : ', hasta tu salario base.' %></p>
     <p class="suave peq">Las horas extra llegan al pasar del objetivo de horas del mes, y la participación en la facturación al pasar tu objetivo de facturación (abajo). Se cobra la mayor de las dos; la otra queda a cero.</p>
   </div>
 </section>
@@ -48,7 +60,7 @@
   <div class="caja-tit caja-tit-ico"><span class="caja-ico"><%- include('portalIcono', { n: 'dinero' }) %></span><h2 id="t-fact">Tu facturación</h2></div>
   <div class="caja-in dinero">
   <%- include('portalBarraMes', { m, f }) %>
-    <p class="suave peq">Tu facturación neta en BOLT del <%= f.corta(p.desde) %> a hoy. El objetivo es el de tu jornada.</p>
+    <p class="suave peq">Tu facturación neta en BOLT del <%= f.corta(p.desde) %> <%= ya ? 'al ' + f.corta(p.hasta) : 'a hoy' %>. El objetivo es el de tu jornada.</p>
   </div>
 </section>
 <% } %>
@@ -61,9 +73,9 @@
       <div><dt>Peajes</dt><dd><%= f.euros(m.peajes) %></dd></div>
       <div><dt>Nocturnidad</dt><dd><%= m.ett ? f.horas(n.horas) : f.euros(n.euros) %></dd></div>
     </dl>
-    <p class="suave peq">La nocturnidad es lo que trabajas entre las 22:00 y las 06:00<%= m.ett ? '' : ': llevas ' + f.horas(n.horas) %>.<%= m.ett ? ' Tu plus de nocturnidad te lo paga la agencia.' : '' %></p>
+    <p class="suave peq">La nocturnidad es lo que trabajas entre las 22:00 y las 06:00<%= m.ett ? '' : (ya ? ': hiciste ' : ': llevas ') + f.horas(n.horas) %>.<%= m.ett ? ' Tu plus de nocturnidad te lo paga la agencia.' : '' %></p>
   <% if (n.quitadas > 0) { %>
-    <p class="peq">No cuentan <b><%= f.horas(n.quitadas) %></b> nocturnas de espera: en el periodo tu viaje no llega al <%= n.exigida %> % de tu tiempo en BOLT, y la espera que sobra no cuenta (como en Mis horas).</p>
+    <p class="peq">No cuentan <b><%= f.horas(n.quitadas) %></b> nocturnas de espera: en el periodo tu viaje no <%= ya ? 'llegó' : 'llega' %> al <%= n.exigida %> % de tu tiempo en BOLT, y la espera que sobra no cuenta (como en Mis horas).</p>
   <% } %>
   </div>
 </section>
@@ -92,7 +104,7 @@
   <% }) %>
   </ul>
   <div class="caja-in">
-    <p class="suave peq">Una J en revisión cuenta cuando se aprueba. Si una no se aprobó y no estás de acuerdo, habla con Tráfico.</p>
+    <p class="suave peq"><%= ya ? '' : 'Una J en revisión cuenta cuando se aprueba. ' %>Si una no se aprobó y no estás de acuerdo, habla con Tráfico.</p>
     <% if (j.rechazadas) { %><%- include('portalLlamar') %><% } %>
   </div>
 <% } %>

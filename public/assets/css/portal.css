@@ -232,6 +232,14 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .extras dt { font-size: .8125rem; color: rgb(var(--suave)); }
 .extras dd { margin: 0; font-weight: 600; font-size: 1.0625rem; }
 .dinero-anterior { border-top: 1px solid rgb(var(--linea)); padding-top: .6rem; }
+/* Tu mes: este o el pasado (28/12/2026). Dos enlaces en una pieza, con el que se está viendo marcado. */
+.meses { display: grid; grid-template-columns: 1fr 1fr; gap: .25rem; padding: .25rem; border-radius: 14px;
+  background: rgb(var(--sup)); border: 1px solid rgb(var(--linea)); box-shadow: var(--sombra); }
+.meses a { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 52px; padding: .35rem .5rem;
+  border-radius: 10px; text-align: center; text-decoration: none; font-weight: 600; color: rgb(var(--texto)); }
+.meses span { font-size: .8125rem; font-weight: 500; color: rgb(var(--suave)); font-variant-numeric: tabular-nums; }
+.meses a[aria-current='page'] { color: rgb(var(--sobre-acento)); background: rgb(var(--acento)); }
+.meses a[aria-current='page'] span { color: rgb(var(--sobre-acento)); }
 /* Tu nómina hasta hoy (11/12/2026): un recibo, concepto a la izquierda e importe a la derecha. */
 .nomina-lista { margin: 0; display: flex; flex-direction: column; }
 .nomina-lista div { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem;

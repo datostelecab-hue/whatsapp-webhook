@@ -268,6 +268,9 @@ async function semanas(persona) {
 //     ellos vean cuánto han generado hasta el momento (…) sin mostrar horas, solo
 //     euros»): nominas.simuladorDe, la nómina real de esa persona hasta hoy, en
 //     bruto. Solo plantilla propia.
+//   · EL MES PASADO (28/12/2026, Camilo: «que se pueda ver la del mes pasado,
+//     pero solo un mes anterior»): `anterior`, lo mismo con el periodo de antes,
+//     entero. Ni uno más atrás. A quien entró después no se le ofrece.
 
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
   'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -276,23 +279,29 @@ const hoyMadrid = () => new Intl.DateTimeFormat('en-CA',
 // Quién responde de cada J (db/73), dicho para el conductor.
 const AREA_J = { trafico: 'Tráfico', rrhh: 'RR. HH.', bolt: 'BOLT', taller: 'Taller', companero: 'Por un compañero' };
 
-async function mes(persona, hoy = hoyMadrid()) {
-  const periodo = nominas.periodoDeVariables(hoy);
+async function mes(persona, hoy = hoyMadrid(), { anterior = false } = {}) {
+  const actual = nominas.periodoDeVariables(hoy);
+  const previo = nominas.periodoPasado(hoy);
+  const contratoPrevio = await repo.contratoEn(persona.id, previo.desde, previo.hasta);
+  if (anterior && !contratoPrevio) return mes(persona, hoy);
+  const periodo = anterior ? previo : actual;
   const hasta = hoy < periodo.hasta ? hoy : periodo.hasta;
   const [c, v, js] = await Promise.all([
-    repo.contrato(persona.id),
-    nominas.variablesDe(persona.id, { hoy }),
+    anterior ? contratoPrevio : repo.contrato(persona.id),
+    nominas.variablesDe(persona.id, { hoy, anterior }),
     repo.justificantesDe(persona.id, periodo.desde, hasta),
   ]);
   const ett = !c || c.tipo === 'ett';
   // SU NÓMINA HASTA HOY (11/12/2026): la de la nómina real, en euros y sin horas.
   // Solo plantilla propia: a la ETT la paga la agencia.
-  const nomina = ett ? null : await nominas.simuladorDe(persona.id, { hoy });
+  const nomina = ett ? null : await nominas.simuladorDe(persona.id, { hoy, anterior });
   const f = v.fila || {};
   const n = k => Number(f[k]) || 0;
   const jus = js.map(j => ({ ...j, area: AREA_J[j.tipo] || '' })).reverse();   // lo más nuevo arriba
   return {
-    ett, hoy, nomina,
+    ett, hoy, nomina, anterior,
+    // Para cambiar de uno a otro: las fechas de los dos, o null si el mes pasado no estaba.
+    meses: contratoPrevio ? { este: { desde: actual.desde, hasta: actual.hasta }, pasado: { desde: previo.desde, hasta: previo.hasta } } : null,
     periodo: { desde: periodo.desde, hasta: periodo.hasta, hastaHoy: hasta, cobro: MESES[periodo.pago.mes - 1] },
     objetivo: ett ? null : await nominas.umbralFASDe(c.jornada),
     neto: n('neto'), propinas: n('propinas'), peajes: n('peajes'),
