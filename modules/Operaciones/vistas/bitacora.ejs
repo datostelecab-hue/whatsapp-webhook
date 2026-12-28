@@ -1,18 +1,30 @@
 <div class="p-4 lg:p-6 space-y-4">
 
+  <!-- ── Mensual (del 1 al último) o nómina (del 26 al 25, al 75 %): bitacoraModo.js ── -->
+  <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <div class="flex items-center gap-1">
+      <input type="hidden" id="b-modo" value="mensual">
+      <div class="tc-selector tc-selector-compacto" data-para="b-modo" role="group" aria-label="Cómo se cuenta el mes">
+        <button type="button" data-v="mensual" title="Del 1 al último día del mes, con las horas de BOLT">Mensual</button>
+        <button type="button" data-v="nomina" title="Del 26 al 25, con las horas como las cuenta la nómina">Nómina</button>
+      </div>
+    </div>
+    <p id="b-modo-txt" class="text-xs text-telecab-muted"></p>
+  </div>
+
   <!-- ── KPIs de flota: hoy y este mes ─────────────────────────────────────── -->
   <div id="kpis-flota" class="grid grid-cols-2 lg:grid-cols-5 gap-3">
     <% [['Plantilla vigente','personas hoy'],['Ausentes hoy','baja, vacaciones, permiso'],['Sin salir esta semana','vigentes sin una hora'],['Horas del mes','efectivas, viaje + espera · sin hoy'],['Justificantes del mes','días con J']].forEach(function(k){ %>
       <div class="bg-telecab-card border border-telecab-border rounded-2xl px-4 py-3">
-        <p class="text-[11px] uppercase tracking-wide text-telecab-muted"><%= k[0] %></p>
+        <p class="kpi-et text-[11px] uppercase tracking-wide text-telecab-muted"><%= k[0] %></p>
         <p class="kpi-val text-2xl font-bold text-telecab-text tabular-nums leading-none mt-1">–</p>
-        <p class="text-[11px] text-telecab-muted mt-1"><%= k[1] %></p>
+        <p class="kpi-det text-[11px] text-telecab-muted mt-1"><%= k[1] %></p>
       </div>
     <% }); %>
   </div>
 
   <!-- ── Maestro-detalle ───────────────────────────────────────────────────── -->
-  <div class="flex flex-col lg:flex-row gap-4 lg:h-[calc(100vh-14rem)]">
+  <div class="flex flex-col lg:flex-row gap-4 lg:h-[calc(100vh-17rem)]">
     <aside class="lg:w-[22rem] shrink-0 bg-telecab-card border border-telecab-border rounded-2xl flex flex-col lg:h-full overflow-hidden">
       <div class="p-3 border-b border-telecab-border space-y-2">
         <input id="b-buscar" class="w-full bg-telecab-dark border border-telecab-border rounded-xl px-3 py-2 text-sm text-telecab-text" placeholder="Nombre o teléfono…" aria-label="Buscar por nombre o teléfono" autocomplete="off">
@@ -142,4 +154,5 @@
   tiposJ: tiposJ || [],
 }) %></script>
 <script src="<%= est('/assets/js/vacacionesPorMeses.js') %>"></script>
+<script src="<%= est('/assets/js/bitacoraModo.js') %>"></script>
 <script src="<%= est('/assets/js/vistas/Operaciones/bitacora.js') %>"></script>

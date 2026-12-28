@@ -36,6 +36,7 @@ const justificantes = require('../../services/repo/justificantes');
 const aprobacionJ = require('../../services/aprobacionJ');
 const llamadas = require('../../services/repo/llamadas');
 const menosJ = require('../../services/repo/menosJ');
+const modoNomina = require('./bitacora.nomina');
 
 // Tres minutos: lo bastante para que un refresco no repita la consulta, y lo
 // bastante poco para que nadie esté mirando una foto de ayer.
@@ -57,10 +58,93 @@ async function datos() {
     // LAS −J (db/227), aparte de la rejilla: no son una marca del día ni
     // tocan horas. { conductorId: { 'AAAA-MM-DD': [−J…] } }, con su estado.
     // Todas: empezaron el 30/10/2026 y son pocas.
-    cache = { ...b, menosJ: await menosJ.porConductorYDia('2000-01-01', '2100-12-31') };
+    const [mj, corte, cfg] = await Promise.all([
+      menosJ.porConductorYDia('2000-01-01', '2100-12-31'), corteDeNomina(), configDeNomina(),
+    ]);
+    // EL MODO NÓMINA (28/12/2026): los periodos del 26 al 25 y el recorte. Las
+    // horas ya recortadas se piden aparte, periodo a periodo (`horasDeNomina`).
+    cache = { ...b, menosJ: mj, nomina: {
+      corte, umbral: cfg.utilUmbral, exigida: cfg.utilExigida,
+      periodos: modoNomina.periodos(b.inicio, DIAS_REJILLA, corte),
+    } };
     ts = Date.now();
   }
   return cache;
+}
+
+// ── EL MODO NÓMINA (28/12/2026) ─────────────────────────────────────────────
+// Del 26 al 25 y con el recorte por utilización de la nómina. La cuenta, en
+// bitacora.nomina.js; aquí, de dónde salen los datos.
+
+const DIAS_REJILLA = 365;   // el año que pinta la pantalla (junio a mayo)
+
+/** El día del corte (Parámetros). Sin leerlo, el 25 de siempre: la bitácora no se cae por esto. */
+const corteDeNomina = async () => {
+  try { return Number(await require('../../services/parametros').valor('nomina.dia_corte')) || 25; }
+  catch (e) { console.error('❌ [Bitácora] el corte de la nómina:', e.message); return 25; }
+};
+/** El umbral y la exigida, los del panel de Nóminas. Sin leerlos, los de por defecto (como el portal). */
+const configDeNomina = () => {
+  const nominas = require('../Nominas/nominas.service');
+  return nominas.leerConfig().catch(e => { console.error('❌ [Bitácora] la config de la nómina:', e.message); return nominas.DEFAULTS; });
+};
+
+// CUÁNTO FUE VIAJE CADA DÍA, guardado por día. Calcular un mes son un par de
+// segundos de base, y lo cerrado ya no cambia: se calcula una vez. Los últimos
+// días sí se mueven (BOLT entrega con retraso y el cron vuelve a sellar tres),
+// así que esos caducan a los tres minutos, como la rejilla.
+const viajes = new Map();         // 'AAAA-MM-DD' → { ts, firme, de: Map(cid → { seg, viaje }) }
+let turnoViajes = Promise.resolve();
+const olvidarViajes = (desde, hasta) => { for (const d of [...viajes.keys()]) if (d >= desde && d <= hasta) viajes.delete(d); };
+
+/** El viaje de cada día entre dos índices de la rejilla. De una petición en una: dos a la vez no calculan lo mismo dos veces. */
+function viajesDe(a, b) {
+  const tarea = async () => {
+    const dias = [];
+    for (let i = a; i <= b; i++) dias.push(repo.isoDeIdx(i));
+    const faltan = dias.filter(d => { const x = viajes.get(d); return !x || !(x.firme || Date.now() - x.ts < TTL); });
+    if (faltan.length) {
+      const hoy = Date.parse(repo.hoyMadridIso() + 'T00:00:00Z');
+      const r = await repo.viajePorDia(faltan[0], faltan[faltan.length - 1]);
+      faltan.forEach(d => viajes.set(d, {
+        ts: Date.now(), firme: (hoy - Date.parse(d + 'T00:00:00Z')) / 86400000 > 4, de: r.get(d) || new Map(),
+      }));
+    }
+    return dias.map(d => (viajes.get(d) || { de: new Map() }).de);
+  };
+  turnoViajes = turnoViajes.then(tarea, tarea);
+  return turnoViajes;
+}
+
+/**
+ * LAS HORAS DE BOLT DE UN MES DE NÓMINA, YA CON EL RECORTE: las que enseña la
+ * bitácora en modo nómina. Solo las de BOLT; las J van aparte y no se recortan.
+ *
+ * → { mes, desde (índice de día), horas: { conductorId: [h de cada día, hasta hoy] } }
+ */
+async function horasDeNomina(mes) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(mes || ''))) throw new Error('El mes va como AAAA-MM');
+  const d = await datos();
+  const p = d.nomina.periodos.find(x => x.mes === mes);
+  if (!p) throw new Error('Ese mes no está en la bitácora');
+  const fin = Math.min(p.start + p.len - 1, d.hoyIdx);
+  if (fin < p.start) return { mes, desde: p.start, horas: {} };
+  const deViaje = await viajesDe(p.start, fin);
+  const cfg = { utilUmbral: d.nomina.umbral, utilExigida: d.nomina.exigida };
+  const quitar = require('../Nominas/nominas.service').esperaQuitada;
+  const isos = deViaje.map((_, k) => repo.isoDeIdx(p.start + k));
+  const horas = {};
+  d.conductores.forEach(c => {
+    const suyas = isos.map((iso, k) => {
+      const v = c.dias[p.start + k];
+      return typeof v === 'number' ? v : (c.horasBolt[iso] || 0);
+    });
+    if (!suyas.some(h => h > 0)) return;
+    horas[c.conductorId] = modoNomina.recortar({
+      horas: suyas, viajes: deViaje.map(m => m.get(c.conductorId) || null), hasta: d.hoyIdx - p.start, cfg, quitar,
+    }).horas;
+  });
+  return { mes, desde: p.start, horas };
 }
 
 /** Las vacaciones de la plantilla vigente (disfrutadas + programadas) por meses. */
@@ -182,6 +266,7 @@ async function resellar({ desde, hasta }, quien) {
   }
   const r = await repo.sellarHoras(desde, hasta);
   olvidar();
+  olvidarViajes(desde, hasta);
   console.log(`📒 [Bitácora] Resellado a mano ${r.desde} → ${r.hasta}: ${r.filas} fila(s) · ${quien || ''}`);
   return r;
 }
@@ -440,13 +525,13 @@ const comprobarMenosJ = b => menosJ.entradaDe(b || {});
 module.exports = {
   comprobarJ, jDelDia, comprobarMenosJ,
   mediaDelMes, promedioHoras, recalcularPromedios, sellarPuntuacionSemanal, claseDelDia, ausenciasEntre, diasDe,
-  datos, vacaciones, vacacionesExcel, llamadasDelDia,
+  datos, horasDeNomina, vacaciones, vacacionesExcel, llamadasDelDia,
   justificar, anularJustificante, libranza, resellar, DESTINOS, ponerMenosJ,
   CASUISTICAS_MENOS_J: menosJ.CASUISTICAS,
   // El cron nocturno sella lo de ayer por su cuenta: entra por aquí, no por el
   // repositorio, que es lo que deja cambiar esto por dentro.
   // Y la rejilla en caché se tira: lo sellado cambia lo que enseña.
-  sellarHoras: async (desde, hasta) => { const r = await repo.sellarHoras(desde, hasta); olvidar(); return r; },
+  sellarHoras: async (desde, hasta) => { const r = await repo.sellarHoras(desde, hasta); olvidar(); olvidarViajes(desde, hasta); return r; },
   // Las horas de UNA jornada, por persona. Las pide el reporte de la ETT: si
   // las contara por su cuenta, dos pantallas dirían cosas distintas del mismo
   // día y una de ellas se le manda a un tercero.

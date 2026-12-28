@@ -53,16 +53,11 @@
   const isoDe = idx => fechaDe(idx).toISOString().slice(0, 10);
   const dowDe = idx => (fechaDe(idx).getUTCDay() + 6) % 7;          // 0 = lunes
   const fmtLargo = idx => { const f = fechaDe(idx); return DOW[dowDe(idx)] === 'X' ? 'miércoles ' + f.getUTCDate() : ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'][dowDe(idx)] + ' ' + f.getUTCDate() + ' de ' + MESES_L[f.getUTCMonth()]; };
-  function construirMeses(ini) {
-    const M = []; let cur = null;
-    for (let d = 0; d < 365; d++) {
-      const dt = fechaDe(d); const y = dt.getUTCFullYear(), mo = dt.getUTCMonth();
-      if (!cur || cur.y !== y || cur.mo !== mo) { cur = { y, mo, label: MESES_L[mo] + ' ' + y, corto: ABBR[mo] + ' ' + String(y).slice(2), start: d, len: 0 }; M.push(cur); }
-      cur.len++;
-    }
-    return M;
-  }
+  // LOS MESES SON LOS DEL MODO (28/12/2026): del 1 al último, o los de nómina, del
+  // 26 al 25 y con las horas al 75 %. Los dos salen de bitacoraModo.js.
   const mesDeHoy = () => Math.max(0, MESES.findIndex(m => DATA.hoyIdx >= m.start && DATA.hoyIdx < m.start + m.len));
+  const mayus = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const nominaDe = p => p.label.replace(/ \d{4}$/, '');   // «nómina de enero», sin el año
   const semDeHoy = () => Math.floor((DATA.hoyIdx + dowDe(0)) / 7);        // la semana (empieza en lunes) que contiene hoy
   const iniSemana = w => w * 7 - dowDe(0);                                // índice del lunes de la semana w
   const esAus = v => v === 'V' || v === 'B' || v === 'P' || v === 'N';
@@ -172,6 +167,11 @@
   // La clase "de verdad" sin el sufijo, para comparar (k === 'V', etc.).
   const soloClase = k => String(k).split(' ')[0];
   const trabajo = k => k === 't1' || k === 't2' || k === 't3';
+  /** En modo nómina, de cuántas horas de BOLT sale esa cifra, si se le quitó algo. */
+  function deBolt(c, d, h) {
+    const real = BitacoraModo.bolt(c, d);
+    return BitacoraModo.esNomina() && real - h > 0.05 ? ` · al ${BitacoraModo.pct()} % de utilización, de ${nf1.format(real)} h en BOLT` : '';
+  }
   function textoDia(c, d) {
     const k = soloClase(clase(c, d)), v = val(c, d);
     const porvenir = d > DATA.hoyIdx ? ' (programado)' : '';
@@ -188,7 +188,8 @@
     // igual, pero quien mire esto dentro de tres meses tiene que poder entender
     // por qué en BOLT ese día sale el nombre de otra persona.
     const fant = (c.fantasma || {})[isoDe(d)];
-    if (trabajo(k)) return nf1.format(v) + ' h efectivas' + (v < OBJETIVO ? ' · por debajo de ' + OBJETIVO : '') +
+    if (trabajo(k)) return nf1.format(v) + (BitacoraModo.esNomina() ? ' h para la nómina' : ' h efectivas') + (v < OBJETIVO ? ' · por debajo de ' + OBJETIVO : '') +
+      deBolt(c, d, v) +
       (fant ? ' · HORAS DE CUENTA FANTASMA «' + fant + '»' : '') +
       (fueraDe(c, d) ? ' · SIN CONTRATO ese día en el sistema' : '');
     if (k === 'J') {
@@ -205,7 +206,7 @@
       }
       return 'Día de ' + nf1.format(firme) + ' h' + (firme < OBJETIVO ? ' · por debajo de ' + OBJETIVO : '') +
         ' · justificadas ' + nf1.format(j.horas || 0) + ' h' +
-        ' + BOLT ' + nf1.format(hb) + ' h' + (j.obs ? ' · ' + j.obs : '') + porvenir;
+        ' + BOLT ' + nf1.format(hb) + ' h' + deBolt(c, d, hb) + (j.obs ? ' · ' + j.obs : '') + porvenir;
     }
     if (k === 'L') return ((c.lManual || {})[isoDe(d)] ? 'Libranza (puesta a mano)' : 'Libranza (le tocaba descansar)') + porvenir;
     if (k === 'sinmarca') return situacionDe(c, d) + ': no le tocaba salir. No cuenta en su promedio.';
@@ -259,6 +260,26 @@
     `<span style="background:${tint(t)};color:${clr(t)}" class="text-[10px] px-1.5 py-0.5 rounded font-semibold" title="${NOM[t]}">${t}${r[t]}</span>`).join('');
 
   // ── KPIs de flota ─────────────────────────────────────────────────────────
+  // LAS TARJETAS Y LA LISTA VAN CON EL PERIODO DE HOY. En modo nómina sus horas se
+  // piden aparte: mientras llegan se pinta todo menos las horas.
+  function pintarResumen() {
+    const mes = MESES[mesDeHoy()], nomina = BitacoraModo.esNomina();
+    const a = mes.start, b = mes.start + mes.len - 1;
+    $('#b-modo-txt').textContent = nomina
+      ? `${mayus(nominaDe(mes))}, del ${mes.rango.replace(' – ', ' al ')}. Las horas de BOLT, al ${BitacoraModo.pct()} % de utilización: a quien no llega se le quita espera, como en la nómina.`
+      : 'Del 1 al último día de cada mes, con las horas de BOLT.';
+    const et = document.querySelectorAll('#kpis-flota .kpi-et'), det = document.querySelectorAll('#kpis-flota .kpi-det');
+    et[3].textContent = nomina ? 'Horas de la nómina' : 'Horas del mes';
+    det[3].textContent = nomina ? `desde el ${mes.rango.slice(0, 5)}, al ${BitacoraModo.pct()} % · sin hoy` : 'efectivas, viaje + espera · sin hoy';
+    et[4].textContent = nomina ? 'Justificantes de la nómina' : 'Justificantes del mes';
+    pintarKpisFlota(); pintarLista(); pintarJotas();
+    if (BitacoraModo.faltan(a, b).length) {
+      BitacoraModo.asegurar(a, b).then(() => { if (!BitacoraModo.faltan(a, b).length) { pintarKpisFlota(); pintarLista(); } })
+        .catch(e => { $('#b-modo-txt').textContent = 'No se pudieron calcular las horas de la nómina: ' + e.message; });
+    }
+  }
+  /** ¿Están ya las horas de ese periodo? Si no, se pone «…» y no una cifra sin recortar. */
+  const horasListas = m => !BitacoraModo.faltan(m.start, m.start + m.len - 1).length;
   function pintarKpisFlota() {
     const mes = MESES[mesDeHoy()], wa = iniSemana(semDeHoy()), wb = Math.min(wa + 6, DATA.hoyIdx);
     let vig = 0, aus = 0, sinSalir = 0, horas = 0, jotas = 0;
@@ -282,7 +303,7 @@
       if (!algo && (c.altaIdx || 0) <= wb) sinSalir++;
       jotas += resumen(c, mes.start, mes.start + mes.len - 1).J;
     });
-    [vig, aus, sinSalir, nf0.format(Math.round(horas)), jotas].forEach((v, i) => { document.querySelectorAll('#kpis-flota .kpi-val')[i].textContent = v; });
+    [vig, aus, sinSalir, horasListas(mes) ? nf0.format(Math.round(horas)) : '…', jotas].forEach((v, i) => { document.querySelectorAll('#kpis-flota .kpi-val')[i].textContent = v; });
   }
 
   // ── Lista ────────────────────────────────────────────────────────────────
@@ -312,7 +333,7 @@
   }
   function pintarLista() {
     const q = $('#b-buscar').value.trim().toLowerCase();
-    const mes = MESES[mesDeHoy()];
+    const mes = MESES[mesDeHoy()], conHoras = horasListas(mes);
     const vis = DATA.conductores.filter(c => pasaFiltro(c) && (!q || c.id.toLowerCase().includes(q) || (c.nombre || '').toLowerCase().includes(q) || (c.telefono || '').replace(/\D/g, '').includes(q.replace(/\D/g, '') || '§')));
     const cont = $('#b-lista');
     if (!vis.length) { cont.innerHTML = '<p class="text-telecab-muted text-sm p-3">Nadie con ese filtro.</p>'; }
@@ -324,7 +345,7 @@
         <div class="flex items-center gap-2">
           <span class="w-2 h-2 rounded-full shrink-0" style="background:${punto}" title="Hoy"></span>
           <span class="min-w-0 flex-1 text-sm text-telecab-text truncate ${c.vigente ? '' : 'opacity-60'}">${esc(c.id)}</span>
-          <span class="text-[11px] text-telecab-muted tabular-nums whitespace-nowrap">${nf0.format(Math.round(r.horas))} h</span>
+          <span class="text-[11px] text-telecab-muted tabular-nums whitespace-nowrap">${conHoras ? nf0.format(Math.round(r.horas)) + ' h' : '…'}</span>
         </div>
         <div class="flex items-center gap-1.5 mt-1 pl-4">
           <span class="text-[10px] text-telecab-muted font-mono">${esc(c.telefono || 'sin teléfono')}</span>
@@ -339,10 +360,18 @@
       + (DATA.avisos && DATA.avisos.sinFicha ? ` · ${DATA.avisos.sinFicha} cuenta BOLT sin ficha` : '');
   }
 
+  /** El pie del panel de hoy: las J del periodo. Suelto, porque cambia con el modo. */
+  function pintarJotas() {
+    const p = $('#b-jotas'); if (!p) return;
+    const mes = MESES[mesDeHoy()];
+    const n = DATA.conductores.reduce((s, c) => s + resumen(c, mes.start, mes.start + mes.len - 1).J, 0);
+    p.innerHTML = `${BitacoraModo.esNomina() ? `En la ${nominaDe(mes)}, desde el ${mes.rango.slice(0, 5)},` : 'Este mes'} llevamos <b class="text-telecab-text">${n}</b> ${n === 1 ? 'día justificado' : 'días justificados'} (J) en toda la plantilla.`;
+  }
+
   // ── Panel por defecto: hoy, de un vistazo ─────────────────────────────────
   function pintarDefault() {
     $('#b-detalle').classList.add('hidden'); $('#b-default').classList.remove('hidden');
-    const hoy = DATA.hoyIdx, mes = MESES[mesDeHoy()];
+    const hoy = DATA.hoyIdx;
     const aus = DATA.conductores.filter(c => c.vigente && esAus(val(c, hoy)));
     const porTipo = { B: [], V: [], P: [], N: [] }; aus.forEach(c => porTipo[val(c, hoy)].push(c));
     const hoyIso = isoDe(hoy);
@@ -388,7 +417,6 @@
       </button>`;
     };
     const bloque = (t, lista) => lista.length ? `<div><p class="text-xs font-semibold mb-1.5" style="color:${clr(t)}">${NOM[t]} · ${lista.length}${t === 'B' ? ' <span class="font-normal text-telecab-muted">· de la que más lleva a la que menos</span>' : ''}</p><div class="space-y-1">${lista.map(c => fila(c, t)).join('')}</div></div>` : '';
-    const jotasMes = DATA.conductores.reduce((s, c) => s + resumen(c, mes.start, mes.start + mes.len - 1).J, 0);
     $('#b-default').innerHTML =
       `<div class="flex items-center justify-between flex-wrap gap-2 mb-1">
          <h2 class="text-lg font-semibold text-telecab-text flex items-center gap-2"><i class="fa-solid fa-calendar-day text-telecab-gold"></i> Hoy, ${esc(fmtLargo(hoy))}</h2>
@@ -402,7 +430,8 @@
        <p class="text-xs text-telecab-muted mb-4">Quién falta hoy y por qué. Elige a alguien en la lista para ver su calendario completo, día a día.</p>
        <div class="grid grid-cols-1 xl:grid-cols-3 gap-4">${bloque('B', porTipo.B)}${bloque('V', porTipo.V)}${bloque('P', porTipo.P)}${bloque('N', porTipo.N)}</div>
        ${aus.length ? '' : '<p class="text-telecab-muted text-sm">Nadie ausente hoy.</p>'}
-       <p class="text-xs text-telecab-muted mt-6">Este mes llevamos <b class="text-telecab-text">${jotasMes}</b> días justificados (J) en toda la plantilla.</p>`;
+       <p id="b-jotas" class="text-xs text-telecab-muted mt-6"></p>`;
+    pintarJotas();
     $('#b-default').querySelectorAll('.b-open').forEach(b => b.addEventListener('click', () => abrir(Number(b.dataset.id))));
     const vb = $('#b-vac-btn');
     if (vb) vb.addEventListener('click', abrirVacaciones);
@@ -531,7 +560,7 @@
          </div>
          <div class="flex items-center gap-2 ml-auto">
            <button id="b-prev" class="w-8 h-8 rounded-lg border border-telecab-border text-telecab-muted hover:border-telecab-gold transition" aria-label="Periodo anterior"><i class="fa-solid fa-chevron-left" aria-hidden="true"></i></button>
-           <span id="b-period" class="text-sm font-semibold text-telecab-text min-w-[150px] text-center capitalize"></span>
+           <span id="b-period" class="text-sm font-semibold text-telecab-text min-w-[150px] text-center"></span>
            <button id="b-next" class="w-8 h-8 rounded-lg border border-telecab-border text-telecab-muted hover:border-telecab-gold transition" aria-label="Periodo siguiente"><i class="fa-solid fa-chevron-right" aria-hidden="true"></i></button>
          </div>
        </div>
@@ -548,7 +577,7 @@
          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('P')}"></span>Permiso</span>
          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded" style="background:${clr('N')}"></span>Paternidad o maternidad</span>
        </div>
-       <p class="text-xs text-telecab-muted mt-6 mb-2">Horas por ${level === 'año' ? 'mes' : 'día'} <span class="text-telecab-muted/60">· la línea es la jornada de ${OBJETIVO} h</span></p>
+       <p id="b-horas-por" class="text-xs text-telecab-muted mt-6 mb-2"></p>
        <div id="b-hours" class="relative flex gap-1 items-end h-36"></div>
        <div id="b-hlabels" class="flex gap-1 mt-1"></div>
        <div id="b-ausencias" class="mt-6"></div>`;
@@ -623,7 +652,9 @@
     const dias = s.trabajados + s.nosalio;
     const prom = dias ? s.horas / dias : null;
     const color = prom != null && prom < OBJETIVO ? 'text-telecab-warn' : 'text-telecab-text';
-    const titulo = `El promedio de la casa, el mismo de la ficha, la letra y los reportes: ` +
+    const titulo = (BitacoraModo.esNomina()
+      ? `Con las horas al ${BitacoraModo.pct()} %. El de la ficha, la letra y los reportes va con las horas de BOLT: es el del modo Mensual.\n`
+      : 'El promedio de la casa, el mismo de la ficha, la letra y los reportes: ') +
       `${nf0.format(Math.round(s.horas))} h ÷ ${dias} días (${s.trabajados} que salió` +
       `${s.nosalio ? ' + ' + s.nosalio + (s.nosalio === 1 ? ' ausencia' : ' ausencias') + ' a 0 h' : ''}).\n` +
       'Horas de BOLT de su turno más las J aprobadas. No cuentan vacaciones, bajas, permisos, libranzas, ' +
@@ -665,6 +696,20 @@
       'Constancia de perjuicios a la empresa. Solo cuentan las aprobadas en Justificantes; no tocan horas, nómina ni letra.'];
   }
 
+  // LAS HORAS DE LA NÓMINA DE LO QUE SE MIRA, si aún no han llegado: se piden y
+  // se vuelve a pintar. Mientras, no se enseñan las de BOLT como si fueran esas.
+  function esperarHoras(r) {
+    const pon = t => { $('#b-cal').innerHTML = `<p class="text-sm text-telecab-muted py-10 text-center" role="status">${t}</p>`; };
+    ['#b-kpis', '#b-hours', '#b-hlabels', '#b-ausencias'].forEach(q => { $(q).innerHTML = ''; });
+    $('#b-diainfo').classList.add('hidden');
+    const texto = `<i class="fa-solid fa-circle-notch fa-spin mr-2" aria-hidden="true"></i>Calculando las horas al ${BitacoraModo.pct()} %…`;
+    const sigue = () => SEL != null && $('#b-cal') && BitacoraModo.esNomina() && rango().a === r.a && rango().b === r.b;
+    pon(texto);
+    BitacoraModo.asegurar(r.a, r.b, (i, n) => { if (n > 1 && sigue()) pon(`${texto} (${i + 1} de ${n})`); })
+      .then(() => { if (sigue()) render(); })
+      .catch(e => { if (sigue()) pon('<span class="text-telecab-red">No se pudieron calcular las horas de la nómina: ' + esc(e.message) + '</span>'); });
+  }
+
   function render() {
     const c = sel(); if (!c) return;
     document.querySelectorAll('.b-seg').forEach(b => {
@@ -672,11 +717,20 @@
       b.className = 'b-seg px-3 py-1.5 text-sm capitalize ' + (on ? 'bg-telecab-gold/20 text-telecab-gold font-semibold' : 'text-telecab-muted hover:text-telecab-text');
     });
     ['#b-prev', '#b-next'].forEach(s => { $(s).style.visibility = level === 'año' ? 'hidden' : 'visible'; });
-    const r = rango(), s = resumen(c, r.a, r.b);
-    $('#b-period').textContent = level === 'año' ? 'junio 2026 – mayo 2027' : level === 'mes' ? MESES[mIdx].label : 'semana del ' + fechaDe(r.a).getUTCDate() + ' de ' + MESES_L[fechaDe(r.a).getUTCMonth()];
+    const r = rango(), nomina = BitacoraModo.esNomina();
+    $('#b-horas-por').innerHTML = level === 'año' ? `Horas por ${nomina ? 'mes de nómina' : 'mes'}`
+      : `Horas por día <span class="text-telecab-muted/60">· la línea es la jornada de ${OBJETIVO} h</span>`;
+    $('#b-period').textContent = level === 'año' ? (nomina ? 'Nóminas de junio 2026 a junio 2027' : 'Junio 2026 – mayo 2027')
+      : level === 'mes' ? mayus(MESES[mIdx].label) + (nomina ? ' · ' + MESES[mIdx].rango : '') : 'Semana del ' + fechaDe(r.a).getUTCDate() + ' de ' + MESES_L[fechaDe(r.a).getUTCMonth()];
+    if (BitacoraModo.faltan(r.a, r.b).length) { esperarHoras(r); return; }
+    const s = resumen(c, r.a, r.b);
+    const quitadas = BitacoraModo.quitadas(c, r.a, r.b);
     const kp = [
-      ['Horas', nf0.format(Math.round(s.horas)), 'text-telecab-text', undefined,
-        r.b >= DATA.hoyIdx ? 'Hasta ayer: lo que haga hoy entra mañana en sus horas y en su media.' : undefined],
+      ['Horas', nf0.format(Math.round(s.horas)), 'text-telecab-text',
+        quitadas ? `−${nf1.format(quitadas)} h espera` : undefined,
+        [quitadas ? `Al ${BitacoraModo.pct()} % de utilización, como en la nómina: en BOLT hizo ${nf1.format(quitadas)} h más, todas de espera.\n` +
+          'La nómina parte los días a las 00:00: a quien trabaja de noche le puede variar unas horas en los días del corte.' : '',
+        r.b >= DATA.hoyIdx ? 'Hasta ayer: lo que haga hoy entra mañana en sus horas y en su media.' : ''].filter(Boolean).join('\n') || undefined],
       ['Días trabajados', s.trabajados, 'text-telecab-green'],
       mediaKpi(s),
       ['Ausencias', s.nosalio, s.nosalio ? 'text-telecab-red' : 'text-telecab-text'],
@@ -768,7 +822,9 @@
     const d = diaSel, k = soloClase(clase(c, d)), iso = isoDe(d);
     const hb = (c.horasBolt || {})[iso];
     const cab = `<b class="text-telecab-text capitalize">${esc(fmtLargo(d))}</b>`;
-    const boltTxt = hb != null ? `en BOLT hizo <b class="text-telecab-text">${nf1.format(hb)} h</b>` : 'sin horas en BOLT ese día';
+    const real = BitacoraModo.bolt(c, d);
+    const boltTxt = hb != null ? `en BOLT hizo <b class="text-telecab-text">${nf1.format(real)} h</b>` +
+      (BitacoraModo.esNomina() && real - hb > 0.05 ? ` (${nf1.format(hb)} h al ${BitacoraModo.pct()} %)` : '') : 'sin horas en BOLT ese día';
 
     if (k === 'J') {
       const j = c.justif[iso] || {};
@@ -963,7 +1019,7 @@
           mj.map(m => '−J ' + (m.estado === 'pendiente' ? 'pendiente' : 'aprobada') + ': ' + m.motivo).join('\n'))}">−J${mj.length > 1 ? ' ' + mj.length : ''}</i>`
       : '';
     return `<div class="cal-dia ${clase(c, d)} ${d === DATA.hoyIdx ? 'hoy' : ''} ${d === diaSel ? 'sel' : ''}" data-d="${d}" title="${esc(textoDia(c, d))}">${marcaF}${marcaM}
-      <span class="cal-num">${conNumero ? f.getUTCDate() : DOW[dowDe(d)]}${conNumero && level === 'semana' ? ' ' + DOW[dowDe(d)] : ''}${
+      <span class="cal-num">${conNumero ? f.getUTCDate() + (BitacoraModo.esNomina() && level === 'mes' && (d === MESES[mIdx].start || f.getUTCDate() === 1) ? ' ' + ABBR[f.getUTCMonth()] : '') : DOW[dowDe(d)]}${conNumero && level === 'semana' ? ' ' + DOW[dowDe(d)] : ''}${
         d === DATA.hoyIdx ? '<b class="cal-hoytag">HOY</b>' : ''}</span>${contenido}</div>`;
   }
   function pintarCalendario(c) {
@@ -971,10 +1027,10 @@
     if (level === 'año') {
       cal.innerHTML = '<div class="grid grid-cols-2 md:grid-cols-4 gap-3">' + MESES.map((m, i) => {
         let puntos = ''; for (let p = 0; p < dowDe(m.start); p++) puntos += '<i style="visibility:hidden"></i>';
-        for (let d = m.start; d < m.start + m.len; d++) puntos += `<i class="${clase(c, d)}" title="${esc(fechaDe(d).getUTCDate() + ' ' + ABBR[m.mo] + ' · ' + textoDia(c, d))}"></i>`;
+        for (let d = m.start; d < m.start + m.len; d++) puntos += `<i class="${clase(c, d)}" title="${esc(fechaDe(d).getUTCDate() + ' ' + ABBR[fechaDe(d).getUTCMonth()] + ' · ' + textoDia(c, d))}"></i>`;
         const s = resumen(c, m.start, m.start + m.len - 1);
         return `<button type="button" data-m="${i}" class="b-mes text-left p-3 rounded-xl border border-telecab-border/60 bg-telecab-dark/30 hover:border-telecab-gold/60 transition">
-          <div class="flex items-baseline justify-between mb-2"><span class="text-xs font-semibold text-telecab-text capitalize">${m.label}</span><span class="text-[11px] text-telecab-muted tabular-nums">${s.dias ? nf0.format(Math.round(s.horas)) + ' h' : ''}</span></div>
+          <div class="flex items-baseline justify-between mb-2"><span class="text-xs font-semibold text-telecab-text"${m.rango ? ` title="Del ${m.rango.replace(' – ', ' al ')}"` : ''}>${mayus(m.label.replace('nómina de ', ''))}</span><span class="text-[11px] text-telecab-muted tabular-nums">${s.dias ? nf0.format(Math.round(s.horas)) + ' h' : ''}</span></div>
           <div class="mini">${puntos}</div>
           <div class="flex gap-1 mt-2 text-[10px]">${s.nosalio ? `<span class="text-telecab-red">${s.nosalio} ausencia${s.nosalio > 1 ? 's' : ''}</span>` : ''}${badges(s) ? '<span class="ml-auto flex gap-1">' + badges(s) + '</span>' : ''}</div>
         </button>`;
@@ -991,7 +1047,7 @@
       const d = Number(el.dataset.d), k = clase(c, d);
       if (k === 'futuro' || k === 'fuera') return;
       diaSel = diaSel === d ? null : d;
-      const inp = $('#j-dia'); if (inp && diaSel != null) { inp.value = isoDe(d); const v = val(c, d); const h = $('#j-horas'); if (h && typeof v === 'number') HorasMin.poner(h, HorasMin.deHoras(v)); }
+      const inp = $('#j-dia'); if (inp && diaSel != null) { inp.value = isoDe(d); const h = $('#j-horas'); if (h && typeof val(c, d) === 'number') HorasMin.poner(h, HorasMin.deHoras(BitacoraModo.bolt(c, d))); }
       render();
     }));
   }
@@ -1033,8 +1089,8 @@
     try {
       const r = await (await fetch('/bitacora/api/datos')).json();
       if (r.status !== 'ok') throw new Error(r.msg || 'Error');
-      DATA = r; MESES = construirMeses(r.inicio);
-      pintarKpisFlota(); pintarFiltros(); pintarLista();
+      DATA = r; BitacoraModo.usar(r); MESES = BitacoraModo.meses();
+      pintarFiltros(); pintarResumen();
       // ENLACE DIRECTO: /bitacora?conductor=83&dia=2026-09-04 abre esa persona
       // en ese dia. Lo usa la Bitacora general para saltar del cuadro grande al
       // detalle: sin esto, pinchar una celda te dejaba en la pantalla de inicio
@@ -1071,8 +1127,8 @@
     try {
       const r = await (await fetch('/bitacora/api/datos')).json();
       if (r.status !== 'ok') return;
-      DATA = r; MESES = construirMeses(r.inicio);
-      pintarKpisFlota(); pintarLista();
+      DATA = r; BitacoraModo.usar(r); MESES = BitacoraModo.meses();
+      pintarResumen();
       if (!DATA.conductores.find(x => x.conductorId === id)) { pintarDefault(); return; }
       abrir(id);
       // Volver al día (y al mes) que se estaba mirando, para ver el cambio hecho.
@@ -1084,6 +1140,18 @@
       }
     } catch (e) { /* si falla, se queda como está */ }
   }
-  $('#b-buscar').addEventListener('input', pintarLista);
+  $('#b-buscar').addEventListener('input', () => { if (DATA) pintarLista(); });
+
+  // CAMBIAR DE MODO deja mirando lo mismo: el día elegido manda; si se estaba en el
+  // mes de hoy, el periodo de hoy; y si no, el del mismo nombre (diciembre → la
+  // nómina de diciembre).
+  BitacoraModo.montar($('#b-modo'), () => {
+    const era = MESES[mIdx], deHoy = mIdx === mesDeHoy();
+    MESES = BitacoraModo.meses();
+    const mismo = MESES.findIndex(m => m.y === era.y && m.mo === era.mo);
+    mIdx = diaSel != null ? BitacoraModo.indiceDe(diaSel) : deHoy || mismo < 0 ? mesDeHoy() : mismo;
+    pintarResumen();
+    if (SEL != null) render();
+  });
   cargar();
 })();

@@ -1,11 +1,17 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-28 · La Bitácora, por mes o por nómina
+
+Camilo pidió dos modos: el **mensual** de siempre y el de **nómina**, del 26 al 25 y con las horas ya al 75 %. Se usa el recorte de la nómina, no una copia, y los días siguen siendo los de la bitácora (por turnos): cambiar también eso descolocaría las libranzas y las ausencias. Por eso a quien trabaja de noche le puede variar unas horas en los días del corte; la cifra que paga es la de Nóminas.
+
+→ [[Bitacora#Mensual y Nómina: los dos modos (28/12/2026)]]
 
 ## 2026-12-23 · Las situaciones en Barcelona: la persona y el coche
 

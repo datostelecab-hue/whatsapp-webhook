@@ -24,6 +24,25 @@ Son dos formas de mirar la misma rejilla, ya resuelta para toda la plantilla y t
 
 La rejilla empieza el **1 de junio de 2026** y son 365 días. Los índices de día se calculan en UTC a propósito, para que no dependan de la zona de quien ejecuta el proceso.
 
+## Mensual y Nómina: los dos modos (28/12/2026)
+
+Camilo: *«en Bitácora que haya dos modos, el modo mensual y el modo nómina (…) del 26 al 25 del otro mes. Y en el modo nómina, las horas calculadas ya al 75 %»*. El selector está arriba en las dos pantallas y cada navegador recuerda el suyo.
+
+- **Mensual**: la bitácora de siempre. Del 1 al último día, con las horas de BOLT.
+- **Nómina**: los periodos van **del 26 al 25** y se llaman como el mes en que cierran (26/11 – 25/12 es la de diciembre). El corte es el de Parámetros (`nomina.dia_corte`). Las tarjetas, la lista, el calendario, el año, las barras y los rojos de la general van con esos periodos y esas horas.
+
+**El recorte es el de la nómina** (`nominas.esperaQuitada`, con el umbral y la exigida del panel de [[Nominas|/nominas]]), no otro parecido. Se mira el **periodo entero**: quien llega al 75 % de utilización no pierde nada; a quien no llega se le quita espera, **nunca viaje**.
+- **Por días** se reparte en proporción a la espera de cada uno, así que las casillas suman el total. Al pasar el ratón se ve de cuántas horas de BOLT sale cada cifra, y la tarjeta «Horas» dice cuánta espera se ha quitado.
+- **Las J no se recortan**: son horas justificadas, van aparte.
+- **Hoy no entra** en la utilización del periodo (va a medias), salvo que sea el primer día.
+- **Un día sellado del que hoy no se sabe el viaje** (una cuenta de BOLT que se desenlazó) se deja como está y no entra en la cuenta.
+
+**Puede no dar al minuto lo mismo que /nominas** a quien trabaja de noche: la nómina parte los días a las 00:00 y la bitácora, por turnos, así que la madrugada del corte cae en un periodo o en el otro. Medido con la nómina de noviembre de 2026: 7 minutos en la mediana, 3 h en una de cada diez personas y 7 h la que más. **La que paga es /nominas.** Tampoco están aquí las vacaciones, la baja ni la carta de horas, que la nómina suma por su lado.
+
+**El promedio h/día** en modo nómina va con las horas recortadas. El de la ficha, la letra y los reportes es el del modo Mensual.
+
+Cómo está hecho: `/bitacora/api/datos` lleva los periodos (`nomina`), y las horas recortadas se piden **un mes de nómina cada vez y solo si se mira** (`/bitacora/api/nomina?mes=2026-12`). De cada día hace falta cuánto fue viaje, que `bitacora_horas` no guarda: sale de `bitacora.repo.viajePorDia`, con la misma regla que las horas. Un mes son 1 o 2 s la primera vez; los días cerrados se guardan en memoria y los cuatro últimos caducan a los tres minutos. En la pantalla no se calcula nada: `bitacoraModo.js` cambia las horas de cada persona y lo demás sigue igual. Pruebas: `test/bitacora-modo-nomina.test.js`.
+
 ## Las horas de cada día, por el turno de cada conductor (desde el 06/10/2026)
 
 Camilo: «todos los reportes que usen la misma regla a partir de ahora». Desde el **06/10/2026** las horas de una persona el día D son **su turno de día** de D (de 00:00 a 24:00) **más su turno de noche** de D (de 12:00 a 12:00 del día siguiente), según el cuadrante; los NN, por su hora de inicio. Es la regla de Control, Visibilidad y los reportes (`services/flotaViva/repartoTurnos.js`), así que lo que sella la bitácora es lo mismo que enseñan ellos. Ver [[Jornada y turnos#Las horas de cada turno, por conductor (06/10/2026)]].
@@ -233,10 +252,12 @@ Camilo: *«En bitácora, a parte de las fechas, pon los días que lleva de baja 
 ```
 bitacora.controller.js   las rutas (también las de Horas Caverel)
 bitacora.service.js      la caché, la invalidación y la puerta del módulo
+bitacora.nomina.js       el modo nómina, lo puro: los periodos del 26 al 25 y el recorte
 bitacora.repo.js         el SQL: la rejilla, las horas por jornada y el sellado
 caverel.service.js       Horas Caverel: leer el CSV, las cuentas, la lista y la ficha
 caverel.repo.js          Horas Caverel: bitacora_caverel_mes
 vistas/bitacora.ejs · vistas/bitacoraGeneral.ejs · vistas/bitacoraCaverel.ejs
+public/assets/js/bitacoraModo.js   Mensual / Nómina, para las dos pantallas
 ```
 
 `scripts/comprobar-horas-caverel.js` prueba lo puro de Horas Caverel: el CSV, lo que se rechaza y las cuentas.

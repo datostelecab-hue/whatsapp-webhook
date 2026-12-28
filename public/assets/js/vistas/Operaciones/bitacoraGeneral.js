@@ -206,6 +206,13 @@
     if (rango === 'todo') return [0, total - 1];
     if (rango === 'dia') return [clamp(ancla), clamp(ancla)];
     if (rango === 'semana') { const l = ancla - dowDe(ancla); return [clamp(l), clamp(l + 6)]; }
+    // EN MODO NÓMINA el mes es el de nómina (del 26 al 25) y el año, sus doce.
+    if (BitacoraModo.esNomina() && (rango === 'mes' || rango === 'anio')) {
+      const M = BitacoraModo.meses(), p = M[BitacoraModo.indiceDe(ancla)];
+      const suyos = rango === 'mes' ? [p] : M.filter(m => m.y === p.y);
+      const u = suyos[suyos.length - 1];
+      return [clamp(suyos[0].start), clamp(u.start + u.len - 1)];
+    }
     if (rango === 'mes') {
       const f = fechaDe(ancla);
       const primero = ancla - (f.getUTCDate() - 1);
@@ -223,6 +230,10 @@
     if (rango === 'todo') return 'Todo el histórico';
     if (rango === 'dia') return f.toLocaleDateString('es-ES', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
     if (rango === 'semana') { const [a, b] = tramo(); return 'Semana del ' + fechaDe(a).getUTCDate() + ' al ' + fechaDe(b).getUTCDate() + ' de ' + MES[fechaDe(b).getUTCMonth()]; }
+    if (BitacoraModo.esNomina()) {
+      const p = BitacoraModo.meses()[BitacoraModo.indiceDe(ancla)];
+      return rango === 'mes' ? 'Nómina de ' + MES[p.mo] + ' ' + p.y + ' · ' + p.rango : 'Nóminas de ' + p.y;
+    }
     if (rango === 'mes') return MES[f.getUTCMonth()][0].toUpperCase() + MES[f.getUTCMonth()].slice(1) + ' ' + f.getUTCFullYear();
     return String(f.getUTCFullYear());
   }
@@ -232,6 +243,12 @@
     let n = ancla;
     if (rango === 'dia') n = ancla + pasos;
     else if (rango === 'semana') n = ancla + pasos * 7;
+    else if (BitacoraModo.esNomina() && (rango === 'mes' || rango === 'anio')) {
+      // Al periodo de al lado (o al de un año antes o después), en el mismo sitio.
+      const M = BitacoraModo.meses(), i = BitacoraModo.indiceDe(ancla);
+      const j = Math.max(0, Math.min(M.length - 1, i + pasos * (rango === 'anio' ? 12 : 1)));
+      n = M[j].start + Math.min(ancla - M[i].start, M[j].len - 1);
+    }
     else if (rango === 'mes') n = idxDe(new Date(Date.UTC(f.getUTCFullYear(), f.getUTCMonth() + pasos, Math.min(f.getUTCDate(), 28))));
     else if (rango === 'anio') n = idxDe(new Date(Date.UTC(f.getUTCFullYear() + pasos, f.getUTCMonth(), Math.min(f.getUTCDate(), 28))));
     const total = DATA.conductores[0] ? DATA.conductores[0].dias.length : 1;
@@ -240,9 +257,36 @@
   }
 
   // ── Filtrar y ordenar ─────────────────────────────────────────────────────
+  // En modo nómina las horas de cada periodo se piden aparte: hasta que llegan, el
+  // cartel, y no las de BOLT como si fueran esas.
+  let pidiendo = 0;
+  function esperarHoras(a, b) {
+    const yo = ++pidiendo;
+    cartel('<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando las horas al ' + BitacoraModo.pct() + ' %…');
+    BitacoraModo.asegurar(a, b, (i, n) => {
+      if (n > 1 && yo === pidiendo) cartel('<i class="fa-solid fa-circle-notch fa-spin mr-2"></i>Calculando las horas al ' + BitacoraModo.pct() + ' %… (' + (i + 1) + ' de ' + n + ')');
+    }).then(() => { if (yo === pidiendo) recalcular(); })
+      .catch(e => { if (yo === pidiendo) cartel('<span class="text-telecab-red">No se pudieron calcular las horas de la nómina: ' + String(e && e.message || e).replace(/[<>&]/g, '') + '</span>'); });
+  }
+  /** El cartel encima del lienzo, el mismo de la primera carga. Sin texto, se quita. */
+  function cartel(html) {
+    let c = document.getElementById('bg-cargando');
+    if (!html) { if (c) c.remove(); return; }
+    if (!c) {
+      c = document.createElement('div'); c.id = 'bg-cargando';
+      c.className = 'absolute inset-0 flex items-center justify-center text-sm text-telecab-muted';
+      marco.appendChild(c);
+    }
+    c.style.background = 'rgb(var(--tc-card))';
+    c.innerHTML = html;
+  }
+
   function recalcular() {
     const [a, b] = tramo();
     desdeIdx = a; hastaIdx = b;
+    document.getElementById('bg-periodo').textContent = etiquetaPeriodo();
+    if (BitacoraModo.faltan(a, b).length) { esperarHoras(a, b); return; }
+    pidiendo++; cartel('');
 
     const q = busca.trim().toLowerCase();
     filas = DATA.conductores.filter(c => {
@@ -275,10 +319,10 @@
     else if (orden === 'horas') filas.sort((x, y) => (x._media == null ? 1e9 : x._media) - (y._media == null ? 1e9 : y._media) || x.id.localeCompare(y.id, 'es'));
     else filas.sort((x, y) => (Number(y.vigente) - Number(x.vigente)) || x.id.localeCompare(y.id, 'es'));
 
-    document.getElementById('bg-periodo').textContent = etiquetaPeriodo();
     const totalRojos = filas.reduce((s, c) => s + c._rojos, 0);
     document.getElementById('bg-pie').textContent =
-      filas.length + ' conductor(es) · ' + (b - a + 1) + ' día(s) · ' + totalRojos + ' celda(s) en rojo en este periodo';
+      filas.length + ' conductor(es) · ' + (b - a + 1) + ' día(s) · ' + totalRojos + ' celda(s) en rojo en este periodo'
+      + (BitacoraModo.esNomina() ? ' · horas al ' + BitacoraModo.pct() + ' % de utilización, como en la nómina' : '');
     scrollY = 0; scrollX = 0;
     pintar();
   }
@@ -484,6 +528,12 @@
   // ── El globo con el dato ──────────────────────────────────────────────────
   const NOMBRE_MARCA = { V: 'Vacaciones', B: 'Baja médica', P: 'Permiso', N: 'Paternidad o maternidad', L: 'Libranza' };
 
+  /** En modo nómina, de cuántas horas de BOLT sale esa cifra, si se le quitó algo. */
+  function deBolt(c, d, h) {
+    const real = BitacoraModo.bolt(c, d);
+    return BitacoraModo.esNomina() && real - h > 0.05 ? ', al ' + BitacoraModo.pct() + ' % (en BOLT, ' + nf1.format(real) + ' h)' : '';
+  }
+
   function contarGlobo(c, d) {
     const v = val(c, d), iso = isoDe(d);
     const f = fechaDe(d).toLocaleDateString('es-ES', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
@@ -507,7 +557,7 @@
       const g = desglose(c, d);
       valor = nf1.format(g.total) + ' h';
       const suma = g.bolt > 0
-        ? 'J ' + nf1.format(g.jh) + ' h + ' + nf1.format(g.bolt) + ' h en BOLT.'
+        ? 'J ' + nf1.format(g.jh) + ' h + ' + nf1.format(g.bolt) + ' h ' + (deBolt(c, d, g.bolt) ? 'de trabajo' + deBolt(c, d, g.bolt) : 'en BOLT') + '.'
         : 'Justificante de ' + nf1.format(g.jh) + ' h, sin salir.';
       const juicio = g.total < OBJETIVO ? ' Por debajo de las ' + OBJETIVO + ' h.' : '';
       const firme = g.estado === 'pendiente' ? ' PENDIENTE de aprobar.' : '';
@@ -516,6 +566,8 @@
     else if (typeof v === 'number' && v > 0) {
       valor = nf1.format(v) + ' h';
       if (v < OBJETIVO) nota = 'Por debajo de las ' + OBJETIVO + ' h.';
+      const de = deBolt(c, d, v);
+      if (de) nota = 'Para la nómina' + de + '. ' + nota;
     }
     else if (enTramo(c.situaciones, d)) {
       valor = (c.situaciones.find(t => d >= t[0] && d <= t[1]) || [])[2] || 'Situación sin marca';
@@ -639,14 +691,27 @@
 
   window.addEventListener('resize', () => { medir(); pintar(); });
 
+  // Al cambiar de modo se queda en el periodo del mismo nombre (diciembre → la
+  // nómina de diciembre), salvo que se esté mirando el de hoy.
+  BitacoraModo.montar(document.getElementById('bg-modo'), () => {
+    if (rango === 'mes' && !(DATA.hoyIdx >= desdeIdx && DATA.hoyIdx <= hastaIdx)) {
+      // Todavía se está en el tramo de antes: su último día cae en la nómina (o en
+      // el mes) de al lado solo si es mensual, así que se busca por el día 15.
+      const quince = [...Array(hastaIdx - desdeIdx + 1).keys()].map(k => desdeIdx + k).find(i => fechaDe(i).getUTCDate() === 15);
+      if (quince != null) ancla = quince;
+    } else if (rango === 'mes') ancla = DATA.hoyIdx;
+    recalcular();
+  });
+
   // ── Arranque ──────────────────────────────────────────────────────────────
   fetch('/bitacora/api/datos')
     .then(r => r.json())
     .then(r => {
       if (r.status !== 'ok') throw new Error(r.msg || 'No se pudo cargar');
       DATA = r;
+      BitacoraModo.usar(r);
       ancla = DATA.hoyIdx;
-      document.getElementById('bg-cargando').remove();
+      cartel('');
       medir();
       recalcular();
     })

@@ -117,6 +117,14 @@ async function horasCalculadas(desdeIso, hastaIso) {
 // Los solapes se funden en JS: si una persona tiene dos cuentas de BOLT que se
 // pisan, ese rato cuenta UNA vez.
 async function horasPorJornada05(desdeIso, hastaIso) {
+  const out = new Map();
+  (await porJornada05(desdeIso, hastaIso)).forEach((dias, cid) =>
+    out.set(cid, new Map([...dias].map(([dia, x]) => [dia, x.seg]))));
+  return out;
+}
+
+/** Lo mismo, con el viaje aparte: Map(cid → Map(dia → { seg, viaje })), en segundos. */
+async function porJornada05(desdeIso, hastaIso) {
   const r = await db.consulta(
     // LAS CUENTAS QUE CUENTAN: las que tienen dueño y las que están prestadas.
     // Se filtra aquí y no al final para no meter en el troceado los tramos de
@@ -130,7 +138,7 @@ async function horasPorJornada05(desdeIso, hastaIso) {
                            WHERE f.cuenta_id = ce.id AND f.anulado_at IS NULL))
      ),
      tr AS (
-       SELECT cu.cuenta_id, cu.conductor_id, t.desde, COALESCE(t.hasta, now()) AS hasta
+       SELECT cu.cuenta_id, cu.conductor_id, t.situacion, t.desde, COALESCE(t.hasta, now()) AS hasta
          FROM fv_tramo t
          JOIN fv_cat_situacion s ON s.codigo = t.situacion AND s.efectivo
          JOIN cuentas cu         ON cu.uuid = t.conductor_uuid
@@ -143,7 +151,7 @@ async function horasPorJornada05(desdeIso, hastaIso) {
      trozos AS (
        -- generate_series con interval devuelve TIMESTAMP: se castea a date antes
        -- de sumarle días, o PostgreSQL no sabe qué es "timestamp + 1".
-       SELECT tr.cuenta_id, tr.conductor_id,
+       SELECT tr.cuenta_id, tr.conductor_id, tr.situacion,
               g.dia::date AS dia,
               GREATEST(tr.desde, (g.dia::date + ($3 || ' hours')::interval)       AT TIME ZONE 'Europe/Madrid') AS d,
               LEAST(tr.hasta,  ((g.dia::date + 1) + ($3 || ' hours')::interval)   AT TIME ZONE 'Europe/Madrid') AS h
@@ -160,7 +168,7 @@ async function horasPorJornada05(desdeIso, hastaIso) {
      -- vigente ese día manda el fantasma, porque es lo que Tráfico sabe y el
      -- sistema no; si no lo hay, manda el dueño de siempre.
      dueno AS (
-       SELECT COALESCE(f.conductor_id, z.conductor_id) AS conductor_id, z.dia, z.d, z.h
+       SELECT COALESCE(f.conductor_id, z.conductor_id) AS conductor_id, z.situacion, z.dia, z.d, z.h
          FROM trozos z
          LEFT JOIN cuenta_fantasma f
                 ON f.cuenta_id = z.cuenta_id
@@ -168,38 +176,71 @@ async function horasPorJornada05(desdeIso, hastaIso) {
                AND z.dia >= f.desde
                AND (f.hasta IS NULL OR z.dia <= f.hasta)
      )
-     SELECT conductor_id, to_char(dia, 'YYYY-MM-DD') AS dia, d, h
+     SELECT conductor_id, situacion, to_char(dia, 'YYYY-MM-DD') AS dia, d, h
        FROM dueno
       WHERE conductor_id IS NOT NULL
         AND h > d AND dia BETWEEN $1::date AND $2::date
       ORDER BY conductor_id, dia, d`,
     [desdeIso, hastaIso, String(HORA_JORNADA)]);
 
-  const ivs = new Map();          // cid -> dia -> [[ini, fin], …]
+  const ivs = new Map();          // cid -> dia -> { todo: [[ini, fin], …], viaje: […] }
   r.rows.forEach(x => {
     const cid = Number(x.conductor_id);
     if (!ivs.has(cid)) ivs.set(cid, new Map());
     const m = ivs.get(cid);
-    if (!m.has(x.dia)) m.set(x.dia, []);
-    m.get(x.dia).push([new Date(x.d).getTime(), new Date(x.h).getTime()]);
+    if (!m.has(x.dia)) m.set(x.dia, { todo: [], viaje: [] });
+    const iv = [new Date(x.d).getTime(), new Date(x.h).getTime()];
+    m.get(x.dia).todo.push(iv);
+    if (x.situacion === 'viaje') m.get(x.dia).viaje.push(iv);
   });
 
+  const fundido = lista => {
+    lista.sort((a, b) => a[0] - b[0]);
+    let total = 0, ci = null, cf = null;
+    for (const [s, e] of lista) {
+      if (e <= s) continue;
+      if (cf === null || s > cf) { if (cf !== null) total += cf - ci; ci = s; cf = e; }
+      else if (e > cf) cf = e;
+    }
+    if (cf !== null) total += cf - ci;
+    return Math.round(total / 1000);                   // ms → segundos
+  };
   const out = new Map();
   ivs.forEach((dias, cid) => {
     const m = new Map();
-    dias.forEach((lista, dia) => {
-      lista.sort((a, b) => a[0] - b[0]);
-      let total = 0, ci = null, cf = null;
-      for (const [s, e] of lista) {
-        if (e <= s) continue;
-        if (cf === null || s > cf) { if (cf !== null) total += cf - ci; ci = s; cf = e; }
-        else if (e > cf) cf = e;
-      }
-      if (cf !== null) total += cf - ci;
-      m.set(dia, Math.round(total / 1000));            // ms → segundos
-    });
+    dias.forEach((x, dia) => m.set(dia, { seg: fundido(x.todo), viaje: fundido(x.viaje) }));
     out.set(cid, m);
   });
+  return out;
+}
+
+/**
+ * DE LAS HORAS DE CADA DÍA, CUÁNTO FUE VIAJE (28/12/2026, el modo nómina): con la
+ * misma regla de `horasCalculadas` —el turno de cada uno desde el 06/10/2026, la
+ * jornada 05→05 antes—. No se guarda: `bitacora_horas` solo sella el total.
+ *
+ * → Map('AAAA-MM-DD' → Map(conductor_id → { seg, viaje })), en segundos.
+ */
+async function viajePorDia(desdeIso, hastaIso) {
+  const reparto = require('../../services/flotaViva/repartoTurnos');
+  const out = new Map();
+  const mete = (cid, dia, seg, viaje) => {
+    if (!(seg > 0)) return;
+    if (!out.has(dia)) out.set(dia, new Map());
+    out.get(dia).set(cid, { seg, viaje });
+  };
+  if (desdeIso < reparto.DESDE) {
+    const hasta = hastaIso < reparto.DESDE ? hastaIso : reparto.sumarDias(reparto.DESDE, -1);
+    (await porJornada05(desdeIso, hasta)).forEach((dias, cid) => dias.forEach((x, dia) => mete(cid, dia, x.seg, x.viaje)));
+  }
+  if (hastaIso >= reparto.DESDE) {
+    const fechas = [];
+    for (let f = desdeIso < reparto.DESDE ? reparto.DESDE : desdeIso; f <= hastaIso; f = reparto.sumarDias(f, 1)) fechas.push(f);
+    (await reparto.porPersonaYDia(fechas)).forEach((dias, persona) => {
+      if (!persona.startsWith('c')) return;
+      dias.forEach((x, dia) => mete(Number(persona.slice(1)), dia, x.dia + x.noche, x.viaje));
+    });
+  }
   return out;
 }
 
@@ -837,5 +878,5 @@ module.exports = {
   situacionesSinMarca,
   // El histórico sellado: lo llama el cron al cerrar la jornada y la pantalla de
   // la bitácora si hay que rehacer un tramo a mano.
-  sellarHoras, horasCalculadas, horasDeJornada, leerBitacora, leerVacaciones,
-  marcarLibranza, quitarLibranza, libraPorPlan, quitarLibranzaDelPlan, hoyMadridIso, INICIO };
+  sellarHoras, horasCalculadas, viajePorDia, horasDeJornada, leerBitacora, leerVacaciones,
+  marcarLibranza, quitarLibranza, libraPorPlan, quitarLibranzaDelPlan, hoyMadridIso, isoDeIdx, INICIO };

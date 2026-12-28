@@ -51,6 +51,8 @@ router.get('/general', (req, res) => {
 // ── Lectura ────────────────────────────────────────────────────────────────
 
 router.get('/api/datos', responde(() => bitacora.datos(), 500));
+// El modo nómina (28/12/2026): las horas de un mes de nómina, ya al 75 %.
+router.get('/api/nomina', responde(req => bitacora.horasDeNomina(req.query.mes)));
 router.get('/api/vacaciones', responde(() => bitacora.vacaciones(), 500));
 
 // El historial de una J o una −J (db/228). Mirarlo es leer la bitácora.

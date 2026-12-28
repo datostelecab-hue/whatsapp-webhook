@@ -49,6 +49,14 @@
 
 <!-- ── Los mandos ─────────────────────────────────────────────────────────── -->
 <div class="flex flex-wrap items-center gap-x-4 gap-y-2 mb-3">
+  <div class="flex items-center gap-1">
+    <input type="hidden" id="bg-modo" value="mensual">
+    <div class="tc-selector tc-selector-compacto" data-para="bg-modo" role="group" aria-label="Cómo se cuenta el mes">
+      <button type="button" data-v="mensual" title="Del 1 al último día del mes, con las horas de BOLT">Mensual</button>
+      <button type="button" data-v="nomina" title="Del 26 al 25, con las horas como las cuenta la nómina">Nómina</button>
+    </div>
+  </div>
+
   <div class="flex items-center gap-1" role="group" aria-labelledby="bg-ver-et">
     <span id="bg-ver-et" class="text-[11px] uppercase tracking-wider text-telecab-muted mr-1">Ver</span>
     <button class="bg-chip" data-rango="dia">Día</button>
@@ -100,4 +108,5 @@
 
 <p class="text-[11px] text-telecab-muted mt-2" id="bg-pie">—</p>
 
+<script src="<%= est('/assets/js/bitacoraModo.js') %>"></script>
 <script src="<%= est('/assets/js/vistas/Operaciones/bitacoraGeneral.js') %>"></script>
