@@ -251,6 +251,8 @@ require('./portal.fotos');
 const paginaCoche = async (req, res, resultado = null) => {
   const [estado, previas] = await Promise.all([coche.estado(req.conductor),
     coche.fotosAnteriores(req.conductor).catch(e => { console.error('❌ [Portal] fotos anteriores:', e.message); return null; })]);
+  // Sin coche vinculado: el que acaba de dejar, para poder abrirlo y cerrarlo (28/12/2026).
+  if (estado.puede && !estado.vinculado) estado.ultimo = await coche.ultimo(req.conductor);
   vista(res, 'portalCoche', { titulo: 'Mi coche', pagina: 'portalCoche', conductor: req.conductor,
     coche: estado, previas, fotos: coche.FOTOS, resultado, matricula: '', lavado: coche.hayLavado(req.conductor) });
 };

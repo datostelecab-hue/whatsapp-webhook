@@ -1022,6 +1022,27 @@ async function estado(telefono) {
 }
 
 /**
+ * EL COCHE QUE ACABA DE DEJAR, para abrirlo y cerrarlo ya desvinculado
+ * (28/12/2026, el portal): su último turno, mientras nadie más haya cogido ese
+ * coche. Quien dijo «No tengo yo el coche» no lo tiene: null.
+ */
+const NO_LO_TENIA = 'Dijo que no tenía el coche';
+async function ultimoCoche(telefono) {
+  const t = await repo.ultimoSinCoger(telefono);
+  return t && !t.notas.includes(NO_LO_TENIA) ? t : null;
+}
+
+/**
+ * ¿Va en marcha ese coche ahora? Sin nadie vinculado, es que lo lleva alguien que
+ * no lo ha vinculado. Si Mapon no lo sabe, no: no saberlo no deja a nadie sin
+ * cerrar el coche.
+ */
+async function vaEnMarcha(t) {
+  const c = await comoEstaElCoche(t);
+  return !!(c.sabemos && !c.detenido && c.porque === 'en-marcha');
+}
+
+/**
  * Abre turno: resuelve la matrícula en Mapon, comprueba que nadie más la tenga,
  * asigna el conductor en Mapon y apunta el turno en el libro.
  */
@@ -1357,7 +1378,7 @@ async function noLoTengoYa(t) {
   const cerrado = {
     ...t, fin, estado: pasaA ? 'relevado' : 'cerrado',
     km: km ? km.km : t.km, trayectos: km ? km.trayectos : t.trayectos, atribuidos: km ? km.conConductor : t.atribuidos,
-    notas: `${t.notas ? t.notas + ' · ' : ''}Dijo que no tenía el coche: ${segunBolt}` +
+    notas: `${t.notas ? t.notas + ' · ' : ''}${NO_LO_TENIA}: ${segunBolt}` +
       (pasaA ? ` · Pasa a ${quienBolt}` : ' · Se queda sin nadie') + ' (el motor no se toca)',
   };
   if (!(await guardarCierre(cerrado))) return { ok: false, motivo: 'sin-turno' };
@@ -1658,7 +1679,7 @@ async function soltarCoche({ matricula, motivo }, quien = {}) {
 module.exports = {
   participa, olvidar, decidirBloqueo, marcarRelevo, cochesDelPlan,
   activarConductor, estadoParaPanel, soltarCoche, cerrarDesdeOficina,
-  quienFicha, nombreParaSaludar, estado, iniciar, terminar, noLoTengo, kmDelTurno, abiertoDeCoche,
+  quienFicha, nombreParaSaludar, estado, ultimoCoche, vaEnMarcha, iniciar, terminar, noLoTengo, kmDelTurno, abiertoDeCoche,
   revisarTurnosLargos, confirmarSigue, PRORROGA_HORAS,
   conductorMapon,
   liberarMotor, bloquearMotor, estadoMotor, puedeInmovilizar, hayQueApagar, liberarConocidos, maponDisponible,

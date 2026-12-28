@@ -109,11 +109,22 @@ Camilo: *«Por el momento, quema mi correo para que todos los códigos de inicio
 Camilo: *«Créales el módulo de vincular coche, ahí podrán abrir y cerrar coches, solo luego de vincularse, sino no. Es empezar a migrar el ciclo de motor sacándolo de WhatsApp y dejándolo en su app»*.
 
 - **Pestaña «Coche»** (`/coche`, entre Inicio y Turnos). Sin coche: escribe la **matrícula** y «Vincular coche» (se desbloquea el motor). Con coche: la matrícula como una placa, desde cuándo, **Abrir puertas** / **Cerrar puertas** y **Desvincular vehículo** (bloquea el motor; pide confirmación).
-- **Las puertas, solo con un coche vinculado**, y solo el suyo: sin coche vinculado no se manda ninguna orden.
+- **Las puertas, solo del suyo**: el coche que tiene vinculado o, desde el 28/12/2026, **el que acaba de dejar**, hasta que lo vincule otro (abajo).
 - **No hay una segunda lógica del coche**: `modules/Portal/portal.coche.js` llama a las MISMAS funciones que el bot (`fichaje.iniciar`, `fichaje.estado`, `fichaje.terminar`, `puertasBot.ejecutar`) con el **teléfono vigente de su ficha** (`conductor_telefono`), que es como el bot sabe quién es. Así vincular aquí y desvincular por WhatsApp (o al revés) es el mismo coche, y las reglas del motor no se duplican: nunca cortar con el contacto puesto ni en marcha (no deja desvincular y lo dice), las órdenes de un coche en fila, el coche que pasa de manos (a quien lo tenía se le avisa por WhatsApp, `fichajeBot.avisarAlQueEntrega`), Mapon caído…
 - Sin teléfono en la ficha, o sin el uso de coches, se le dice y no se toca nada. Palabras del bot desde el 13/11: «vincular», nunca «turno» ni «fichar».
 - **Formularios normales** (sin JavaScript en el móvil): cada acción vuelve a la página del coche con lo que ha pasado arriba, en verde, ámbar o rojo.
 - **Lo que aún se queda en WhatsApp**: los avisos (la pregunta de las 14 h, el coche que pasa de manos). «Entregar coche», «No tengo yo el coche» y el código de lavado pasaron al portal el 26/11/2026 (abajo). Pruebas: `test/portal-coche.test.js`.
+
+## Las puertas, también después de desvincular (28/12/2026)
+
+Al desvincular desaparecían «Abrir puertas» y «Cerrar puertas»: a quien se le quedaba el coche abierto le tocaba llamar a Tráfico para que lo cerrara a distancia. Camilo: *«dejar la opción de abrir y cerrar siempre disponible para los conductores»*.
+
+- **Los botones se quedan** en «El coche que has dejado», sin límite de tiempo, **hasta que ese coche lo vincule otro** (`fichaje.ultimoCoche`: su último turno, si nadie lo ha cogido después).
+- **No salen** a quien dijo «No tengo yo el coche»: el coche no lo tiene él.
+- **En marcha no se manda nada** (`fichaje.vaEnMarcha`): sin nadie vinculado, lo lleva alguien que no lo ha vinculado. Si Mapon no lo sabe, la orden sale.
+- **El motor no cambia**: sigue bloqueado hasta que alguien lo vincule. Abrir las puertas no deja arrancar.
+- Cada orden queda en `puerta_comando` con quién la dio, como siempre.
+- **Antes de vincular el coche de hoy no se abre**: vincularlo es lo que dice quién lo tiene.
 
 ## Mi coche: entregar, «no tengo yo el coche» y el lavado (26/11/2026)
 

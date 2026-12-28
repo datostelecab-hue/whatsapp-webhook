@@ -12,7 +12,10 @@
 //   · las reglas del motor no se duplican: desbloquear al vincular, NUNCA
 //     cortar con el contacto puesto, las órdenes de un coche en fila, el coche
 //     que pasa de manos…;
-//   · abrir y cerrar solo con un coche vinculado, y solo el SUYO.
+//   · abrir y cerrar, solo el SUYO: el que tiene vinculado o, ya desvinculado,
+//     el último que tuvo, hasta que lo coja otro (28/12/2026: al desvincularlo
+//     desaparecían los botones y, si se quedaba abierto, había que llamar a
+//     Tráfico para que lo cerrara).
 // Aquí solo se traduce cada respuesta a un mensaje para la web, con las
 // palabras del bot desde el 13/11/2026: «vincular», nunca «turno» ni «fichar».
 //
@@ -95,6 +98,15 @@ async function estado(persona) {
   };
 }
 
+/** El coche que acaba de dejar y todavía puede abrir y cerrar, o null. */
+async function ultimo(persona) {
+  if (!persona || !persona.telefono) return null;
+  try {
+    const t = await fichaje.ultimoCoche(persona.telefono);
+    return t ? { matricula: t.matricula, cuando: cuandoTxt(momento(t.fin)) } : null;
+  } catch (e) { console.error('❌ [Portal] el último coche:', e.message); return null; }
+}
+
 /** Vincular un coche: lo mismo que escribir la matrícula al bot. Desbloquea el motor. */
 async function vincular(persona, matriculaEscrita) {
   const q = await quien(persona);
@@ -140,12 +152,22 @@ async function vincular(persona, matriculaEscrita) {
   return { ok: true, tono, titulo: `${r.turno.matricula} vinculado`, texto };
 }
 
-/** Abrir o cerrar las puertas: solo con un coche vinculado, y solo el suyo. */
+/** Abrir o cerrar las puertas del suyo: el vinculado o, sin ninguno, el último que tuvo si no lo ha cogido otro. */
 async function moverPuertas(persona, abrir) {
   const q = await quien(persona);
   if (q.error) return q.error;
-  const { abierto, turno } = await fichaje.estado(q.telefono);
-  if (!abierto) return { ok: false, tono: 'aviso', titulo: 'Primero vincula el coche', texto: ['Las puertas se abren y se cierran solo con un coche vinculado.'] };
+  let { turno } = await fichaje.estado(q.telefono);
+  if (!turno) {
+    turno = await fichaje.ultimoCoche(q.telefono);
+    if (!turno) {
+      return { ok: false, tono: 'aviso', titulo: 'Primero vincula el coche', texto: [
+        'Puedes abrir y cerrar el coche que tengas vinculado y, al desvincularlo, el que acabas de dejar hasta que lo coja otro compañero.'] };
+    }
+    if (await fichaje.vaEnMarcha(turno)) {
+      return { ok: false, tono: 'aviso', titulo: `El ${turno.matricula} está en marcha`, texto: [
+        'Ya no lo tienes vinculado y ahora mismo lo lleva alguien: no se han tocado las puertas.'] };
+    }
+  }
   let r;
   try {
     r = await puertas.ejecutar({
@@ -199,6 +221,8 @@ async function desvincular(persona) {
     else if (mo.hecho) texto.push(mo.yaEstaba ? 'El motor ya estaba bloqueado.' : 'Motor bloqueado hasta que alguien vuelva a vincularlo.');
     else texto.push(`El motor NO se ha bloqueado (${mo.motivo || 'motivo desconocido'}).${mo.reintentable ? ' Queda apuntado para Tráfico: no tienes que hacer nada más.' : ''}`);
   }
+  // Ya desvinculado, lo puede seguir cerrando (28/12/2026), salvo que ya sea de otro.
+  if (!mo.cogidoPor) texto.push('Si se te ha quedado abierto, puedes cerrarlo aquí abajo.');
   return { ok: true, tono: 'ok', titulo: `${t.matricula} desvinculado`, texto };
 }
 
@@ -458,6 +482,6 @@ async function desvincularConFotos(persona, ficheros = {}) {
   return { ...r, texto: [...r.texto, 'Fotos guardadas: el siguiente conductor verá cómo dejaste el coche.'] };
 }
 
-module.exports = { _momento: momento, estado, vincular, moverPuertas, desvincular, desvincularConFotos, enVivo, fotosAnteriores, foto,
+module.exports = { _momento: momento, estado, ultimo, vincular, moverPuertas, desvincular, desvincularConFotos, enVivo, fotosAnteriores, foto,
   entregar, noLoTengo, codigoLavado, hayLavado,
   matriculaDeHoy, FOTOS, TOPE_FOTO, _limpiar: limpiar };

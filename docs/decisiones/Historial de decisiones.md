@@ -7,6 +7,12 @@ actualizado: 2026-12-28
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-28 · El conductor puede cerrar el coche después de desvincularlo
+
+Hasta hoy las puertas eran «solo luego de vincularse» (20/11). Al desvincular, los botones desaparecían y, con el coche abierto, había que llamar a Tráfico. Camilo pidió que abrir y cerrar esté siempre disponible. Se quedan para **el último coche que tuvo**, hasta que lo vincule otro: así nadie abre el coche que ya lleva un compañero. El motor sigue bloqueado.
+
+→ [[Portal de conductores#Las puertas, también después de desvincular (28/12/2026)]]
+
 ## 2026-12-28 · La Bitácora, por mes o por nómina
 
 Camilo pidió dos modos: el **mensual** de siempre y el de **nómina**, del 26 al 25 y con las horas ya al 75 %. Se usa el recorte de la nómina, no una copia, y los días siguen siendo los de la bitácora (por turnos): cambiar también eso descolocaría las libranzas y las ausencias. Por eso a quien trabaja de noche le puede variar unas horas en los días del corte; la cifra que paga es la de Nóminas.

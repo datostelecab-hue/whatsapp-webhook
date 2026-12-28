@@ -53,6 +53,28 @@ async function abiertoDe(telefono) {
   return r.rows.length ? aTurno(r.rows[0]) : null;
 }
 
+/**
+ * EL ÚLTIMO COCHE QUE TUVO, si nadie lo ha cogido después (28/12/2026): su
+ * último turno, ya cerrado, o null si tiene uno abierto, si no ha tenido
+ * ninguno o si ese coche ha pasado luego por otra persona.
+ */
+async function ultimoSinCoger(telefono) {
+  const r = await db.consulta(
+    `WITH mio AS (
+       SELECT * FROM fichaje_turno
+        WHERE right(regexp_replace(telefono, '[^0-9]', '', 'g'), 9) = $1
+        ORDER BY (estado = 'abierto') DESC, inicio DESC, id DESC
+        LIMIT 1)
+     SELECT ${CAMPOS} FROM mio
+      WHERE estado <> 'abierto'
+        AND NOT EXISTS (
+          SELECT 1 FROM fichaje_turno o
+           WHERE upper(regexp_replace(o.matricula, '[^A-Za-z0-9]', '', 'g')) = upper(regexp_replace(mio.matricula, '[^A-Za-z0-9]', '', 'g'))
+             AND right(regexp_replace(o.telefono, '[^0-9]', '', 'g'), 9) <> $1
+             AND (o.estado = 'abierto' OR o.inicio >= mio.inicio))`, [tel9(telefono)]);
+  return r.rows.length ? aTurno(r.rows[0]) : null;
+}
+
 /** Turno abierto sobre esa matrícula por OTRA persona, o null. */
 async function abiertoDeCoche(matricula, telefono) {
   const r = await db.consulta(
@@ -654,7 +676,7 @@ async function personaDeCuentaBolt(uuid) {
 module.exports = {
   cochesDelCuadrante, haySeguimiento, seguimientos, apuntarPregunta, confirmarSigue, cerrarSiAbierto,
   ultimaOrdenPorCoche, ultimoTurnoPorCoche, historiaDelCoche,
-  abiertoDe, abiertoDeCoche, abiertos, unitsConocidos, unitsConControl, controlMotorDe,
+  abiertoDe, ultimoSinCoger, abiertoDeCoche, abiertos, unitsConocidos, unitsConControl, controlMotorDe,
   crear, actualizar, quienLlevaba,
   personaPorTelefono, cuentaDeOtraSede, cocheDeLaBase, cochesDelPlan, quienesLlevan, cochesConQuienNoFicha,
   fijarFichaCoche, activados, marcarRelevo, registrarOrdenMotor,

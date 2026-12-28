@@ -1,6 +1,7 @@
 <%#
   MI COCHE (20/11/2026): vincular un coche con su matrícula y, ya vinculado,
-  abrir y cerrar las puertas o desvincularlo. Lo mismo que el bot de WhatsApp,
+  abrir y cerrar las puertas o desvincularlo. Ya desvinculado, las puertas del
+  que acaba de dejar siguen ahí hasta que lo coja otro (28/12/2026). Lo mismo que el bot de WhatsApp,
   con las mismas reglas (modules/Portal/portal.coche.js). Formularios normales:
   funciona sin JavaScript y con poca cobertura.
 
@@ -79,22 +80,7 @@
     <p class="coche-placa"><%= coche.matricula %></p>
     <p class="suave peq">Vinculado <%= coche.desde %><%= coche.entregando ? '. Pulsaste «Entregar coche» ' + coche.entregando : '' %>.</p>
 
-    <div class="coche-puertas">
-      <form method="post" action="/coche/puertas">
-        <input type="hidden" name="accion" value="abrir">
-        <button class="boton boton-grande" type="submit" data-enviando="Abriendo…">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 7.6-1.7"/></svg>
-          Abrir puertas
-        </button>
-      </form>
-      <form method="post" action="/coche/puertas">
-        <input type="hidden" name="accion" value="cerrar">
-        <button class="boton boton-grande boton-claro" type="submit" data-enviando="Cerrando…">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
-          Cerrar puertas
-        </button>
-      </form>
-    </div>
+    <%- include('portalPuertas') %>
 
     <%# ENTREGAR COCHE (26/11/2026), como en el bot: lo que importa es el MOMENTO. %>
     <% if (!coche.entregando) { %>
@@ -188,6 +174,17 @@
   </div>
 </section>
 <% } else { %>
+<%# YA DESVINCULADO, TODAVÍA LO PUEDE CERRAR (28/12/2026): hasta que lo vincule otro. %>
+<% if (coche.ultimo) { %>
+<section class="caja" aria-labelledby="t-ultimo">
+  <div class="caja-in">
+    <h2 id="t-ultimo">El coche que has dejado</h2>
+    <p><span class="matricula"><%= coche.ultimo.matricula %></span> <span class="suave peq">desvinculado <%= coche.ultimo.cuando %></span></p>
+    <%- include('portalPuertas') %>
+    <p class="suave peq" style="margin-top:.6rem">Puedes abrirlo y cerrarlo hasta que lo vincule otro compañero.</p>
+  </div>
+</section>
+<% } %>
 <section class="caja" aria-labelledby="t-vincular">
   <div class="caja-in">
   <%# EL COCHE DE HOY, DE UN TOQUE (24/11/2026, heurísticas 6 y 7): el que le da el

@@ -9,7 +9,7 @@
 // sus propias pruebas: aquí se sustituye por una de mentira.
 'use strict';
 
-require('./apoyo/base');   // primero: sustituye services/db
+const { conBase } = require('./apoyo/base');   // primero: sustituye services/db
 const { test, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -18,7 +18,7 @@ const puertas = require('../services/puertasBot');
 const coche = require('../modules/Portal/portal.coche');
 
 const reales = {};
-const FUNCIONES = ['participa', 'estado', 'iniciar', 'terminar'];
+const FUNCIONES = ['participa', 'estado', 'iniciar', 'terminar', 'ultimoCoche', 'vaEnMarcha'];
 let llamadas;
 const yo = { id: '87', nombre: 'Camilo', telefono: '612345678' };
 const turno = { matricula: '1234ABC', inicio: 1795000000, fin: 1795003600, conductorId: '87', nombre: 'Camilo', unitId: 'u1', tipo: 'turno', relevo: 0, km: 12 };
@@ -29,6 +29,8 @@ beforeEach(() => {
   reales.ejecutar = puertas.ejecutar;
   fichaje.participa = async tel => (tel === yo.telefono ? { tipo: 'conductor', sede: 'madrid' } : null);
   fichaje.estado = async () => ({ abierto: false, turno: null });
+  fichaje.ultimoCoche = async () => null;
+  fichaje.vaEnMarcha = async () => false;
   puertas.ejecutar = async o => { llamadas.push(o); return { ok: true }; };
 });
 afterEach(() => { FUNCIONES.forEach(n => { fichaje[n] = reales[n]; }); puertas.ejecutar = reales.ejecutar; });
@@ -55,7 +57,7 @@ test('vincular: la matrícula limpia, con el motor desbloqueado; y los «no» de
   assert.equal((await coche.vincular(yo, 'ab')).titulo, 'Escribe la matrícula');
 });
 
-test('las puertas, solo con un coche vinculado, y del suyo', async () => {
+test('las puertas, del suyo: sin ningún coche, ni vinculado ni recién dejado, no se manda nada', async () => {
   const sin = await coche.moverPuertas(yo, true);
   assert.deepEqual([sin.ok, sin.titulo], [false, 'Primero vincula el coche']);
   assert.equal(llamadas.length, 0, 'sin coche vinculado no se manda ninguna orden');
@@ -67,6 +69,46 @@ test('las puertas, solo con un coche vinculado, y del suyo', async () => {
   puertas.ejecutar = async () => ({ ok: false, sinMapon: true });
   assert.equal((await coche.moverPuertas(yo, true)).titulo, 'No se pueden mover las puertas');
 });
+
+test('ya desvinculado, abre y cierra el que acaba de dejar; en marcha, no (28/12/2026)', async () => {
+  fichaje.ultimoCoche = async () => turno;
+  const r = await coche.moverPuertas(yo, false);
+  assert.deepEqual([r.ok, r.titulo], [true, 'Orden de cerrar enviada']);
+  assert.deepEqual([llamadas[0].matricula, llamadas[0].unitId, llamadas[0].abrir, llamadas[0].conductorId, llamadas[0].sede],
+    ['1234ABC', 'u1', false, '87', 'madrid'], 'el que dejó, con su nombre en el registro');
+  assert.equal((await coche.ultimo(yo)).matricula, '1234ABC');
+  assert.equal(await coche.ultimo({ ...yo, telefono: null }), null);
+  fichaje.vaEnMarcha = async () => true;
+  assert.equal((await coche.moverPuertas(yo, true)).titulo, 'El 1234ABC está en marcha');
+  assert.equal(llamadas.length, 1, 'en marcha no sale ninguna orden');
+  // Con otro vinculado, manda el vinculado: ni se mira el anterior.
+  fichaje.estado = async () => ({ abierto: true, turno: { ...turno, matricula: '9999ZZZ' } });
+  await coche.moverPuertas(yo, true);
+  assert.equal(llamadas[1].matricula, '9999ZZZ');
+});
+
+test('el último coche es suyo hasta que lo coja otro, y no si dijo que no lo tenía', () => conBase(async ({ consulta }) => {
+  const ultimo = reales.ultimoCoche;
+  const mete = (tel, mat, desde, hasta, notas = '') => consulta(
+    `INSERT INTO fichaje_turno (referencia, telefono, nombre, matricula, unit_id, inicio, fin, estado, notas)
+     VALUES ($1, $2, 'Prueba', $3, 'u1', now() - $4::interval, now() - $5::interval, $6, $7)`,
+    [`${tel}-${mat}-${desde}`, tel, mat, desde, hasta, hasta ? 'cerrado' : 'abierto', notas]);
+  const YO = '34600000001', OTRO = '34600000002';
+  assert.equal(await ultimo(YO), null, 'nunca ha tenido ninguno');
+  await mete(OTRO, '0001TST', '30 hours', '20 hours');
+  await mete(YO, '0001TST', '10 hours', '2 hours');
+  assert.equal((await ultimo('600000001')).matricula, '0001TST', 'el de antes no se lo quita');
+  assert.equal(await ultimo(OTRO), null, 'a quien lo tuvo antes ya no le sale');
+  await mete(OTRO, '0001-TST', '1 hour', null);
+  assert.equal(await ultimo(YO), null, 'lo ha vinculado otro');
+  await consulta(`UPDATE fichaje_turno SET estado = 'cerrado', fin = now() WHERE estado = 'abierto' AND telefono = $1`, [OTRO]);
+  assert.equal(await ultimo(YO), null, 'ni cuando el otro lo suelta');
+  assert.equal((await ultimo(OTRO)).matricula, '0001-TST');
+  await mete(YO, '0002TST', '30 minutes', null);
+  assert.equal(await ultimo(YO), null, 'con uno vinculado, el suyo es ese');
+  await consulta(`UPDATE fichaje_turno SET estado = 'cerrado', fin = now(), notas = 'Dijo que no tenía el coche: nadie' WHERE estado = 'abierto' AND telefono = $1`, [YO]);
+  assert.equal(await ultimo(YO), null, '«No tengo yo el coche»');
+}));
 
 test('desvincular: en marcha o con el contacto puesto, no (sigue vinculado); si se puede, el motor queda bloqueado', async () => {
   fichaje.terminar = async () => ({ ok: false, motivo: 'coche-encendido', turno });
