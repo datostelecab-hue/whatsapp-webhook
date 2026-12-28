@@ -11,8 +11,11 @@
   const PREPARA = !!DATOS.puedePreparar, APRUEBA = !!DATOS.puedeAprobar;
   const dmy = iso => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
   const REFRESCO_MS = 20000;
-  let ESTADOS = {}, ALCANCES = {}, lista = null;
+  let ESTADOS = {}, ALCANCES = {}, CON_FIJOS = false, lista = null;
   const estado = m => ESTADOS[m.estado] || { etiqueta: m.estado, tono: 'muted' };
+  const dias = n => `${n} ${n === 1 ? 'día' : 'días'}`;
+  // Con vídeo se «ve»; sin él, se «lee» (db/336).
+  const verbo = m => (m.lleva_video ? 'visto' : 'leído');
   const pct = m => (m.total ? Math.round(m.leidos / m.total * 100) : 0);
 
   lista = Listado.montar({
@@ -28,6 +31,7 @@
     kpis: (filas, extra) => {
       if (extra && extra.estados) ESTADOS = extra.estados;
       if (extra && extra.alcances) ALCANCES = extra.alcances;
+      if (extra) CON_FIJOS = !!extra.conFijos;
       const enviados = filas.filter(m => m.estado === 'enviado');
       const sinLeer = enviados.reduce((s, m) => s + m.sin_leer, 0);
       return [
@@ -40,7 +44,8 @@
     },
     nota: (filas, extra) => [
       ...(extra && extra.sinTabla ? [{ tono: 'aviso', icono: 'fa-database', texto: 'Falta aplicar la migración db/305 en Migraciones.' }] : []),
-      { icono: 'fa-circle-info', texto: 'Salen por correo y al portal de conductores, donde cada uno pulsa «Lo he leído» (queda el día y la hora). A quien no lo lee se le recuerda por correo cada 2 días hábiles, 3 veces como mucho. Lo prepara una persona y lo aprueba otra.' },
+      ...(extra && !extra.sinTabla && !extra.conFijos ? [{ tono: 'aviso', icono: 'fa-database', texto: 'Para dejar un comunicado fijo en el inicio del portal, falta aplicar la migración db/336 en Migraciones.' }] : []),
+      { icono: 'fa-circle-info', texto: 'Salen por correo y al portal de conductores, donde cada uno pulsa «Lo he leído» o, si lleva un vídeo, «Lo he visto» (queda el día y la hora). A quien no lo lee se le recuerda por correo cada 2 días hábiles, 3 veces como mucho. Lo prepara una persona y lo aprueba otra.' },
     ],
     filtros: [
       { id: 'estado', etiqueta: 'Estado', campo: 'estado', textoTodos: 'Cualquiera',
@@ -50,7 +55,7 @@
     alAbrir: m => abrir(m.id),
     columnas: [
       { titulo: 'Comunicado', campo: 'titulo', clase: 'font-semibold',
-        pinta: (v, m) => esc(v) + `<span class="block text-xs font-normal text-telecab-muted">${esc(m.alcance_texto)} · ${esc(m.creado)}${m.creado_por_nombre ? ` · ${esc(m.creado_por_nombre)}` : ''}</span>` },
+        pinta: (v, m) => esc(v) + `<span class="block text-xs font-normal text-telecab-muted">${esc(m.alcance_texto)} · ${esc(m.creado)}${m.creado_por_nombre ? ` · ${esc(m.creado_por_nombre)}` : ''}${m.lleva_video ? ' · con vídeo' : ''}${m.dias_fijo ? ` · fijo ${dias(m.dias_fijo)}` : ''}</span>` },
       { titulo: 'Estado', valor: m => estado(m).etiqueta, pinta: (v, m) => etiqueta(v, estado(m).tono) },
       { titulo: 'Leído', valor: m => (m.estado === 'enviado' ? pct(m) : -1), clase: 'whitespace-nowrap tabular-nums',
         pinta: (v, m) => (m.estado !== 'enviado' ? '<span class="text-xs text-telecab-muted">—</span>'
@@ -99,7 +104,7 @@
     const nota = d.nota ? `<p class="text-sm rounded-lg border border-telecab-border p-3 mb-3"><span class="text-telecab-muted">Nota:</span> ${esc(d.nota)}</p>` : '';
     return `
       <p class="mb-3">${etiqueta(estado(d).etiqueta, estado(d).tono)}</p>
-      ${nota}${previa}${espera}
+      ${nota}${previa}${espera}${fijo(d)}
       ${botones ? `<div class="flex flex-wrap gap-2 mb-4">${botones}</div>` : ''}
       ${d.estado === 'enviado' ? seguimiento(d) : ''}
       <h3 class="text-xs font-semibold text-telecab-muted mb-1">El texto</h3>
@@ -108,33 +113,49 @@
       <p class="text-xs text-telecab-muted">Creado ${esc(d.creado)}${d.creado_por_nombre ? ` por ${esc(d.creado_por_nombre)}` : ''}${d.aprobado ? ` · aprobado ${esc(d.aprobado)}${d.aprobado_por_nombre ? ` por ${esc(d.aprobado_por_nombre)}` : ''}` : ''}</p>`;
   }
 
+  /** Cuánto se queda en el inicio del portal, si es fijo o es también para los nuevos (db/336). */
+  function fijo(d) {
+    const partes = [
+      d.dias_fijo ? `Fijo ${dias(d.dias_fijo)} en el inicio del portal, lo confirme o no: a cada uno le cuentan desde la primera vez que entra.` : '',
+      d.a_nuevos ? 'También le sale a quien entre en la empresa después de mandarlo.' : '',
+    ].filter(Boolean);
+    return partes.length ? `<p class="text-sm mb-3">${partes.join(' ')}</p>` : '';
+  }
+
   function seguimiento(d) {
+    const v = verbo(d);
+    const puso = p => (d.lleva_video ? (p.video ? `puso el vídeo ${esc(p.video)}` : 'no ha puesto el vídeo') : '');
+    const llegada = p => (p.nuevo ? `entró después: lo tiene desde ${esc(p.nuevo)}`
+      : p.email ? (p.correo_error ? '<span class="text-telecab-red">el correo falló</span>' : p.correo ? `correo ${esc(p.correo)}` : 'correo por salir')
+      : '<span class="text-telecab-warn">sin correo</span>');
     const faltan = d.personas.filter(p => !p.ha_leido), ya = d.personas.filter(p => p.ha_leido);
     const fila = p => `<li class="py-1.5 border-t border-telecab-border first:border-t-0 flex flex-wrap gap-x-3 items-baseline">
         <a class="text-sm font-medium underline-offset-2 hover:underline" href="/plantilla#${encodeURIComponent(p.conductor_id)}">${esc(p.nombre)}</a>
-        <span class="text-xs text-telecab-muted">${p.ha_leido ? `leído ${esc(p.leido)}`
-          : [p.email ? (p.correo_error ? `<span class="text-telecab-red">el correo falló</span>` : p.correo ? `correo ${esc(p.correo)}` : 'correo por salir') : '<span class="text-telecab-warn">sin correo</span>',
-            p.visto ? `lo abrió ${esc(p.visto)}` : '', p.pdf ? `abrió el PDF ${esc(p.pdf)}` : '', p.recordatorios ? `${p.recordatorios} ${p.recordatorios === 1 ? 'recordatorio' : 'recordatorios'}` : ''].filter(Boolean).join(' · ')}</span></li>`;
+        <span class="text-xs text-telecab-muted">${p.ha_leido ? [`${v} ${esc(p.leido)}`, puso(p)].filter(Boolean).join(' · ')
+          : [llegada(p), p.visto ? `lo abrió ${esc(p.visto)}` : '', p.visto ? puso(p) : '', p.pdf ? `abrió el PDF ${esc(p.pdf)}` : '', p.recordatorios ? `${p.recordatorios} ${p.recordatorios === 1 ? 'recordatorio' : 'recordatorios'}` : ''].filter(Boolean).join(' · ')}</span></li>`;
     return `
       <div class="grid grid-cols-3 gap-2 mb-3 text-center">
-        <div class="rounded-lg border border-telecab-border p-2"><p class="text-xl font-semibold tabular-nums">${d.leidos}</p><p class="text-xs text-telecab-muted">lo han leído</p></div>
+        <div class="rounded-lg border border-telecab-border p-2"><p class="text-xl font-semibold tabular-nums">${d.leidos}</p><p class="text-xs text-telecab-muted">lo han ${v}</p></div>
         <div class="rounded-lg border border-telecab-border p-2"><p class="text-xl font-semibold tabular-nums ${faltan.length ? 'text-telecab-red' : ''}">${faltan.length}</p><p class="text-xs text-telecab-muted">faltan</p></div>
-        <div class="rounded-lg border border-telecab-border p-2"><p class="text-xl font-semibold tabular-nums">${d.total ? Math.round(d.leidos / d.total * 100) : 0} %</p><p class="text-xs text-telecab-muted">de ${d.total}</p></div>
+        <div class="rounded-lg border border-telecab-border p-2"><p class="text-xl font-semibold tabular-nums">${d.total ? Math.round(d.leidos / d.total * 100) : 0} %</p><p class="text-xs text-telecab-muted">de ${d.total}${d.nuevos ? ` (${d.nuevos} ${d.nuevos === 1 ? 'nuevo' : 'nuevos'})` : ''}</p></div>
       </div>
       <p class="text-[11px] text-telecab-muted mb-3">Se actualiza solo cada 20 segundos.</p>
       <h3 class="text-xs font-semibold text-telecab-muted mb-1">Faltan (${faltan.length})</h3>
-      <ul class="mb-4">${faltan.length ? faltan.map(fila).join('') : '<li class="text-sm text-telecab-muted">Lo han leído todos.</li>'}</ul>
-      <details class="mb-4"><summary class="text-xs font-semibold text-telecab-muted cursor-pointer">Lo han leído (${ya.length})</summary>
+      <ul class="mb-4">${faltan.length ? faltan.map(fila).join('') : `<li class="text-sm text-telecab-muted">Lo han ${v} todos.</li>`}</ul>
+      <details class="mb-4"><summary class="text-xs font-semibold text-telecab-muted cursor-pointer">Lo han ${v} (${ya.length})</summary>
         <ul class="mt-1">${ya.map(fila).join('')}</ul></details>`;
   }
 
+  let adjuntos = null;   // los del comunicado abierto
+
   function enganchar(d) {
     panel.cuerpo.querySelectorAll('[data-accion]').forEach(b => b.addEventListener('click', () => accion(b.dataset.accion, d)));
-    // El PDF (db/310): se sube mientras es borrador; cada uno lo abre en su portal.
+    // El PDF (db/310) o el vídeo (db/336): se sube mientras es borrador; cada uno lo abre o lo pone en su portal.
     const caja = panel.cuerpo.querySelector('[data-adjuntos]');
     const editable = PREPARA && d.estado === 'borrador';
+    adjuntos = null;
     if (caja && window.Adjuntos) {
-      Adjuntos.montar(caja, { tipo: 'comunicado', dueno: d.id, titulo: 'Documento (PDF; cada uno lo abre en su portal)', puedeAdjuntar: editable, puedeQuitar: editable });
+      adjuntos = Adjuntos.montar(caja, { tipo: 'comunicado', dueno: d.id, titulo: 'Documento o vídeo: un PDF, o un vídeo MP4 y, si quieres, una foto para su portada', puedeAdjuntar: editable, puedeQuitar: editable });
     }
   }
 
@@ -150,6 +171,9 @@
     }
     let r;
     if (que === 'pedir') {
+      // Un vídeo tarda: sin esto se podía pedir (y aprobar) antes de que terminara de subir.
+      const suben = adjuntos ? adjuntos.enCurso() : [];
+      if (suben.length) return Dialogo.aviso({ titulo: 'Todavía se está subiendo', texto: `Espera a que termine ${suben.join(', ')} y vuelve a pulsar.` });
       r = await Api.post(`/comunicados/api/comunicado/${encodeURIComponent(d.id)}/pedir`, {}, { aviso: 'No se ha podido', bloquea: true });
       if (r) Dialogo.hecho('Pedido: le llega a quien aprueba');
     } else if (que === 'aprobar') {
@@ -186,8 +210,15 @@
         opciones: Object.entries(ALCANCES).map(([valor, texto]) => ({ valor, texto })) },
       { id: 'personas', etiqueta: 'Las personas (solo con «Unas personas»)', tipo: 'lista', multiple: true, valor: d && d.personas ? d.personas : [],
         opciones: gente.map(p => ({ valor: p.id, texto: p.nombre + (p.email ? '' : ' · sin correo') })), buscador: { marcador: 'Busca por nombre…', tope: 12 } },
+      ...(CON_FIJOS ? [
+        { id: 'dias_fijo', etiqueta: 'En el inicio del portal', tipo: 'lista', obligatorio: true, valor: String((d && d.dias_fijo) || 0),
+          opciones: [{ valor: '0', texto: 'Hasta que lo lea' }].concat([...new Set([3, 5, 7, 10, 15, 30].concat((d && d.dias_fijo) || []))].sort((a, b) => a - b)
+            .map(n => ({ valor: String(n), texto: `Fijo ${dias(n)}, lo lea o no` }))) },
+        { id: 'a_nuevos', etiqueta: 'A quien entre en la empresa después', tipo: 'lista', obligatorio: true, valor: d && d.a_nuevos ? 'si' : 'no',
+          opciones: [{ valor: 'no', texto: 'No le sale' }, { valor: 'si', texto: 'También le sale' }] },
+      ] : []),
     ], { textoBoton: d ? 'Guardar' : 'Guardar el borrador', ancho: 'max-w-2xl',
-      nota: 'Se guarda como borrador. Luego «Pedir que se apruebe»: no sale hasta que lo aprueba otra persona.' });
+      nota: 'Se guarda como borrador, y ahí se le adjunta el PDF o el vídeo. Luego «Pedir que se apruebe»: no sale hasta que lo aprueba otra persona.' });
     if (!v) return;
     const cuerpoPost = { ...v, personas: v.alcance === 'personas' ? v.personas : [] };
     const r = await Api.post(d ? `/comunicados/api/comunicado/${encodeURIComponent(d.id)}` : '/comunicados/api/comunicado', cuerpoPost,

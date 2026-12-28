@@ -1,8 +1,18 @@
-<%# UN COMUNICADO (db/305): el texto y, al final, «Lo he leído». Pulsarlo deja el día y la hora:
-    es el acuse que ve la oficina. Sin JavaScript: un formulario de siempre. %>
+<%# UN COMUNICADO (db/305): el texto y, al final, «Lo he leído» («Lo he visto», si lleva un vídeo, db/336).
+    Pulsarlo deja el día y la hora: es el acuse que ve la oficina. Sin JavaScript: un formulario de siempre. %>
+<% const cv = comunicado.video || null; const verbo = cv ? 'visto' : 'leído'; const base = '/comunicados/' + comunicado.id + '/documento/'; %>
 <p><a class="boton-sec" href="/comunicados">← Todos los comunicados</a></p>
 <h1><%= comunicado.titulo %></h1>
 <p class="suave peq">Del <%= f.fecha(comunicado.dia) %></p>
+
+<% if (cv) { %>
+<%# EL VÍDEO, en la página (28/12/2026). `preload="none"`: no gasta datos hasta que se pone, y así la primera
+    petición es que lo ha puesto. `playsinline`: en el iPhone se ve aquí, sin saltar a pantalla completa. %>
+<video class="com-video" src="<%= base + cv.id %>" controls playsinline preload="none"<% if (comunicado.portada) { %> poster="<%= base + comunicado.portada.id %>"<% } %> aria-label="Vídeo: <%= comunicado.titulo %>">
+  Este navegador no puede poner el vídeo. <a href="<%= base + cv.id %>">Ábrelo aquí</a>.
+</video>
+<% if (cv.bytes >= 5000000) { %><p class="suave peq">Pesa <%= Math.round(cv.bytes / 1e6) %> MB: mejor con wifi.</p><% } %>
+<% } %>
 
 <section class="caja">
   <div class="caja-in com-texto"><%= comunicado.cuerpo %></div>
@@ -12,19 +22,19 @@
 <% if (docs.length) { %>
   <section class="caja">
     <div class="caja-in">
-      <p class="peq suave">Lleva <%= docs.length === 1 ? 'un documento' : docs.length + ' documentos' %>: ábrelo antes de pulsar «Lo he leído».</p>
+      <p class="peq suave">Lleva <%= docs.length === 1 ? 'un documento' : docs.length + ' documentos' %>: ábrelo antes de pulsar «Lo he <%= verbo %>».</p>
       <% docs.forEach(function (d) { %>
-        <p><a class="boton-sec" href="/comunicados/<%= comunicado.id %>/documento/<%= d.id %>" target="_blank" rel="noopener">Abrir <%= d.nombre %></a></p>
+        <p><a class="boton-sec" href="<%= base + d.id %>" target="_blank" rel="noopener">Abrir <%= d.nombre %></a></p>
       <% }) %>
     </div>
   </section>
 <% } %>
 
 <% if (comunicado.leido) { %>
-  <p class="com-hecho">Confirmaste que lo has leído el <%= comunicado.leido_en %>.</p>
+  <p class="com-hecho">Confirmaste que lo has <%= verbo %> el <%= comunicado.leido_en %>.</p>
 <% } else { %>
   <form method="post" action="/comunicados/<%= comunicado.id %>/leido" class="com-acuse">
-    <p class="suave peq">Al pulsarlo, la empresa sabe que lo has leído (queda el día y la hora).</p>
-    <button class="boton" type="submit" data-enviando="Guardando…">Lo he leído</button>
+    <p class="suave peq">Al pulsarlo, la empresa sabe que lo has <%= verbo %> (queda el día y la hora).</p>
+    <button class="boton" type="submit" data-enviando="Guardando…">Lo he <%= verbo %></button>
   </form>
 <% } %>

@@ -594,7 +594,17 @@ h2 { font-size: 1rem; line-height: 1.35; font-weight: 700; }
 .com-texto { white-space: pre-line; line-height: 1.55; overflow-wrap: anywhere; }
 .com-acuse { display: grid; gap: .6rem; }
 .com-hecho { color: rgb(var(--verde)); font-weight: 600; }
-.com-pendientes { margin: 0; padding: 0 1.1rem 1rem; display: grid; gap: .3rem; }
+.com-pendientes { list-style: none; margin: 0; padding: 0 1.1rem 1rem; display: grid; gap: .3rem; }
+/* El vídeo de un comunicado (db/336). El fondo oscuro es el de cualquier vídeo: el portal sigue en claro. */
+.com-video { display: block; width: 100%; max-height: 78svh; border-radius: 16px; background: #0f1115; }
+/* Su portada en el inicio: un recorte apaisado, para que el próximo turno siga a la vista. */
+.com-portada { position: relative; aspect-ratio: 16 / 9; margin: .6rem 1.1rem .75rem; border-radius: 12px; overflow: hidden; background: #0f1115; }
+.com-portada img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 46%; }
+.com-portada-sola { aspect-ratio: 16 / 6; }
+.com-play { position: absolute; right: .75rem; bottom: .75rem; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%;
+  color: rgb(var(--sobre-acento)); background: rgb(var(--acento)); box-shadow: var(--sombra-boton); }
+.com-portada-sola .com-play { inset: 0; margin: auto; }
+.com-play svg { width: 24px; height: 24px; }
 
 /* ── Tu mes: las J con su revisión (02/12/2026) ───────────────────────────── */
 .j-lista { list-style: none; margin: 0; padding: 0 1.1rem; display: flex; flex-direction: column; }

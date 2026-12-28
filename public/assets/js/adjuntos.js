@@ -343,7 +343,9 @@
 
     pintar();
     primera = recargar();
-    return { recargar, lista: () => lista };
+    // `enCurso`: los que todavía se están subiendo, para que la pantalla no dé por
+    // completo lo que aún no ha llegado.
+    return { recargar, lista: () => lista, enCurso: () => [...subiendo.values()].filter(s => !s.error).map(s => s.nombre) };
   }
 
   global.Adjuntos = { montar, subir, ver, tamano, url: urlDe };

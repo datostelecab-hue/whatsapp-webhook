@@ -53,7 +53,9 @@ test('el PDF del comunicado: en el portal solo a quien se le mandó, y el SMS ce
     assert.equal(await com.documentoEnPortal({ id: String(otro.id) }, id, subido.id), null, 'a quien no se le mandó, no existe');
     assert.equal(await com.documentoEnPortal({ id: String(lee.id) }, id, '999999'), null, 'otro adjunto, no');
     const a = await com.documentoEnPortal({ id: String(lee.id) }, id, subido.id);
-    assert.ok(a.buffer.equals(PDF));
+    const trozos = [];
+    for await (const t of a.cuerpo) trozos.push(t);
+    assert.ok(Buffer.concat(trozos).equals(PDF));
     const f = await com.ficha(id, D);
     assert.ok(f.personas.find(p => p.conductor_id === String(lee.id)).pdf, 'la oficina ve que abrió el PDF');
     assert.equal(f.puedeSms, true);

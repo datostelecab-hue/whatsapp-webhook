@@ -1,12 +1,13 @@
 ---
 tags: [estado, pendientes]
-actualizado: 2026-12-23
+actualizado: 2026-12-28
 ---
 
 # Estado y pendientes
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
+- **Aplicar `db/336`** (28/12/2026), después de desplegar: los comunicados con vídeo, fijos unos días en el portal y también para los nuevos ([[Comunicados]]). Hasta aplicarla, los de siempre van igual. Después, mandar el del vídeo del portal, y antes verlo en un iPhone.
 - **Aplicar `db/331`** (16/12/2026), después de desplegar: las vistas comunes de las sedes (`v_empleo`, `v_cuenta_persona`, `v_state_log`, `v_pedido`). Solo crea vistas; no cambia ningún dato y hoy no las lee ninguna pantalla. Es el cimiento de [[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]].
 - **Enlazar en la Plantilla de Barcelona las cuentas de BOLT sin ficha** (21/12/2026): eran 5 de las 24 plazas de ese día. Salen en su Control y en su Histórico con sus horas, pero sin ficha no se les puede apuntar la llamada, el «No saldrá» ni unas vacaciones o una baja. Ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].
 - **Barcelona con los módulos de Madrid** (plan del 16/12/2026): hechas la Inspección de vehículos, el Control con su Histórico y el Call Center, solo para ver y analizar (21 y 22/12/2026). Siguen, en este orden: el resto de flota y taller (facturas de taller, alertas Mapon, mapa, multas y ¿Quién tenía el coche?), el portal y el bot, RR. HH. (con el convenio de Barcelona, que es otro) y el resto de control (alertas, cobertura, Banco de KM).

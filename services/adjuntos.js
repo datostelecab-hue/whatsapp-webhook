@@ -313,12 +313,26 @@ function rangoDe(cabecera, total) {
  * Lo que hace falta para servir un adjunto: { estado, cabeceras, cuerpo }.
  * `cuerpo` es un stream, o null (304, 416 o HEAD). Comprueba que puede verlo.
  */
-async function servir(adjuntoId, quien, { rango, siNoCoincide, siRango, descargar = false, soloCabeceras = false, senal } = {}) {
+async function servir(adjuntoId, quien, opciones = {}) {
   const n = idDeAdjunto(adjuntoId);
   const a = n ? await repo.porId(n) : null;
   if (!a || a.anulado_at) throw conEstado(new Error('Ese adjunto no existe o lo han quitado'), 404);
   await permiso('ver', a.dueno_tipo, a.dueno_id, quien);
+  return respuestaDe(a, opciones);
+}
 
+/**
+ * Lo mismo, SIN permiso de persona y solo si es de ese dueño: para el servidor,
+ * que ya ha comprobado el acceso por su cuenta (el vídeo de un comunicado en el
+ * portal, 28/12/2026). El iPhone solo pone un vídeo si se le sirve por trozos.
+ * → { estado, cabeceras, cuerpo, mime, clase } | null
+ */
+async function servirDelDueno(tipo, duenoId, adjuntoId, opciones = {}) {
+  const a = await delDuenoVivo(tipo, duenoId, adjuntoId);
+  return a ? { ...(await respuestaDe(a, opciones)), mime: a.mime, clase: claseDe(a.mime) } : null;
+}
+
+async function respuestaDe(a, { rango, siNoCoincide, siRango, descargar = false, soloCabeceras = false, senal } = {}) {
   const clase = claseDe(a.mime);
   const enLinea = !descargar && clase !== 'otro';
   const etag = `"${a.sha256}"`;
@@ -383,11 +397,17 @@ async function delDueno(tipo, duenoId) {
     .map(a => ({ id: String(a.id), nombre: a.nombre, mime: a.mime, bytes: Number(a.bytes) || null }));
 }
 
-/** Uno de ellos con sus bytes, si es de ese dueño y está vivo (lo mismo: para el servidor). → { nombre, mime, buffer } | null */
-async function leerDelDueno(tipo, duenoId, adjuntoId) {
+/** Su fila, si es de ese dueño y está vivo; si no, null. */
+async function delDuenoVivo(tipo, duenoId, adjuntoId) {
   const n = idDeAdjunto(adjuntoId);
   const a = n ? await repo.porId(n) : null;
-  if (!a || a.anulado_at || a.dueno_tipo !== tipo || String(a.dueno_id) !== String(idDeDueno(duenoId))) return null;
+  return !a || a.anulado_at || a.dueno_tipo !== tipo || String(a.dueno_id) !== String(idDeDueno(duenoId)) ? null : a;
+}
+
+/** Uno de ellos con sus bytes, si es de ese dueño y está vivo (lo mismo: para el servidor). → { nombre, mime, buffer } | null */
+async function leerDelDueno(tipo, duenoId, adjuntoId) {
+  const a = await delDuenoVivo(tipo, duenoId, adjuntoId);
+  if (!a) return null;
   const trozos = [];
   for await (const c of await almacen.de(a.almacen).leer(a.ruta)) trozos.push(c);
   return { nombre: a.nombre, mime: a.mime, buffer: Buffer.concat(trozos) };
@@ -449,7 +469,7 @@ function cabecerasSeguras({ mime, nombre }) {
 }
 
 module.exports = {
-  registrarDueno, tiposDe, exigirAdjuntar, subir, subirDelSistema, lista, servir, anular, bytesDe, delDueno, leerDelDueno, maxBytes, MOTIVO_MINIMO, cabecerasSeguras,
+  registrarDueno, tiposDe, exigirAdjuntar, subir, subirDelSistema, lista, servir, servirDelDueno, anular, bytesDe, delDueno, leerDelDueno, maxBytes, MOTIVO_MINIMO, cabecerasSeguras,
   // Para las pruebas y la pantalla de pruebas:
   ENLINEA, nombreLimpio, mimeDe, claseDe, rangoDe, disposicion, tipos: () => [...DUENOS.keys()],
 };

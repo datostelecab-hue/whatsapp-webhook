@@ -1,0 +1,19 @@
+<%# UN COMUNICADO FIJO EN EL INICIO (db/336, 28/12/2026, Camilo: «que se quede ahí 5 días seguidos para
+    todos»): sus días, lo haya confirmado o no. Con vídeo, su portada; toda la tarjeta lleva a él.
+    Recibe `c` (comunicados.enInicio). %>
+<%- include('portalTarjeta', { id: 't-fijo-' + c.id, href: '/comunicados/' + c.id, icono: 'comunicado', titulo: c.titulo, ir: c.lleva_video ? 'Ver el vídeo' : 'Leer' }) %>
+<% if (c.lleva_video) { %>
+  <div class="com-portada<%= c.portada ? '' : ' com-portada-sola' %>">
+    <% if (c.portada) { %><img src="/comunicados/<%= c.id %>/documento/<%= c.portada %>" alt="" decoding="async"><% } %>
+    <span class="com-play" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 5.6v12.8a.8.8 0 0 0 1.2.7l10.4-6.4a.8.8 0 0 0 0-1.4L9.7 4.9a.8.8 0 0 0-1.2.7z"/></svg></span>
+  </div>
+<% } %>
+  <div class="caja-in">
+  <% const verbo = c.lleva_video ? 'visto' : 'leído'; %>
+  <% if (c.leido) { %>
+    <p class="suave peq">Ya lo has <%= verbo %>. Puedes volver a <%= c.lleva_video ? 'verlo' : 'leerlo' %> cuando quieras.</p>
+  <% } else { %>
+    <p class="peq"><%= c.lleva_video ? 'Míralo' : 'Léelo' %> y pulsa «Lo he <%= verbo %>» al final.</p>
+  <% } %>
+  </div>
+</section><%# cierra portalTarjeta %>

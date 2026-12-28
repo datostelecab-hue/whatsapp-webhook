@@ -198,6 +198,7 @@ router.get('/vacaciones', async (req, res, next) => {
 // Cada uno se lee y se confirma con «Lo he leído», que deja el día, la hora,
 // la IP y el navegador: es el acuse que ve la oficina en /comunicados.
 const comunicados = require('../RRHH/comunicados.service');
+const mandarFichero = require('../../services/mandarFichero');
 router.get('/comunicados', pagina('portalComunicados', 'Comunicados', async p => ({ comunicados: await comunicados.delConductor(p) })));
 router.get('/comunicados/:id', async (req, res, next) => {
   try {
@@ -206,7 +207,6 @@ router.get('/comunicados/:id', async (req, res, next) => {
     vista(res, 'portalComunicado', { titulo: c.titulo, pagina: 'portalComunicados', conductor: req.conductor, comunicado: c });
   } catch (e) { next(e); }
 });
-// El PDF del comunicado (db/310): solo a quien se le mandó, y queda cuándo lo abrió.
 // EL COMPROBANTE de una entrega en mano (ítem 12, db/314): solo el suyo y sin anular.
 router.get('/efectivo/comprobante/:id', async (req, res, next) => {
   try {
@@ -216,13 +216,14 @@ router.get('/efectivo/comprobante/:id', async (req, res, next) => {
     res.send(c.buffer);
   } catch (e) { next(e); }
 });
+// El PDF del comunicado (db/310), su vídeo y su portada (db/336): solo a quien se
+// le mandó, y queda cuándo lo abrió o lo puso. Por trozos: el iPhone no pone un
+// vídeo si no se le contesta a su Range.
 router.get('/comunicados/:id/documento/:adjunto', async (req, res, next) => {
+  const noEsta = () => vista(res.status(404), 'portalAviso', { titulo: 'No existe', conductor: req.conductor, texto: 'Ese documento no existe o ya no está.' });
   try {
-    const a = await comunicados.documentoEnPortal(req.conductor, req.params.id, req.params.adjunto);
-    if (!a) return vista(res.status(404), 'portalAviso', { titulo: 'No existe', conductor: req.conductor, texto: 'Ese documento no existe o ya no está.' });
-    res.set({ ...require('../../services/adjuntos').cabecerasSeguras({ mime: a.mime, nombre: a.nombre }), 'Cache-Control': 'private, no-store' });
-    res.send(a.buffer);
-  } catch (e) { next(e); }
+    if (!await mandarFichero(req, res, o => comunicados.documentoEnPortal(req.conductor, req.params.id, req.params.adjunto, o))) noEsta();
+  } catch (e) { if (e.status === 404) noEsta(); else next(e); }
 });
 router.post('/comunicados/:id/leido', async (req, res, next) => {
   try {

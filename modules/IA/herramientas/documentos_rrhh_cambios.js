@@ -856,6 +856,8 @@ herramientas.push({
 
 const LLAVE_COM_PREPARAR = '/comunicados/preparar';
 const LLAVE_COM_APROBAR = '/comunicados/aprobar';
+// Cuánto se queda en el inicio del portal y si le sale a los nuevos (db/336), o nada.
+const fijoLegible = m => (m.dias_fijo ? `, fijo ${plural(m.dias_fijo, 'día', 'días')} en su inicio` : '') + (m.a_nuevos ? ', también a los nuevos' : '');
 const comunicadoLegible = m => `«${corto(m.titulo, 80)}» (comunicado ${m.id})`;
 
 herramientas.push({
@@ -863,7 +865,9 @@ herramientas.push({
   titulo: 'Preparar un comunicado a la plantilla',
   descripcion: 'Prepara el BORRADOR de un comunicado con acuse (lo de «Nuevo comunicado» de /comunicados): título, texto (los saltos de '
     + 'línea se respetan), a quién va (toda la plantilla de alta, la propia, la de ETT o unas personas: conductor_ids de buscar_persona) y, '
-    + 'si lleva, un PDF (fichero_id de una subida) que se abre en el portal. Dice a cuántos iría y cuántos no tienen correo. NO sale nada: '
+    + 'si lleva, un PDF (fichero_id de una subida) que se abre en el portal. Puede quedarse FIJO unos días en el inicio del portal '
+    + '(dias_fijo) y salirle también a quien entre en la empresa después (a_nuevos). Un vídeo se adjunta en la pantalla, con el borrador '
+    + 'ya hecho. Dice a cuántos iría y cuántos no tienen correo. NO sale nada: '
     + 'después hay que pedir que se apruebe (pedir_aprobacion_comunicado) y lo aprueba otra persona. Hace falta la llave «Comunicados · '
     + 'preparar». ' + AL_CONFIRMAR,
   ruta: ['POST', '/comunicados/api/comunicado'],
@@ -878,6 +882,9 @@ herramientas.push({
       conductor_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 300, uniqueItems: true,
         description: 'Con alcance «personas»: sus fichas.' },
       fichero_id: { type: 'integer', minimum: 1, description: 'Un PDF (una circular, una norma) de pedir_enlace_subida.' },
+      dias_fijo: { type: 'integer', minimum: 1, maximum: comunicados.DIAS_FIJO_MAX,
+        description: 'Días que se queda fijo en el inicio del portal, lo confirme o no, desde que cada uno entra por primera vez. Sin él, hasta que lo lee.' },
+      a_nuevos: { type: 'boolean', description: 'Que le salga también a quien entre después de mandarlo (no con «personas»).' },
     },
     required: ['titulo', 'texto', 'alcance'],
     additionalProperties: false,
@@ -887,14 +894,14 @@ herramientas.push({
       throw fallo('conductor_ids va con alcance «personas»: con un grupo, va a todo el grupo.');
     }
     const c = await servicio(() => comunicados.comprobarCrear({ titulo: args.titulo, cuerpo: args.texto, alcance: args.alcance,
-      personas: args.alcance === 'personas' ? (args.conductor_ids || []) : [] }, enPantalla(quien)));
+      personas: args.alcance === 'personas' ? (args.conductor_ids || []) : [], dias_fijo: args.dias_fijo, a_nuevos: args.a_nuevos }, enPantalla(quien)));
     const pdf = args.fichero_id ? await verFichero(args.fichero_id, quien, { soloPdf: true }) : null;
     const b = c.borrador;
     const sinCorreo = c.previa.sinCorreo ? `, ${c.previa.sinCorreo} sin correo` : '';
     return {
       resumen: encajar('Preparar el borrador del comunicado «', b.titulo,
         `» para ${plural(c.previa.total, 'persona', 'personas')} (${comunicados.ALCANCES[b.alcance].toLowerCase()}${sinCorreo})`
-        + `${pdf ? ` con el PDF «${corto(pdf.nombre, 30)}»` : ''}: no sale nada hasta que lo apruebe otra persona.`),
+        + `${pdf ? ` con el PDF «${corto(pdf.nombre, 30)}»` : ''}${fijoLegible(b)}: no sale nada hasta que lo apruebe otra persona.`),
       detalle: sinVacios({ titulo: b.titulo, texto: limpio(b.cuerpo, 4000), a_quien: comunicados.ALCANCES[b.alcance],
         personas: c.previa.total, sin_correo: c.previa.sinCorreo, pdf: pdf ? pdf.nombre : null,
         aviso: c.previa.total ? null : 'Así no iría a nadie: no hay nadie de alta en ese grupo (y no se podrá pedir que se apruebe).' }),
@@ -947,7 +954,7 @@ herramientas.push({
   titulo: 'Aprobar y mandar un comunicado',
   descripcion: 'APRUEBA un comunicado que está «Por aprobar» y lo MANDA: se hace la foto de a quién va (la plantilla de alta de su grupo en '
     + 'ese momento), sale en el portal de cada persona y les llega un CORREO con el enlace (a quien no tiene correo, solo en el portal); '
-    + 'cada uno tiene que pulsar «Lo he leído» y hay recordatorios solos. NO se puede deshacer (solo anularlo, que lo quita del portal). '
+    + 'cada uno tiene que pulsar «Lo he leído» («Lo he visto», con vídeo) y hay recordatorios solos. NO se puede deshacer (solo anularlo, que lo quita del portal). '
     + 'Quien lo preparó no lo puede aprobar. Hace falta la llave «Comunicados · aprobar». ' + AL_CONFIRMAR,
   ruta: ['POST', '/comunicados/api/comunicado/:id/aprobar'],
   escribe: true,
@@ -964,9 +971,9 @@ herramientas.push({
     const correos = c.sinCorreo ? `y les llega un correo a ${conCorreo} (${c.sinCorreo} sin correo, solo el portal)` : 'y les llega un correo';
     return {
       resumen: encajar('Aprobar y mandar YA ', comunicadoLegible(c.comunicado),
-        ` a ${plural(c.personas, 'persona', 'personas')}: sale en su portal${c.pdf ? ' con su PDF' : ''} ${correos}. No se deshace.`),
+        ` a ${plural(c.personas, 'persona', 'personas')}: sale en su portal${c.video ? ' con su vídeo' : c.pdf ? ' con su PDF' : ''}${fijoLegible(c.comunicado)} ${correos}. No se deshace.`),
       detalle: sinVacios({ titulo: c.comunicado.titulo, texto: limpio(c.comunicado.cuerpo, 4000), a_quien: c.comunicado.alcance_texto,
-        personas: c.personas, sin_correo: c.sinCorreo, pdf: c.pdf || null, preparado_por: c.comunicado.creado_por_nombre }),
+        personas: c.personas, sin_correo: c.sinCorreo, pdf: c.pdf || null, video: c.video || null, preparado_por: c.comunicado.creado_por_nombre }),
       datos: { id: Number(args.id) },
     };
   },
@@ -1071,6 +1078,7 @@ herramientas.push({
       id: Number(m.id), titulo: m.titulo, estado: m.estado, estado_etiqueta: (comunicados.ESTADOS[m.estado] || {}).etiqueta,
       a_quien: m.alcance_texto, creado: iso(m.creado), creado_por: m.creado_por_nombre, pedido: iso(m.pedido),
       aprobado: iso(m.aprobado), aprobado_por: m.aprobado_por_nombre,
+      con_video: m.lleva_video || null, dias_fijo: m.dias_fijo, a_nuevos: m.a_nuevos || null,
       personas: m.estado === 'enviado' ? m.total : null, leidos: m.estado === 'enviado' ? m.leidos : null,
       sin_leer: m.estado === 'enviado' ? m.sin_leer : null, enlace: `/comunicados#${m.id}`,
     });

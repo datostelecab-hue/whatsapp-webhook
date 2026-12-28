@@ -23,6 +23,7 @@ const sesion = require('../../services/sesion');
 const actor = require('../../services/repo/actor');
 const adjuntos = require('../../services/adjuntos');
 const almacen = require('../../services/almacen');
+const mandarFichero = require('../../services/mandarFichero');
 
 // EL BANCO DE PRUEBAS: el desarrollador adjunta a su propio «dueño de pruebas»
 // (su id de usuario). Sirve para ver que el almacén funciona en cada sitio
@@ -162,45 +163,10 @@ router.post('/api/:tipo/:dueno', async (req, res) => {
 
 // ── El fichero ──────────────────────────────────────────────────────────────
 async function fichero(req, res) {
-  // SI EL NAVEGADOR SE VA, SE SUELTA EL ALMACÉN. Pasa a menudo: al cerrar el
-  // vídeo nada más abrirlo, al arrastrar su barra (cada salto cancela la
-  // petición anterior) o al pasar fotos deprisa. Puede irse ANTES de que R2
-  // conteste: entonces el 'close' ya pasó y, si no se mira aquí, la conexión
-  // con R2 se quedaba colgada para siempre. Con 50 así se paraba R2 entero,
-  // también las subidas (revisión del 16/11/2026).
-  const corte = new AbortController();
-  let cuerpo = null;
-  res.on('close', () => {
-    if (res.writableFinished) return;
-    corte.abort();
-    if (cuerpo && typeof cuerpo.destroy === 'function') cuerpo.destroy();
-  });
   try {
-    const r = await adjuntos.servir(req.params.id, await quienEs(req), {
-      rango: req.headers.range,
-      siNoCoincide: req.headers['if-none-match'],
-      siRango: req.headers['if-range'],
-      descargar: req.query.descargar === '1',
-      soloCabeceras: req.method === 'HEAD',
-      senal: corte.signal,
-    });
-    if (res.destroyed) {   // se fue mientras se esperaba al almacén
-      if (r.cuerpo && typeof r.cuerpo.destroy === 'function') r.cuerpo.destroy();
-      return;
-    }
-    cuerpo = r.cuerpo;
-    res.status(r.estado).set(r.cabeceras);
-    if (!r.cuerpo) return res.end();
-    r.cuerpo.on('error', e => {
-      console.error(`❌ [Adjuntos] leer ${req.params.id}:`, e.message);
-      res.destroy(e);
-    });
-    r.cuerpo.pipe(res);
-  } catch (e) {
-    if (res.destroyed || corte.signal.aborted) return;   // ya no hay a quién contestar
-    const falta = e.name === 'NoSuchKey' || e.code === 'ENOENT';
-    fallo(res, falta ? conEstado(new Error('El fichero no está en el almacén'), 404) : e, `fichero ${req.params.id}`);
-  }
+    const quien = await quienEs(req);
+    await mandarFichero(req, res, o => adjuntos.servir(req.params.id, quien, { ...o, descargar: req.query.descargar === '1' }));
+  } catch (e) { fallo(res, e, `fichero ${req.params.id}`); }
 }
 // Express contesta también los HEAD con esta (sin cuerpo: `soloCabeceras`).
 router.get('/:id(\\d+)/fichero', fichero);

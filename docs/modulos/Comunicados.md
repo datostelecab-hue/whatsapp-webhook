@@ -13,8 +13,8 @@ aliases: [Comunicados, Comunicados a la plantilla, Lo he leído]
 | SQL | `modules/RRHH/comunicados.repo.js` |
 | Rutas de la oficina | `modules/RRHH/comunicados.controller.js` (`/comunicados`) |
 | Pantalla | `modules/RRHH/vistas/comunicados.ejs` + `public/assets/js/vistas/RRHH/comunicados.js` |
-| Portal | `/comunicados`, `/comunicados/:id` y `POST /comunicados/:id/leido` en `modules/Portal/portal.controller.js`; vistas `portalComunicados.ejs` y `portalComunicado.ejs`; tarjeta en el inicio |
-| Prueba | `test/comunicados.test.js` |
+| Portal | `/comunicados`, `/comunicados/:id` y `POST /comunicados/:id/leido` en `modules/Portal/portal.controller.js`; vistas `portalComunicados.ejs` y `portalComunicado.ejs`; tarjeta en el inicio, y `portalComunicadoFijo.ejs` para los fijos |
+| Pruebas | `test/comunicados.test.js`, `test/comunicados-pdf-sms.test.js` y `test/comunicados-video-fijo.test.js` |
 
 ## Lo que decidió Camilo (26/11/2026)
 
@@ -57,7 +57,22 @@ Camilo: el PDF *«en el portal; el correo avisa»*, y el SMS *«cuando Diana lo 
   - no sale hasta que Diana lo manda desde /sms;
   - un segundo clic abre el mismo borrador.
 
+## Con vídeo, fijo unos días y también para los nuevos (db/336, 28/12/2026)
+
+Camilo, por el vídeo que explica el portal: *«déjales ese vídeo como comunicado, que no sean solamente cosas de lectura sino el vídeo, que se quede ahí 5 días seguidos para todos; si alguien entra nuevo, que se le quede 5 días también»*.
+
+- **El vídeo** se adjunta al borrador como el PDF: un **MP4** y, si se quiere, una **foto para su portada** (la primera imagen). En el portal se ve dentro del comunicado; no se baja nada hasta que se pone. Un MOV no se reproduce en todos los móviles: queda como enlace.
+  - Con vídeo, el botón es **«Lo he visto»**, y el correo dice «Lleva un vídeo» con el botón «Ver el vídeo».
+  - La primera vez que alguien lo pone queda `video_at`; la oficina lo ve en el seguimiento («puso el vídeo…»). Ver la portada o el tamaño no cuenta.
+  - Se sirve por trozos (`Range`), que es lo que exige el iPhone: `services/mandarFichero.js`, el mismo que la ruta de [[Adjuntos]]. Solo a quien se le mandó.
+  - No se puede pedir la aprobación mientras el fichero se está subiendo.
+- **Fijo N días** (`comunicado.dias_fijo`, de 1 a 60; en la pantalla, 3, 5, 7, 10, 15 o 30): sale en el inicio del portal con su portada, **lo confirme o no**. A cada uno le cuentan desde la primera vez que lo tuvo delante (`mostrado_at`), en días de 24 horas; después se va del inicio y sigue en «Comunicados». Sin días fijos, lo de siempre: en el inicio hasta que se lee.
+- **También a los nuevos** (`comunicado.a_nuevos`): quien entra en la empresa después, si es del grupo al que iba, lo recibe al abrir su portal, con sus días enteros. Sin correo ni recordatorios (`nuevo_at`). Con «Unas personas» no se puede: es una lista cerrada. Quien reingresa y no lo tenía, también lo recibe.
+- **Antes de aplicar db/336** todo va como antes; los dos campos no salen, y guardar uno fijo responde «Falta aplicar la migración db/336».
+- La IA lo sabe: `preparar_comunicado` acepta `dias_fijo` y `a_nuevos`. El vídeo se adjunta en la pantalla: su enlace de subida solo admite PDF e imágenes.
+
 ## Lo que falta
+- **Barcelona**: «Toda la plantilla de alta» es la de Madrid y la de Barcelona. Un comunicado que solo valga para una sede hay que mandarlo a «Unas personas».
 - Los envíos de los módulos 3 y 7 (cartas de sanción, finiquitos) siguen por [[Firmas]].
 - Al mandar a toda la plantilla salen unos 250 correos seguidos por el SMTP de la casa: si el proveedor pone un tope por hora, los que fallen quedan con su error en la lista.
 

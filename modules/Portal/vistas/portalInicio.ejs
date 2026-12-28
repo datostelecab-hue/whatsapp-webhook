@@ -4,6 +4,9 @@
 <p class="aviso"><b><%= evento.nombre %>.</b> Del <%= f.fecha(evento.desde) %> al <%= f.fecha(evento.hasta) %> los turnos son temporales.</p>
 <% } %>
 
+<%# Los comunicados fijos unos días (db/336) y, debajo, los de siempre sin leer. %>
+<% (locals.comunicadosFijos || []).forEach(c => { %><%- include('portalComunicadoFijo', { c }) %><% }) %>
+
 <% const sinLeer = locals.comunicados || []; if (sinLeer.length) { %>
 <%- include('portalTarjeta', { id: 't-comunicados', href: sinLeer.length === 1 ? '/comunicados/' + sinLeer[0].id : '/comunicados', icono: 'comunicado',
       titulo: sinLeer.length === 1 ? 'Tienes un comunicado sin leer' : 'Tienes ' + sinLeer.length + ' comunicados sin leer', ir: 'Leer' }) %>

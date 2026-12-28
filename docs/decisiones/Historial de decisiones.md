@@ -7,6 +7,12 @@ actualizado: 2026-12-28
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-28 · Un comunicado puede ser un vídeo y quedarse fijo unos días
+
+Camilo quiere el vídeo del portal como comunicado, **5 días seguidos para todos** y también para quien entre después. Los días se cuentan **por persona, desde la primera vez que lo tiene delante**, no desde que se manda: con una fecha común, quien vuelve de vacaciones no lo vería. A los nuevos les sale sin correo, en su portal. Sigue haciendo falta que lo apruebe otra persona.
+
+→ [[Comunicados#Con vídeo, fijo unos días y también para los nuevos (db/336, 28/12/2026)]]
+
 ## 2026-12-28 · El conductor puede cerrar el coche después de desvincularlo
 
 Hasta hoy las puertas eran «solo luego de vincularse» (20/11). Al desvincular, los botones desaparecían y, con el coche abierto, había que llamar a Tráfico. Camilo pidió que abrir y cerrar esté siempre disponible. Se quedan para **el último coche que tuvo**, hasta que lo vincule otro: así nadie abre el coche que ya lleva un compañero. El motor sigue bloqueado.

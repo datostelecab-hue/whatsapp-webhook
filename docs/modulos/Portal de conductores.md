@@ -334,7 +334,7 @@ Camilo: *«A toda la APP aplica Las 10 heurísticas de usabilidad de Jakob Niels
 
 ## Los comunicados de la empresa (db/305, 26/11/2026)
 
-`/comunicados`: los suyos, los sin leer primero; cada uno se abre y al final se pulsa **«Lo he leído»** (queda el día, la hora, la IP y el navegador). Con alguno sin leer, la tarjeta sale arriba del todo en el inicio. No hay botón en la barra de abajo: se llega desde el inicio y desde el enlace del correo. Ver [[Comunicados]].
+`/comunicados`: los suyos, los sin leer primero; cada uno se abre y al final se pulsa **«Lo he leído»** (queda el día, la hora, la IP y el navegador). Con alguno sin leer, la tarjeta sale arriba del todo en el inicio. No hay botón en la barra de abajo: se llega desde el inicio y desde el enlace del correo. Desde el 28/12/2026 (db/336) un comunicado puede llevar un **vídeo** («Lo he visto») y quedarse **fijo unos días** en el inicio, también para quien entra después. Ver [[Comunicados#Con vídeo, fijo unos días y también para los nuevos (db/336, 28/12/2026)]].
 
 ## Lo que queda para lanzarlo (24/11/2026)
 
