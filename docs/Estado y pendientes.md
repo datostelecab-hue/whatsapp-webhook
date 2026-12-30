@@ -1,12 +1,13 @@
 ---
 tags: [estado, pendientes]
-actualizado: 2026-12-28
+actualizado: 2026-12-30
 ---
 
 # Estado y pendientes
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
+- **Aplicar `db/337`** (30/12/2026), junto con la 336: borra los estados de piezas de antes del 16/12/2026 y los deja copiados en una tabla de archivo ([[Vehiculos#El estado de las piezas: el dibujo del coche (db/158, 25/09/2026)]]).
 - **Aplicar `db/336`** (28/12/2026), después de desplegar: los comunicados con vídeo, fijos unos días en el portal y también para los nuevos ([[Comunicados]]). Hasta aplicarla, los de siempre van igual. Después, mandar el del vídeo del portal, y antes verlo en un iPhone.
 - **Aplicar `db/331`** (16/12/2026), después de desplegar: las vistas comunes de las sedes (`v_empleo`, `v_cuenta_persona`, `v_state_log`, `v_pedido`). Solo crea vistas; no cambia ningún dato y hoy no las lee ninguna pantalla. Es el cimiento de [[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]].
 - **Enlazar en la Plantilla de Barcelona las cuentas de BOLT sin ficha** (21/12/2026): eran 5 de las 24 plazas de ese día. Salen en su Control y en su Histórico con sus horas, pero sin ficha no se les puede apuntar la llamada, el «No saldrá» ni unas vacaciones o una baja. Ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].

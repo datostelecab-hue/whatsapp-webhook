@@ -1,11 +1,17 @@
 ---
 tags: [decision, historia]
-actualizado: 2026-12-28
+actualizado: 2026-12-30
 ---
 
 # Historial de decisiones
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
+
+## 2026-12-30 · El estado de las piezas, de nuevo desde la revisión general
+
+Ese día empezó la revisión general de los coches y parte de lo apuntado en el dibujo estaba mal. Camilo pidió conservar lo de las **dos últimas semanas (desde el 16/12)** y borrar lo anterior. La fecha va escrita en la migración, no «hace dos semanas», para que no dependa del día en que se aplique, y antes de borrar se guarda una copia.
+
+→ [[Vehiculos#El estado de las piezas: el dibujo del coche (db/158, 25/09/2026)]]
 
 ## 2026-12-28 · El conductor ve también la nómina del mes pasado
 

@@ -300,6 +300,8 @@ Al lado, el editor de la pieza elegida (estado, quién y cuándo, observación, 
 
 **Se marca en 2D.** En 3D, pinchar un retrovisor o una escobilla desde el móvil es una pelea. El dibujo es vectorial (`public/assets/js/piezasCoche.js`): nítido a cualquier tamaño y con los colores del tema.
 
+**Se empezó de nuevo el 30/12/2026 (db/337).** Ese día arrancó la revisión general de los coches y parte de lo apuntado estaba mal. Se conserva lo apuntado desde el 16/12/2026 y se borra lo anterior, que queda copiado en `vehiculo_pieza_estado_archivo_20261230`. Lo borrado era historial: nada de ello era ya el mal estado vigente de una pieza.
+
 ### El resumen en 3D (25/09/2026)
 
 La tercera pestaña, **3D**, enseña un **Toyota Corolla sedán** que se gira con el dedo o el ratón, con un **punto rojo encima de cada pieza en mal estado**: fijo si hay que arreglarla, parpadeando si hay que cambiarla. Camilo lo pidió así: *«que el 3D muestre el resumen del 2D, no hay que trocearlo»*. Por eso **no se edita en el 3D**: pinchar un punto abre la pieza en el mismo editor de al lado (y desde ahí sí se puede guardar), y al pasar por encima sale qué pieza es y la observación. Pinchar una pieza de la lista de arriba lleva la cámara hasta ella.
