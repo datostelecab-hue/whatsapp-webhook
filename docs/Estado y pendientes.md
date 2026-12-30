@@ -7,6 +7,7 @@ actualizado: 2026-12-30
 
 Lo que está abierto **hoy**. Esta nota se actualiza; si algo de aquí ya está hecho, se borra de aquí y se cuenta donde toque.
 
+- **Aplicar `db/338`** (30/12/2026), después de desplegar y **antes del 01/01/2027**: deshace el cambio del planificador de ese día a las 17:38. Si alguien ha tocado esas plazas entre medias, falla sin escribir nada y hay que rehacerla. Después, mirar los huecos que quedan de día en el 0870MMZ (miércoles y jueves), el 2264KZW (lunes y martes) y el 2350LHP.
 - **Mandar el comunicado con el vídeo del portal** ([[Comunicados]]): `db/336` está aplicada desde el 30/12/2026. Antes, verlo en un iPhone.
 - **Aplicar `db/331`** (16/12/2026), después de desplegar: las vistas comunes de las sedes (`v_empleo`, `v_cuenta_persona`, `v_state_log`, `v_pedido`). Solo crea vistas; no cambia ningún dato y hoy no las lee ninguna pantalla. Es el cimiento de [[Sedes#Barcelona con los módulos de Madrid (16/12/2026, db/331)]].
 - **Enlazar en la Plantilla de Barcelona las cuentas de BOLT sin ficha** (21/12/2026): eran 5 de las 24 plazas de ese día. Salen en su Control y en su Histórico con sus horas, pero sin ficha no se les puede apuntar la llamada, el «No saldrá» ni unas vacaciones o una baja. Ver [[Barcelona#Control (`/barcelona/control`, 21/12/2026)]].

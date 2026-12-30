@@ -7,6 +7,12 @@ actualizado: 2026-12-30
 
 Las decisiones que explican por qué el sistema es como es. En orden, de la más reciente a la más antigua. Cada una tiene su nota cuando da para más.
 
+## 2026-12-30 · Se deshace el cambio del planificador hecho por SQL
+
+Ese día a las 17:38 se movieron el cuadrante 1 y otros cuatro coches escribiendo directamente en la base, sin pasar por la pantalla. Camilo pidió deshacerlo entero. Va en una migración (`db/338`) y no plaza a plaza: o entra todo o nada, y si alguien ha tocado una de esas filas se frena y no escribe. El 6287LBG no vuelve, porque salió del servicio: su bloque lo lleva el 1204MJY, que ya lo había heredado con «Intercambiar».
+
+→ [[Planificacion]] · [[Libro de auditoria]]
+
 ## 2026-12-30 · El estado de las piezas, de nuevo desde la revisión general
 
 Ese día empezó la revisión general de los coches y parte de lo apuntado en el dibujo estaba mal. Camilo pidió conservar lo de las **dos últimas semanas (desde el 16/12)** y borrar lo anterior. La fecha va escrita en la migración, no «hace dos semanas», para que no dependa del día en que se aplique, y antes de borrar se guarda una copia.
